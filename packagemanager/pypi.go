@@ -607,8 +607,17 @@ func pypiIsRegistrySpec(spec string) bool {
 		return false
 	}
 
-	for _, ext := range []string{".whl", ".tar.gz", ".tar.bz2", ".zip"} {
-		if strings.HasSuffix(spec, ext) {
+	// pip accepts extras on an archive file, e.g. "pkg.whl[security]"
+	filename := spec
+	if i := strings.LastIndex(spec, "["); i != -1 && strings.HasSuffix(spec, "]") {
+		filename = spec[:i]
+	}
+
+	for _, ext := range []string{
+		".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz",
+		".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma",
+	} {
+		if strings.HasSuffix(filename, ext) {
 			return false
 		}
 	}
