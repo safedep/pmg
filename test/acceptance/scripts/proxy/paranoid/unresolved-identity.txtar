@@ -18,6 +18,15 @@ cleanup() {
   if [ "$proxy_waited" -eq 0 ]; then
     pmg proxy stop --if-running --state "$state" >/dev/null 2>&1 || true
     kill "$proxy_pid" 2>/dev/null || true
+    k=0
+    while kill -0 "$proxy_pid" 2>/dev/null; do
+      k=$((k + 1))
+      if [ "$k" -ge 50 ]; then
+        kill -9 "$proxy_pid" 2>/dev/null || true
+        break
+      fi
+      sleep 0.1
+    done
     wait "$proxy_pid" 2>/dev/null || true
   fi
 }
