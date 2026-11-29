@@ -550,7 +550,7 @@ func (p *poetryCommandParser) ParseCommand(args []string) (*ParsedCommand, error
 
 	var installTargets []*PackageInstallTarget
 	for _, pkg := range packages {
-		if !pypiIsRegistrySpec(pkg) {
+		if !pypiIsNamedSpec(pkg) {
 			continue
 		}
 
@@ -591,10 +591,8 @@ func (p *poetryCommandParser) ParseCommand(args []string) (*ParsedCommand, error
 	}, nil
 }
 
-// pypiIsRegistrySpec reports whether a specifier can be resolved against the
-// PyPI registry. VCS, URL and local-path specifiers cannot, so we skip auditing
-// them here; the proxy still guards any registry traffic they trigger.
-func pypiIsRegistrySpec(spec string) bool {
+// pypiIsNamedSpec excludes empty, URL, VCS and explicit local path arguments.
+func pypiIsNamedSpec(spec string) bool {
 	if spec == "" {
 		return false
 	}
@@ -607,12 +605,22 @@ func pypiIsRegistrySpec(spec string) bool {
 		return false
 	}
 
-	// pip accepts extras on an archive file, e.g. "pkg.whl[security]"
+	return true
+}
+
+// pypiIsRegistrySpec also excludes bare archive filenames for pip, uv and uvx.
+func pypiIsRegistrySpec(spec string) bool {
+	if !pypiIsNamedSpec(spec) {
+		return false
+	}
+
+	// pip accepts extras on an archive file, for example "pkg.whl[security]".
 	filename := spec
 	if i := strings.LastIndex(spec, "["); i != -1 && strings.HasSuffix(spec, "]") {
 		filename = spec[:i]
 	}
 
+	filename = strings.ToLower(filename)
 	for _, ext := range []string{
 		".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz",
 		".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma",
