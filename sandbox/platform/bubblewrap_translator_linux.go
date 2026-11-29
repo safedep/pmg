@@ -99,26 +99,15 @@ func (t *bubblewrapPolicyTranslator) translate(policy *sandbox.SandboxPolicy) ([
 //
 // A symlink is inside the sandbox only when an earlier bind of a parent
 // directory exposes it. Otherwise bwrap creates the destination itself, as
-// for the essential system paths, and the path stays as it is.
+// for the essential system paths, and the path stays as it is. The target is
+// resolved as the sandbox sees it, which can differ from the host: the mount
+// point of a bound directory symlink is a real directory there.
 func resolveSymlinkMounts(args []string) []string {
 	out := append([]string{}, args...)
-	// The mounts so far, in order. hostBinds[i] is true when mount i binds a
-	// host path onto the same path.
-	var dests []string
-	var hostBinds []bool
-	resolved := make(map[string]string)
-
-	exposed := func(path string) bool {
-		for i := len(dests) - 1; i >= 0; i-- {
-			if dests[i] == path {
-				return false
-			}
-			if strings.HasPrefix(path, strings.TrimSuffix(dests[i], "/")+"/") {
-				return hostBinds[i]
-			}
-		}
-		return false
-	}
+	var mounts []bwrapMount
+	// The previous --tmpfs destination, before and after resolving, for the
+	// --remount-ro that follows it.
+	var tmpfsPath, tmpfsTarget string
 
 	for i := 0; i < len(out); i++ {
 		var src, dst int
@@ -128,9 +117,8 @@ func resolveSymlinkMounts(args []string) []string {
 		case "--tmpfs", "--proc":
 			src, dst = -1, i+1
 		case "--remount-ro":
-			// Follows the --tmpfs it remounts.
-			if target, ok := resolved[out[i+1]]; ok {
-				out[i+1] = target
+			if out[i+1] == tmpfsPath {
+				out[i+1] = tmpfsTarget
 			}
 			i++
 			continue
@@ -140,23 +128,102 @@ func resolveSymlinkMounts(args []string) []string {
 
 		path := out[dst]
 		hostBind := src >= 0 && out[src] == path
-		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 && exposed(path) {
-			if target, err := filepath.EvalSymlinks(path); err == nil {
-				if hostBind {
-					out[src] = target
-				}
-				out[dst] = target
-				resolved[path] = target
-				log.Debugf("Mounting on '%s', the target of symlink '%s'", target, path)
+		if target, ok := sandboxSymlinkTarget(mounts, path); ok {
+			if hostBind {
+				out[src] = target
 			}
+			out[dst] = target
+			log.Debugf("Mounting on '%s', the target of symlink '%s'", target, path)
 		}
 
-		dests = append(dests, out[dst])
-		hostBinds = append(hostBinds, hostBind)
+		if out[i] == "--tmpfs" {
+			tmpfsPath, tmpfsTarget = path, out[dst]
+		}
+
+		mounts = append(mounts, bwrapMount{
+			dest:      out[dst],
+			hostBind:  hostBind,
+			otherBind: src >= 0 && !hostBind,
+		})
 		i = dst
 	}
 
 	return out
+}
+
+// bwrapMount is a mount already in the argument list. hostBind binds a host
+// path onto the same path, otherBind binds it onto a different one.
+type bwrapMount struct {
+	dest      string
+	hostBind  bool
+	otherBind bool
+}
+
+// coveringMount returns the latest mount that decides what path is in the
+// sandbox, and whether path is that mount point itself.
+func coveringMount(mounts []bwrapMount, path string) (mount bwrapMount, isMountPoint, found bool) {
+	for i := len(mounts) - 1; i >= 0; i-- {
+		if mounts[i].dest == path {
+			return mounts[i], true, true
+		}
+		if strings.HasPrefix(path, strings.TrimSuffix(mounts[i].dest, "/")+"/") {
+			return mounts[i], false, true
+		}
+	}
+	return bwrapMount{}, false, false
+}
+
+// sandboxSymlinkTarget returns where path leads when it is a symlink in the
+// sandbox. It reports false when path is not one, or when the target cannot
+// be established from the mounts.
+func sandboxSymlinkTarget(mounts []bwrapMount, path string) (string, bool) {
+	// The same limit as the kernel.
+	const maxLinks = 40
+
+	if mount, isMountPoint, found := coveringMount(mounts, path); !found || isMountPoint || !mount.hostBind {
+		return "", false
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return "", false
+	}
+
+	current := "/"
+	pending := strings.Split(path, "/")
+	links := 0
+	for len(pending) > 0 {
+		next := filepath.Join(current, pending[0])
+		pending = pending[1:]
+
+		mount, isMountPoint, found := coveringMount(mounts, next)
+		if !found || isMountPoint {
+			current = next
+			continue
+		}
+		if mount.otherBind {
+			return "", false
+		}
+
+		if info, err := os.Lstat(next); !mount.hostBind || err != nil || info.Mode()&os.ModeSymlink == 0 {
+			current = next
+			continue
+		}
+
+		link, err := os.Readlink(next)
+		links++
+		if err != nil || links > maxLinks {
+			return "", false
+		}
+		if filepath.IsAbs(link) {
+			current = "/"
+		}
+		pending = append(strings.Split(link, "/"), pending...)
+	}
+
+	if _, err := os.Stat(current); err != nil {
+		return "", false
+	}
+
+	return current, true
 }
 
 // addEssentialSystemPermissions adds bind mounts for essential system paths

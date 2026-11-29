@@ -70,6 +70,52 @@ func TestBubblewrapKeepsUnexposedSymlinkPath(t *testing.T) {
 	}, got, "%s must not be rewritten to %s", dirLink, dir)
 }
 
+// The mount point of a bound directory symlink is a real directory in the
+// sandbox, so a relative link inside it stays under that mount point.
+func TestBubblewrapResolvesRelativeLinkInSandboxView(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	tools := filepath.Join(root, "tools")
+	alias := filepath.Join(root, "alias")
+	require.NoError(t, os.Mkdir(tools, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "python3"), []byte("x"), 0o755))
+	require.NoError(t, os.Symlink("python3", filepath.Join(tools, "python")))
+	require.NoError(t, os.Symlink(tools, alias))
+
+	got := resolveSymlinkMounts([]string{
+		"--ro-bind-try", alias, alias,
+		"--ro-bind", "/dev/null", filepath.Join(alias, "python"),
+	})
+
+	assert.Equal(t, []string{
+		"--ro-bind-try", alias, alias,
+		"--ro-bind", "/dev/null", filepath.Join(alias, "python3"),
+	}, got)
+}
+
+// A --remount-ro belongs to the --tmpfs before it, even when an earlier mount
+// on the same path was moved to a symlink target.
+func TestBubblewrapRemountFollowsItsTmpfs(t *testing.T) {
+	_, _, _, dirLink := symlinkFixture(t)
+	root := filepath.Dir(dirLink)
+	target := filepath.Join(root, "usrbin")
+
+	got := resolveSymlinkMounts([]string{
+		"--ro-bind", root, root,
+		"--tmpfs", dirLink, "--remount-ro", dirLink,
+		"--tmpfs", root, "--remount-ro", root,
+		"--tmpfs", dirLink, "--remount-ro", dirLink,
+	})
+
+	assert.Equal(t, []string{
+		"--ro-bind", root, root,
+		"--tmpfs", target, "--remount-ro", target,
+		"--tmpfs", root, "--remount-ro", root,
+		"--tmpfs", dirLink, "--remount-ro", dirLink,
+	}, got)
+}
+
 func TestBubblewrapStartsWithSymlinkDenies(t *testing.T) {
 	requireBubblewrap(t)
 	_, fileLink, _, dirLink := symlinkFixture(t)
