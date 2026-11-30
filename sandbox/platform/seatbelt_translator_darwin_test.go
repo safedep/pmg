@@ -13,6 +13,7 @@ import (
 	"github.com/safedep/dry/utils"
 	"github.com/safedep/pmg/internal/platform/platformtest"
 	"github.com/safedep/pmg/sandbox"
+	"github.com/safedep/pmg/sandbox/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -810,6 +811,29 @@ func TestSeatbeltMandatoryDenySuppression(t *testing.T) {
 		assert.Contains(t, out, fmt.Sprintf(`(deny file-read* (subpath "%s")`, filepath.Join(home, ".env")))
 		assert.Contains(t, out, fmt.Sprintf(`(deny file-read* (subpath "%s")`, filepath.Join(cwd, ".ssh")))
 	})
+}
+
+func TestSeatbeltMandatoryGlobExceptions(t *testing.T) {
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	policy := &sandbox.SandboxPolicy{Filesystem: sandbox.FilesystemPolicy{
+		AllowRead:  []string{"${CWD}/.env.local", "${CWD}/.env.dev*", "${CWD}/.git/hooks/example"},
+		AllowWrite: []string{"${CWD}/.env.test"},
+		DenyRead:   []string{"${CWD}/.env.*"},
+	}}
+	out := translateFilesystemForTest(t, policy)
+	for _, pattern := range []string{filepath.Join(cwd, ".env.*"), "**/.env.*"} {
+		filter := fmt.Sprintf(`(regex #"%s")`, util.GlobToRegex(pattern))
+		for op, name := range map[string]string{"file-read*": ".env.local", "file-write*": ".env.test"} {
+			assert.Contains(t, out, fmt.Sprintf(`(deny %s (require-all %s (require-not (literal %q)))`,
+				op, filter, filepath.Join(cwd, name)))
+		}
+		assert.Contains(t, out, "(deny file-write-unlink "+filter)
+	}
+	// The profile deny still covers the read exception in the mandatory glob.
+	assert.Contains(t, out, fmt.Sprintf(`(deny file-read* (regex #"%s") (with message`,
+		util.GlobToRegex(filepath.Join(cwd, ".env.*"))))
+	assert.NotContains(t, out, fmt.Sprintf(`(require-not (literal %q))`, filepath.Join(cwd, ".git/hooks/example")))
 }
 
 func translateFilesystemForTest(t *testing.T, policy *sandbox.SandboxPolicy) string {

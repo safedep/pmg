@@ -35,7 +35,7 @@ such as `.claude`, `.cursor`, `.devcontainer`, `.idea` and `.husky`.
 - **The project directory is writable by default**: The built-in package manager profiles allow writes to `${CWD}` and `${CWD}/**` so install scripts and build output work without per-path allowances. Mandatory denies still block credential files inside the project, and writes to `.git`, `.github/workflows` and `.vscode` at the project root. On macOS, files inside a nested credential directory such as `sub/.aws` can stay readable. The whole `.git` directory is write-denied unless `allow_git_config: true` is set, because hooks and config also live under `.git/modules` and `.git/worktrees`. The `git` preset opts out with an exact `${CWD}/.git` entry while the top-level hooks stay denied and config stays write-denied. Submodule hooks and config under `.git/modules` can become writable with this opt-out.
 - **Runtime overrides remove only exact-match deny entries**: When `--sandbox-allow` adds a path to an allow list, PMG removes equal entries after path expansion.
   An identical glob override can remove a glob deny such as `/etc/**`.
-  A narrower path cannot remove a broader glob deny. An exact-match entry in `allow_read` or `allow_write` (policy or runtime) opts out of the mandatory deny for that credential file. `.git/hooks` does not accept opt-outs.
+  A narrower path keeps the broader deny in the profile. On macOS, an exact path can make an exception for one file in a mandatory credential glob. `.git/hooks` does not accept opt-outs.
 - **Profile inheritance is a chain**: A profile inherits from one parent, and the parent can inherit in turn. A built-in profile inherits only from a built-in. A custom profile inherits from a built-in profile, a policy template (by name), a user profile (by name) or a file path, in that order. A relative path is read from the directory of the file that names it. A built-in name wins over a template of the same name, so a template that overrides a built-in is reached only through `policies.<pm>.profile`. Lists merge by union from the base down. A child without `package_managers` takes them from its parent. Boolean fields (`allow_pty`, `allow_git_config`, `allow_unix_sockets`, `allow_network_bind`, `network_via_proxy_only`, `allow_direct_dns`, and `network.deny_ip_literals`) in the child override the parent. A chain that loops is an error. `pmg sandbox profile show <name> --resolved --json` prints the chain as `lineage`.
 - **Variable expansion is runtime-only**: Policy paths use `${HOME}`, `${CWD}`, `${TMPDIR}` and the XDG Base Directory variables `${XDG_CACHE_HOME}`, `${XDG_CONFIG_HOME}`, `${XDG_DATA_HOME}` and `${XDG_STATE_HOME}`. PMG expands them when it sets up the sandbox, not when it reads the policy. An XDG variable expands to its value in the environment, or to its default below `$HOME` (see the table below). Presets cannot use the XDG variables.
 
@@ -75,6 +75,9 @@ To opt out, list the literal path in `allow_read` or `allow_write` in your polic
 also suppresses the matching `**/<file>` glob on the same direction, so `--sandbox-allow
 read=./.env` is enough to read `${CWD}/.env`. Suppression needs an exact match after expansion. A
 broad glob such as `${HOME}/**` does not opt out of `${HOME}/.aws`. The unnamed absolute form stays denied.
+On macOS, `--sandbox-allow read=./.env.local` allows a read of that file. The mandatory
+`.env.*` glob still blocks other matching files. A separate profile deny still applies.
+The same rule applies to `allow_write`. Seatbelt keeps the rename and unlink restrictions.
 `.git/hooks` does not accept opt-outs because hooks can execute arbitrary code.
 
 ### Environment Variable Protection
@@ -447,8 +450,8 @@ An identical glob override removes that glob deny.
 A narrower override does not. An exact-match entry in `allow_read`
 or `allow_write` (in the policy or via `--sandbox-allow read=...` / `write=...`) opts out of the
 mandatory deny for that credential file. PMG treats both channels as explicit user intent.
-Suppression needs an exact match. Broad paths and globs do not opt out. `.git/hooks` does not
-accept opt-outs.
+On macOS, an exact path can also make a single-file exception to a mandatory credential glob.
+`.git/hooks` does not accept opt-outs.
 
 ### Project Overlays
 

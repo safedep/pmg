@@ -24,10 +24,11 @@ func expandAll(patterns []string) ([]string, error) {
 }
 
 // mandatoryDenySet is the mandatory deny patterns of a policy, with the
-// expanded allow_read list that suppressed some of them.
+// expanded allow lists for each direction.
 type mandatoryDenySet struct {
 	util.MandatoryDenyResult
-	expandedAllowRead []string
+	expandedAllowRead  []string
+	expandedAllowWrite []string
 }
 
 // mandatoryDenies returns the mandatory deny patterns of policy, and logs
@@ -60,5 +61,9 @@ func mandatoryDenies(policy *sandbox.SandboxPolicy) (mandatoryDenySet, error) {
 		log.Warnf("sandbox: mandatory deny %q suppressed for write by explicit allow rule in policy %q", p, policy.Name)
 	}
 
-	return mandatoryDenySet{MandatoryDenyResult: result, expandedAllowRead: expandedAllowRead}, nil
+	return mandatoryDenySet{
+		MandatoryDenyResult: result,
+		expandedAllowRead:   expandedAllowRead,
+		expandedAllowWrite:  expandedAllowWrite,
+	}, nil
 }

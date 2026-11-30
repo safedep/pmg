@@ -287,6 +287,12 @@
   tier: P0
   guarantee: "Under `pmg sandbox exec`, a read of ~/.aws/credentials fails and its content never reaches stdout."
   labels: [sandbox, exec, block]
+- id: sandbox/exec/allows-one-credential-file
+  title: "Seatbelt allows access to one named credential file"
+  category: sandbox
+  tier: P0
+  guarantee: "An exact read or write override for .env.local applies only to that path and operation on macOS."
+  labels: [sandbox, exec, offline]
 - id: sandbox/exec/blocks-link-and-syscall-bypass
   title: "sandbox exec denies credential reads through links and legacy open"
   category: sandbox

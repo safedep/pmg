@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/safedep/dry/utils"
@@ -157,19 +159,52 @@ func globDoubleStarAutoAllowParentDirIfNeeded(sb *strings.Builder, pattern strin
 }
 
 func writeSeatbeltDenyRule(sb *strings.Builder, operation, matcher, value, message string) {
-	sb.WriteString("(deny ")
-	sb.WriteString(operation)
-	sb.WriteString("* (")
-	sb.WriteString(matcher)
+	filter := fmt.Sprintf(`(%s "%s")`, matcher, value)
 	if matcher == "regex" {
-		sb.WriteString(" #\"")
-	} else {
-		sb.WriteString(" \"")
+		filter = fmt.Sprintf(`(regex #"%s")`, value)
 	}
-	sb.WriteString(value)
-	sb.WriteString("\") (with message \"")
-	sb.WriteString(message)
-	sb.WriteString("\"))\n")
+	writeSeatbeltFilteredDeny(sb, operation+"*", filter, message)
+}
+
+func writeSeatbeltFilteredDeny(sb *strings.Builder, operation, filter, message string) {
+	sb.WriteString(fmt.Sprintf("(deny %s %s (with message %q))\n", operation, filter, message))
+}
+
+// A literal exception belongs to one mandatory credential glob. Other denies still apply.
+func seatbeltCredentialExceptions(pattern, regex string, allows []string) ([]string, error) {
+	if len(allows) == 0 || !slices.ContainsFunc(util.DANGEROUS_FILES, func(name string) bool {
+		return strings.HasSuffix(pattern, "/"+name)
+	}) {
+		return nil, nil
+	}
+	re, err := regexp.Compile(regex)
+	if err != nil {
+		return nil, fmt.Errorf("invalid mandatory deny pattern %q: %w", pattern, err)
+	}
+	var exceptions []string
+	for _, path := range allows {
+		if filepath.IsAbs(path) && !util.ContainsGlob(path) && re.MatchString(path) {
+			exceptions = append(exceptions, fmt.Sprintf(`(require-not (literal %q))`, path))
+		}
+	}
+	return exceptions, nil
+}
+
+func (t *seatbeltPolicyTranslator) writeMandatoryGlobDeny(sb *strings.Builder, operation, pattern string, allows []string) error {
+	regex := util.GlobToRegex(pattern)
+	exceptions, err := seatbeltCredentialExceptions(pattern, regex, allows)
+	if err != nil {
+		return err
+	}
+	filter := fmt.Sprintf(`(regex #"%s")`, regex)
+	if len(exceptions) > 0 {
+		if operation == "file-write" {
+			writeSeatbeltFilteredDeny(sb, "file-write-unlink", filter, seatbeltLogMessage(t.logTag, "file-write-unlink", pattern))
+		}
+		filter = "(require-all " + filter + " " + strings.Join(exceptions, " ") + ")"
+	}
+	writeSeatbeltFilteredDeny(sb, operation+"*", filter, seatbeltLogMessage(t.logTag, operation, pattern))
+	return nil
 }
 
 // seatbeltPinRules returns file-write-unlink denies for the paths that hold
@@ -603,8 +638,9 @@ func (t *seatbeltPolicyTranslator) translateFilesystem(policy *sandbox.SandboxPo
 			}
 
 			if util.ContainsGlob(expanded) {
-				regexPattern := util.GlobToRegex(expanded)
-				writeSeatbeltDenyRule(sb, "file-write", "regex", regexPattern, seatbeltLogMessage(t.logTag, "file-write", expanded))
+				if err := t.writeMandatoryGlobDeny(sb, "file-write", expanded, mandatoryResult.expandedAllowWrite); err != nil {
+					return err
+				}
 			} else {
 				writeSeatbeltDenyRule(sb, "file-write", "subpath", expanded, seatbeltLogMessage(t.logTag, "file-write", expanded))
 			}
@@ -618,8 +654,9 @@ func (t *seatbeltPolicyTranslator) translateFilesystem(policy *sandbox.SandboxPo
 			}
 
 			if util.ContainsGlob(expanded) {
-				regexPattern := util.GlobToRegex(expanded)
-				writeSeatbeltDenyRule(sb, "file-read", "regex", regexPattern, seatbeltLogMessage(t.logTag, "file-read", expanded))
+				if err := t.writeMandatoryGlobDeny(sb, "file-read", expanded, mandatoryResult.expandedAllowRead); err != nil {
+					return err
+				}
 			} else {
 				writeSeatbeltDenyRule(sb, "file-read", "subpath", expanded, seatbeltLogMessage(t.logTag, "file-read", expanded))
 			}
