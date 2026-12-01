@@ -291,7 +291,7 @@
   title: "Seatbelt allows access to one named credential file"
   category: sandbox
   tier: P0
-  guarantee: "An exact read or write override for .env.local applies only to that path and operation on macOS."
+  guarantee: "Seatbelt grants the named operation on one credential file and prevents a rename from redirecting a nested override."
   labels: [sandbox, exec, offline]
 - id: sandbox/exec/blocks-link-and-syscall-bypass
   title: "sandbox exec denies credential reads through links and legacy open"
