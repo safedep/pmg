@@ -928,7 +928,7 @@ func TestLandlockExactCredentialGrant(t *testing.T) {
 			read := tc.read && !tc.denyRead
 			assert.Equal(t, !read, isPathDenied(path, unix.O_RDONLY, entries))
 			assert.Equal(t, !tc.write, isPathDenied(path, unix.O_WRONLY, entries))
-			assert.Equal(t, !(read && tc.write), isPathDenied(path, unix.O_RDWR, entries))
+			assert.Equal(t, !read || !tc.write, isPathDenied(path, unix.O_RDWR, entries))
 			assert.True(t, isPathDenied(filepath.Join(dir, ".env.other"), unix.O_RDONLY, entries))
 			assert.True(t, isPathDenied(filepath.Join(dir, ".env.other"), unix.O_WRONLY, entries))
 			for _, flags := range []int{unix.O_ACCMODE, unix.O_ACCMODE | unix.O_TRUNC} {
