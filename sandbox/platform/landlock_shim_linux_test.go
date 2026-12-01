@@ -40,7 +40,9 @@ func TestLandlockCredentialFileTypes(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	require.NoError(t, os.WriteFile(hard, nil, 0o600))
 	require.NoError(t, os.Link(hard, filepath.Join(dir, "alias")))
-	require.NoError(t, os.Symlink(file, link))
+	unlisted := filepath.Join(dir, ".env.unlisted")
+	require.NoError(t, os.WriteFile(unlisted, nil, 0o600))
+	require.NoError(t, os.Symlink(unlisted, link))
 	require.NoError(t, os.Mkdir(folder, 0o700))
 	paths := []string{file, hard, link, folder, missing}
 	p := newTestPolicy()
@@ -63,7 +65,8 @@ func TestLandlockCredentialFileTypes(t *testing.T) {
 				return nil
 			})
 			require.NoError(t, err)
-			assert.Equal(t, path != file, isPathDenied(path, unix.O_RDONLY, entries))
+			resolved := canonicalPath(uint32(os.Getpid()), "/", path, true)
+			assert.Equal(t, path != file, isPathDenied(resolved, unix.O_RDONLY, entries))
 		})
 	}
 	child := filepath.Join(folder, ".env.inner")
