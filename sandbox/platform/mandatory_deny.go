@@ -4,6 +4,10 @@ package platform
 
 import (
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/utils"
@@ -66,4 +70,24 @@ func mandatoryDenies(policy *sandbox.SandboxPolicy) (mandatoryDenySet, error) {
 		expandedAllowRead:   expandedAllowRead,
 		expandedAllowWrite:  expandedAllowWrite,
 	}, nil
+}
+
+// A literal exception belongs to one mandatory credential glob. Other denies still apply.
+func credentialGlobExceptions(pattern string, allows []string) ([]string, error) {
+	if len(allows) == 0 || !util.ContainsGlob(pattern) || !slices.ContainsFunc(util.DANGEROUS_FILES, func(name string) bool {
+		return strings.HasSuffix(pattern, "/"+name)
+	}) {
+		return nil, nil
+	}
+	re, err := regexp.Compile(util.GlobToRegex(pattern))
+	if err != nil {
+		return nil, fmt.Errorf("invalid mandatory deny pattern %q: %w", pattern, err)
+	}
+	var exceptions []string
+	for _, path := range allows {
+		if filepath.IsAbs(path) && !util.ContainsGlob(path) && re.MatchString(path) {
+			exceptions = append(exceptions, path)
+		}
+	}
+	return exceptions, nil
 }

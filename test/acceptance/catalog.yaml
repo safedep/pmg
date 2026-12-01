@@ -288,10 +288,10 @@
   guarantee: "Under `pmg sandbox exec`, a read of ~/.aws/credentials fails and its content never reaches stdout."
   labels: [sandbox, exec, block]
 - id: sandbox/exec/allows-one-credential-file
-  title: "Seatbelt allows access to one named credential file"
+  title: "Landlock and Seatbelt allow access to one named credential file"
   category: sandbox
   tier: P0
-  guarantee: "Seatbelt grants the named operation on one credential file and prevents a rename from redirecting a nested override."
+  guarantee: "Landlock and Seatbelt grant the named operation on one credential file and prevent a rename from redirecting a nested override."
   labels: [sandbox, exec, offline]
 - id: sandbox/exec/blocks-link-and-syscall-bypass
   title: "sandbox exec denies credential reads through links and legacy open"

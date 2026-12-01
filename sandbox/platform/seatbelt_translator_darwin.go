@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/safedep/dry/utils"
@@ -170,29 +168,9 @@ func writeSeatbeltFilteredDeny(sb *strings.Builder, operation, filter, message s
 	sb.WriteString(fmt.Sprintf("(deny %s %s (with message %q))\n", operation, filter, message))
 }
 
-// A literal exception belongs to one mandatory credential glob. Other denies still apply.
-func seatbeltCredentialExceptions(pattern, regex string, allows []string) ([]string, error) {
-	if len(allows) == 0 || !slices.ContainsFunc(util.DANGEROUS_FILES, func(name string) bool {
-		return strings.HasSuffix(pattern, "/"+name)
-	}) {
-		return nil, nil
-	}
-	re, err := regexp.Compile(regex)
-	if err != nil {
-		return nil, fmt.Errorf("invalid mandatory deny pattern %q: %w", pattern, err)
-	}
-	var exceptions []string
-	for _, path := range allows {
-		if filepath.IsAbs(path) && !util.ContainsGlob(path) && re.MatchString(path) {
-			exceptions = append(exceptions, path)
-		}
-	}
-	return exceptions, nil
-}
-
 func (t *seatbeltPolicyTranslator) writeMandatoryGlobDeny(sb *strings.Builder, operation, pattern string, allows []string) ([]string, error) {
 	regex := util.GlobToRegex(pattern)
-	exceptions, err := seatbeltCredentialExceptions(pattern, regex, allows)
+	exceptions, err := credentialGlobExceptions(pattern, allows)
 	if err != nil {
 		return nil, err
 	}

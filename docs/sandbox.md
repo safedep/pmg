@@ -81,13 +81,12 @@ For an existing file covered by the mandatory `.env.*` glob, the driver determin
 
 | Driver | `--sandbox-allow read=./.env.local` | `--sandbox-allow write=./.env.local` |
 | --- | --- | --- |
-| Seatbelt (macOS) | Allows reading that file. | Allows writing that file. Reads still need their own grant. |
+| Seatbelt (macOS) and Landlock (Linux) | Allows reading that file. | Allows writing that file. Reads still need their own grant. |
 | Bubblewrap (Linux) | Mounts that file read-only. | Keeps the file write-protected. |
-| Landlock (Linux) | Keeps the read denied. | Keeps the write denied. |
 
-On Seatbelt, separate profile denies still apply. The sandbox prevents renaming the file or its writable parent directories.
+On Seatbelt and Landlock, separate profile denies still apply. The sandbox prevents renaming the file or its writable parent directories.
 Create any missing parent directories before starting a run with a nested override.
-On Landlock, `pmg sandbox explain` can suggest an exact override even when the mandatory glob still blocks the operation.
+On Landlock, use the real path to an existing regular file. The file must have no other hard links.
 
 ### Environment Variable Protection
 

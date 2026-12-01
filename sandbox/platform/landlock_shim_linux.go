@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/landlock-lsm/go-landlock/landlock"
 	llsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
+	"github.com/safedep/dry/log"
 	"golang.org/x/sys/unix"
 )
 
@@ -49,9 +51,8 @@ func RunLandlockShim(policyFile string, notifySocketFd int, args []string) error
 
 	// Landlock runs before seccomp. It opens each rule path, and the
 	// supervisor would deny those opens against the deny list.
-	rules := shimFilesystemRules(policy.FilesystemRules)
-	cfg := landlockSelectConfig(policy)
-	if err := cfg.BestEffort().RestrictPaths(rules...); err != nil {
+	cfg := landlockSelectConfig(policy).BestEffort()
+	if err := applyShimFilesystemRules(policy.FilesystemRules, cfg.RestrictPaths); err != nil {
 		return fmt.Errorf("shim: landlock restrict: %w", err)
 	}
 
@@ -121,27 +122,62 @@ func sendFdToSocket(sockFd, fd int) error {
 	return nil
 }
 
-// shimFilesystemRules builds the Landlock rules. A rule binds to the inode
+func singleCredentialFile(st *unix.Stat_t) bool {
+	return st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink == 1
+}
+
+// applyShimFilesystemRules installs the Landlock rules. A rule binds to the inode
 // at restrict time, so a path that cannot be opened grants nothing.
 // IgnoreIfMissing covers a missing path, but a path through a file, such as
 // .git/config in a linked worktree where .git is a file, fails with ENOTDIR
 // and would abort the sandbox. Skip every path that does not stat.
-func shimFilesystemRules(fsRules []landlockPathRule) []landlock.Rule {
+func applyShimFilesystemRules(fsRules []landlockPathRule, apply func(...landlock.Rule) error) error {
 	var rules []landlock.Rule
 	for _, r := range fsRules {
-		access := landlockAdjustAccessForPath(r.Path, r.Access)
-		if access == 0 {
+		if r.ExactFile {
+			// Landlock grants rights to the inode. Give the library the same
+			// descriptor we checked, even if the pathname changes during setup.
+			fd, err := unix.Openat2(unix.AT_FDCWD, r.Path, &unix.OpenHow{
+				Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
+			})
+			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("open credential file %q: %w", r.Path, err)
+			}
+			defer func() {
+				if err := unix.Close(fd); err != nil {
+					log.Warnf("sandbox: failed to close credential file descriptor: %v", err)
+				}
+			}()
+			var st unix.Stat_t
+			if err := unix.Fstat(fd, &st); err != nil {
+				return fmt.Errorf("stat credential file %q: %w", r.Path, err)
+			}
+			if !singleCredentialFile(&st) {
+				continue
+			}
+			r.Path = fmt.Sprintf("/proc/self/fd/%d", fd)
+			r.Access &= landlockFileAccess
+		} else {
+			info, err := os.Stat(r.Path)
+			if err != nil {
+				continue
+			}
+			if !info.IsDir() {
+				r.Access &= landlockFileAccess
+			}
+		}
+		if r.Access == 0 {
 			// A zero-access rule is a no-op; go-landlock errors on it.
 			continue
 		}
-		if _, err := os.Stat(r.Path); err != nil {
-			continue
-		}
 		rules = append(rules, landlock.PathAccess(
-			landlock.AccessFSSet(access), r.Path,
+			landlock.AccessFSSet(r.Access), r.Path,
 		))
 	}
-	return rules
+	return apply(rules...)
 }
 
 // checkCgoLandlock refuses a run that would never finish. Below Landlock
