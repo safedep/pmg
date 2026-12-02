@@ -38,6 +38,15 @@ func (s *stubMalwareAnalysisServiceClient) QueryPackageAnalysis(ctx context.Cont
 	return s.resp, s.err
 }
 
+// isolateConfig loads an empty config directory so the test does not read the
+// config file of the developer who runs it.
+func isolateConfig(t *testing.T) {
+	t.Helper()
+	t.Cleanup(config.Reload)
+	t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+	config.Reload()
+}
+
 // helper to make a basic PackageVersion for tests
 func makePkgVersion(name, version string) *packagev1.PackageVersion {
 	return &packagev1.PackageVersion{
@@ -166,6 +175,7 @@ func TestMalysisQueryAnalyzer_AlwaysBlockOnVerifiedMalware(t *testing.T) {
 }
 
 func TestMalysisQueryAnalyzer_HonorsExclusionForFlaggedPackage(t *testing.T) {
+	isolateConfig(t)
 	cfg := config.Get()
 	origParanoid := cfg.Config.Paranoid
 	cfg.Config.Paranoid = false
