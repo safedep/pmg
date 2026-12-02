@@ -1,6 +1,8 @@
 package updatecheck
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,13 +10,14 @@ import (
 
 func TestDetectInstall(t *testing.T) {
 	const (
-		npmCommand    = "npm install -g @safedep/pmg@latest"
-		goCommand     = "CGO_ENABLED=0 go install github.com/safedep/pmg@latest"
-		chocoRoot     = `C:\ProgramData\chocolatey`
-		programFiles  = `C:\Program Files`
-		localBinPath  = "/usr/bin:/home/dev/.local/bin"
-		systemBinPath = "/usr/bin:/usr/local/bin"
+		npmCommand   = "npm install -g @safedep/pmg@latest"
+		goCommand    = "CGO_ENABLED=0 go install github.com/safedep/pmg@latest"
+		chocoRoot    = `C:\ProgramData\chocolatey`
+		programFiles = `C:\Program Files`
 	)
+	pathList := func(dirs ...string) string { return strings.Join(dirs, string(filepath.ListSeparator)) }
+	localBinPath := pathList("/usr/bin", "/home/dev/.local/bin")
+	systemBinPath := pathList("/usr/bin", "/usr/local/bin")
 	tests := []struct {
 		name       string
 		executable string
@@ -114,7 +117,7 @@ func TestDetectInstall(t *testing.T) {
 		{
 			name:       "/usr/local/bin when the script would pick the user bin directory",
 			executable: "/usr/local/bin/pmg",
-			env:        map[string]string{"PATH": localBinPath + ":/usr/local/bin"},
+			env:        map[string]string{"PATH": pathList(localBinPath, "/usr/local/bin")},
 			want:       Install{},
 		},
 		{
