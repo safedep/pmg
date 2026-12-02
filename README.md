@@ -441,8 +441,9 @@ PMG tells you when a newer release exists. After a package manager command, it p
   Release notes: https://github.com/safedep/pmg/releases/tag/v1.7.0
 ```
 
-- PMG asks `api.github.com` for the latest release at most once a day, in the background. A command
-  never waits for it. The request carries no data about you or your packages.
+- PMG asks `api.github.com` for the latest release at most once a day, in the background. When a
+  request gets no answer, PMG tries again after one hour. A command never waits for it. The request
+  carries no data about you or your packages.
 - When stderr is not a terminal, for example when an AI agent runs the command, PMG prints the same
   facts on one plain line. The line asks the agent to ask you before it upgrades PMG.
 - `pmg version` shows the saved answer. `pmg version --check --json` asks GitHub now and also prints

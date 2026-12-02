@@ -14,16 +14,31 @@ import (
 )
 
 func TestGateIsOffForAManagedConfig(t *testing.T) {
+	cfg := loadManagedConfig(t, 0o644)
+	require.True(t, cfg.IsManaged())
+	assert.Equal(t, OffManaged, Gate(cfg, fakeEnv(nil)))
+}
+
+// PMG ignores a managed config that another account can write. The endpoint
+// is still managed, so the gate fails closed.
+func TestGateIsOffForARefusedManagedConfig(t *testing.T) {
+	cfg := loadManagedConfig(t, 0o666)
+	require.False(t, cfg.IsManaged())
+	require.Error(t, cfg.ManagedConfigError())
+	assert.Equal(t, OffManaged, Gate(cfg, fakeEnv(nil)))
+}
+
+func loadManagedConfig(t *testing.T, mode os.FileMode) *config.RuntimeConfig {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "safedep", "pmg")
+	file := filepath.Join(dir, "config.yml")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.Chmod(filepath.Dir(dir), 0o755))
 	require.NoError(t, os.Chmod(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte("disable_update_check: false\n"), 0o644))
+	require.NoError(t, os.WriteFile(file, []byte("disable_update_check: false\n"), mode))
+	require.NoError(t, os.Chmod(file, mode))
 	t.Setenv("PMG_CONFIG_DIR", t.TempDir())
 	platformtest.TrustCurrentUser(t)
 	t.Cleanup(config.SetManagedConfigDirForTest(dir))
-
-	cfg := config.Get()
-	require.True(t, cfg.IsManaged())
-	assert.Equal(t, OffManaged, Gate(cfg, fakeEnv(nil)))
+	return config.Get()
 }

@@ -73,8 +73,10 @@ func Gate(cfg *config.RuntimeConfig, env Env) Off {
 	return ""
 }
 
+// managed fails closed. A managed config that PMG refuses still marks a
+// managed endpoint, as in pmg setup doctor.
 func managed(cfg *config.RuntimeConfig, env Env) bool {
-	if cfg.IsManaged() {
+	if cfg.IsManaged() || cfg.ManagedConfigError() != nil {
 		return true
 	}
 	for _, path := range platform.SharedManagedFilePaths() {
