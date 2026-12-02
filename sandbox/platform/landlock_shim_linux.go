@@ -49,6 +49,8 @@ func RunLandlockShim(policyFile string, notifySocketFd int, args []string) error
 		return fmt.Errorf("shim: %w", err)
 	}
 
+	log.InitZapLogger("pmg", "landlock-shim")
+
 	// Landlock runs before seccomp. It opens each rule path, and the
 	// supervisor would deny those opens against the deny list.
 	cfg := landlockSelectConfig(policy).BestEffort()
@@ -140,7 +142,12 @@ func applyShimFilesystemRules(fsRules []landlockPathRule, apply func(...landlock
 			fd, err := unix.Openat2(unix.AT_FDCWD, r.Path, &unix.OpenHow{
 				Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
 			})
-			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+			if errors.Is(err, unix.ELOOP) {
+				log.Warnf("skipping credential grant for %q because the path contains a symbolic link. Use a direct path to the file", r.Path)
+				continue
+			}
+			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
+				log.Warnf("skipping credential grant for %q: %v", r.Path, err)
 				continue
 			}
 			if err != nil {
@@ -156,6 +163,11 @@ func applyShimFilesystemRules(fsRules []landlockPathRule, apply func(...landlock
 				return fmt.Errorf("stat credential file %q: %w", r.Path, err)
 			}
 			if !singleCredentialFile(&st) {
+				if st.Mode&unix.S_IFMT != unix.S_IFREG {
+					log.Warnf("skipping credential grant for %q because it is not a regular file", r.Path)
+				} else {
+					log.Warnf("skipping credential grant for %q because it has %d hard links. The file must have one", r.Path, st.Nlink)
+				}
 				continue
 			}
 			r.Path = fmt.Sprintf("/proc/self/fd/%d", fd)
