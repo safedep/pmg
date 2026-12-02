@@ -19,7 +19,7 @@ const DefaultBundleTimeout = 15 * time.Minute
 
 func OpenBundleStore(cfg *config.RuntimeConfig, opts ...malysisbundle.StoreOption) (*malysisbundle.Store, error) {
 	if cfg.StateDir() == "" {
-		return nil, errors.New("missing PMG state directory for the Malysis bundle")
+		return nil, errors.New("missing PMG state directory for the SafeDep Threat Intel bundle")
 	}
 	return malysisbundle.NewStore(cfg.MalysisBundleDir(), opts...)
 }
@@ -63,7 +63,7 @@ func recordBundleAttempt(cfg *config.RuntimeConfig, success bool) {
 		status = "ok"
 	}
 	if err := os.WriteFile(cfg.MalysisBundleLastRunPath(), []byte(status), 0o600); err != nil {
-		log.Warnf("Cannot record the Malysis bundle sync attempt: %v", err)
+		log.Warnf("Cannot record the SafeDep Threat Intel bundle sync attempt: %v", err)
 	}
 }
 
@@ -103,7 +103,7 @@ func bundleCurrent(cfg *config.RuntimeConfig, state malysisbundle.State) bool {
 
 func DescribeBundle(state malysisbundle.State) string {
 	if !state.Readable {
-		return "No readable Malysis bundle"
+		return "No readable SafeDep Threat Intel bundle"
 	}
-	return fmt.Sprintf("Malysis bundle revision %d, generated at %s", state.Revision, state.GeneratedAt.UTC().Format(time.RFC3339))
+	return fmt.Sprintf("SafeDep Threat Intel bundle revision %d, generated at %s", state.Revision, state.GeneratedAt.UTC().Format(time.RFC3339))
 }

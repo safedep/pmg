@@ -44,7 +44,7 @@ func runSyncBackground(cmd *cobra.Command, args []string) error {
 	}
 
 	if res.BundleErr != nil {
-		log.Warnf("Auto-sync: Malysis bundle sync failed: %v", res.BundleErr)
+		log.Warnf("Auto-sync: SafeDep Threat Intel bundle sync failed: %v", res.BundleErr)
 	}
 	if res.EventsErr != nil {
 		log.Warnf("Auto-sync: sync failed after %d events: %v", res.Synced, res.EventsErr)

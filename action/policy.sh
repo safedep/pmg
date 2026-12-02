@@ -42,7 +42,7 @@ case "$help" in
     fi
     case "$pilot" in
       true|TRUE|True|1|t|T|'"true"')
-        printf '%s\n' "::error::Upgrade PMG to fetch the Malysis bundle before installation." >&2
+        printf '%s\n' "::error::Upgrade PMG to fetch the SafeDep Threat Intel bundle before installation." >&2
         exit 1
         ;;
     esac

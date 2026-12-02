@@ -204,12 +204,12 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 
 	bundle, err := openDaemonBundle(cfg)
 	if err != nil {
-		log.Warnf("Cannot open the Malysis bundle: %v", err)
+		log.Warnf("Cannot open the SafeDep Threat Intel bundle: %v", err)
 	}
 	if bundle != nil {
 		defer func() {
 			if err := bundle.Close(); err != nil {
-				log.Warnf("Cannot close the Malysis bundle: %v", err)
+				log.Warnf("Cannot close the SafeDep Threat Intel bundle: %v", err)
 			}
 		}()
 	}
@@ -627,7 +627,7 @@ func startCloudSyncLoop(cfg *config.RuntimeConfig, policy *cloudpolicy.Runtime, 
 					continue
 				}
 				if res.BundleErr != nil {
-					log.Warnf("Periodic Malysis bundle sync failed: %v", res.BundleErr)
+					log.Warnf("Periodic SafeDep Threat Intel bundle sync failed: %v", res.BundleErr)
 				}
 				if res.EventsErr != nil {
 					log.Warnf("periodic cloud sync failed: %v", res.EventsErr)

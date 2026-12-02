@@ -47,6 +47,7 @@ const (
 	checkSystemBinary       = "system-binary"
 	checkProxyEnforce       = "proxy-enforce"
 	checkManagedConfig      = "managed-config"
+	checkMalysisBundle      = "malysis-bundle"
 
 	aliasesInstalledMessage = "Shell aliases installed"
 
@@ -266,7 +267,7 @@ func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
 	}
 
 	if cfg.Config.Cloud.MalysisBundle {
-		checks = append(checks, doctor.Check{Name: "malysis-bundle", Category: categoryCloud, Run: func() doctor.CheckResult {
+		checks = append(checks, doctor.Check{Name: checkMalysisBundle, Category: categoryCloud, Run: func() doctor.CheckResult {
 			state, err := cloudsync.BundleState(cfg)
 			if err == nil && state.Readable {
 				return doctor.CheckResult{Status: doctor.StatusPass, Message: cloudsync.DescribeBundle(state)}
@@ -609,7 +610,7 @@ var checkDisplayNames = map[string]string{
 	checkManagedConfig:      "Managed config",
 	checkProxyEnforce:       "Proxy enforcement",
 	checkCloudPolicy:        "Cloud policy",
-	"malysis-bundle":        "Malysis bundle",
+	checkMalysisBundle:      "SafeDep Threat Intel bundle",
 	checkCloudCredentials:   "Cloud credentials",
 }
 

@@ -12,15 +12,15 @@ exec pmg cloud sync --require-malysis-bundle --timeout 1s
 
 env PMG_CLOUD_MALYSIS_BUNDLE=true
 ! exec pmg cloud sync --require-malysis-bundle --timeout 1s
-stderr 'no readable Malysis bundle'
+stderr 'no readable SafeDep Threat Intel bundle'
 exists $WORK/config/malysis-bundle.lastrun
 
 # The doctor check reports how to fetch the missing bundle in each cloud mode.
 exec pmg setup info --json
-stdout '"message": "No readable Malysis bundle",\s+"fix": "Run pmg cloud sync"'
+stdout '"message": "No readable SafeDep Threat Intel bundle",\s+"fix": "Run pmg cloud sync"'
 env PMG_CLOUD_ENABLED=false
 exec pmg setup info --json
-stdout '"message": "No readable Malysis bundle",\s+"fix": "Enable cloud.enabled, then run pmg cloud sync"'
+stdout '"message": "No readable SafeDep Threat Intel bundle",\s+"fix": "Enable cloud.enabled, then run pmg cloud sync"'
 
 -- config/config.yml --
 cloud:

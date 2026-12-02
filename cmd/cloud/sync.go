@@ -34,7 +34,7 @@ var (
 func newSyncCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Fetch enabled cloud policy and Malysis data and sync pending audit events",
+		Short: "Fetch enabled cloud policy and SafeDep Threat Intel data and sync pending audit events",
 		RunE:  runSync,
 	}
 
@@ -43,7 +43,7 @@ func newSyncCommand() *cobra.Command {
 		"Fetch only the cloud policy, and fail when no cloud policy applies. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
 	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
-		"Fetch a missing or due Malysis bundle when enabled. Fail if the client still has no readable file.")
+		"Fetch a missing or due Malysis (SafeDep Threat Intel) bundle when enabled. Fail if the client still has no readable file.")
 	return cmd
 }
 
@@ -141,7 +141,7 @@ func reportBundle(state malysisbundle.State, fetchErr error) error {
 
 func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
 	if errors.Is(fetchErr, malysisbundle.ErrNotEntitled) {
-		return "The tenant plan does not include the Malysis bundle.", nil
+		return "The tenant plan does not include the SafeDep Threat Intel bundle.", nil
 	}
 	if fetchErr == nil && state.Readable {
 		return "", nil
@@ -152,10 +152,10 @@ func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
 			WithHumanError("SafeDep Cloud no longer serves this bundle format").WithHelp("Upgrade PMG and run 'pmg cloud sync' again.")
 	}
 	if state.Readable {
-		return fmt.Sprintf("Malysis bundle refresh failed (%v). %s. %s", fetchErr, cloudsync.DescribeBundle(state), help), nil
+		return fmt.Sprintf("SafeDep Threat Intel bundle refresh failed (%v). %s. %s", fetchErr, cloudsync.DescribeBundle(state), help), nil
 	}
 	return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
-		WithHumanError("PMG has no readable Malysis bundle").WithHelp(help)
+		WithHumanError("PMG has no readable SafeDep Threat Intel bundle").WithHelp(help)
 }
 
 // requirePolicyOutcome maps the result of cloudsync.RequirePolicy to the
