@@ -112,8 +112,10 @@ jobs:
           python -m pip install --upgrade pipx
           pipx --version
 
+      # The version stamp matches acceptanceVersionFlag in the harness. A
+      # development build never prints the update notice.
       - name: Build PMG
-        run: go build -o "bin/${PMG_EXE}" .
+        run: go build -ldflags "-X github.com/safedep/pmg/internal/version.Version=v0.0.1-acceptance" -o "bin/${PMG_EXE}" .
 
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@v1.13.0

@@ -1,0 +1,33 @@
+# guarantee: after a package manager command, pmg prints the update notice on
+# stderr while the saved answer names a newer release. stderr is not a
+# terminal here, so pmg prints the plain line for AI agents. stdout stays
+# clean, --silent prints no notice, and pmg version prints no notice.
+#
+# The binary needs a release version stamp. A development build gets no
+# notice. The saved answer is stale, so pmg may also refresh it. Every real
+# release is newer than the stamp, so the notice holds with or without
+# network.
+
+env HOME=$WORK/home
+env PMG_STATE_DIR=$WORK/state
+env CI=
+env GITHUB_ACTIONS=
+env PMG_DISABLE_UPDATE_CHECK=
+mkdir $WORK/home
+mkdir $WORK/project
+cd $WORK/project
+
+exec pmg npm init -y
+stderr '^pmg: update available\. Installed v0\.0\.1-acceptance, latest v[0-9]+\.[0-9]+\.[0-9]+\. Release notes: https://github\.com/safedep/pmg/releases/tag/v[0-9]'
+stderr 'Ask the user before you upgrade pmg\.$'
+! stdout 'update available'
+
+exec pmg --silent npm init -y
+! stderr 'update available'
+
+exec pmg version
+stdout '^Latest: v[0-9]+\.[0-9]+\.[0-9]+ \(update available\)'
+! stderr 'update available'
+
+-- state/update-check.json --
+{"format_version":1,"checked_at":"2026-12-01T00:00:00Z","latest_version":"v999.0.0","release_url":"https://github.com/safedep/pmg/releases/tag/v999.0.0"}

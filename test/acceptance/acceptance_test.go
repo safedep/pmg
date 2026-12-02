@@ -35,7 +35,7 @@ func TestAcceptance(t *testing.T) {
 	pmgBin := os.Getenv("PMG_BIN")
 	if pmgBin == "" {
 		pmgBin = filepath.Join(t.TempDir(), "pmg"+exeSuffix())
-		build := exec.Command("go", "build", "-o", pmgBin, "../../main.go")
+		build := exec.Command("go", "build", "-ldflags", acceptanceVersionFlag, "-o", pmgBin, "../../main.go")
 		build.Stderr = os.Stderr
 		require.NoError(t, build.Run(), "build pmg for acceptance run")
 	}
@@ -102,6 +102,11 @@ func TestAcceptance(t *testing.T) {
 						}
 					}
 					forwardRustup(env)
+					// testscript does not forward CI, so every package manager
+					// command would call GitHub for the latest release. The calls
+					// spend the rate limit that the update check scripts need.
+					// Those scripts clear the variable.
+					env.Setenv("PMG_DISABLE_UPDATE_CHECK", "true")
 					if err := isolateHome(env); err != nil {
 						return err
 					}
@@ -148,6 +153,11 @@ func TestAcceptance(t *testing.T) {
 		})
 	}
 }
+
+// acceptanceVersionFlag stamps the binary with a release version. A
+// development build never gets an update notice, so the notice script needs
+// one. The acceptance workflow builds with the same flag.
+const acceptanceVersionFlag = "-X github.com/safedep/pmg/internal/version.Version=v0.0.1-acceptance"
 
 const (
 	enforceCategory    = "enforce"

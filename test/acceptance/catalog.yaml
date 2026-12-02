@@ -587,6 +587,12 @@
   tier: P2
   guarantee: "pmg version --check --json asks GitHub now, also in CI, and prints the latest tag, a release link built from the tag and release notes marked untrusted."
   labels: [version, network]
+- id: version/update-check-notice
+  title: "a package manager command prints the update notice"
+  category: version
+  tier: P1
+  guarantee: "While the saved answer names a newer release, a package manager command prints the plain update notice for agents on stderr, stdout stays clean, and --silent and pmg version print no notice."
+  labels: [version, offline]
 
 # --- enforce: eBPF enforcement for the persistent proxy (docs/persistent-proxy.md, "Kernel enforcement") ---
 # Scripts skip unless the host runs as root with kernel BTF and cgroup v2.

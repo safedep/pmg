@@ -221,7 +221,9 @@ go test ./test/acceptance/ -run TestCatalogIntegrity
 # Full suite against prod (needs network and the package managers your scripts use):
 go test -tags acceptance ./test/acceptance/
 
-# Reuse a prebuilt binary:
+# Reuse a prebuilt binary. Stamp a release version, as the workflow does, or
+# version/update-check-notice fails: a development build gets no notice.
+go build -ldflags "-X github.com/safedep/pmg/internal/version.Version=v0.0.1-acceptance" -o bin/pmg .
 PMG_BIN=$PWD/bin/pmg go test -tags acceptance ./test/acceptance/
 
 # Filter by category or labels:
