@@ -75,8 +75,8 @@ func updateReport(cmd *cobra.Command, check bool) (updatecheck.Report, error) {
 	if err != nil {
 		return report, usefulerror.NewUsefulError().
 			WithCode(errcodes.Network).
-			WithHumanError("PMG could not get the latest release from GitHub").
-			WithHelp("Check the network access to api.github.com and try again.").
+			WithHumanError(fmt.Sprintf("PMG could not get the latest release from GitHub (%v)", err)).
+			WithHelp("Check the network access to api.github.com and try again. GitHub allows 60 requests each hour from one address.").
 			Wrap(err)
 	}
 	return report, nil

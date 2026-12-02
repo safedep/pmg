@@ -17,8 +17,10 @@ mkdir $WORK/home
 mkdir $WORK/project
 cd $WORK/project
 
+# ui.ClearStatus can write a carriage return before the notice, so the
+# pattern has no start anchor.
 exec pmg npm init -y
-stderr '^pmg: update available\. Installed v0\.0\.1-acceptance, latest v[0-9]+\.[0-9]+\.[0-9]+\. Release notes: https://github\.com/safedep/pmg/releases/tag/v[0-9]'
+stderr 'pmg: update available\. Installed v0\.0\.1-acceptance, latest v[0-9]+\.[0-9]+\.[0-9]+\. Release notes: https://github\.com/safedep/pmg/releases/tag/v[0-9]'
 stderr 'Ask the user before you upgrade pmg\.$'
 ! stdout 'update available'
 
