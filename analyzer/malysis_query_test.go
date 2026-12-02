@@ -39,12 +39,24 @@ func (s *stubMalwareAnalysisServiceClient) QueryPackageAnalysis(ctx context.Cont
 }
 
 // isolateConfig loads an empty config directory so the test does not read the
-// config file of the developer who runs it.
+// config file of the developer who runs it. It also clears the PMG_CLOUD_*
+// variables and turns cloud policy off, because a managed config or the
+// environment can enable it and it changes what Analyze returns.
 func isolateConfig(t *testing.T) {
 	t.Helper()
 	t.Cleanup(config.Reload)
 	t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+	t.Setenv("PMG_CLOUD_ENABLED", "")
+	t.Setenv("PMG_CLOUD_POLICY", "")
 	config.Reload()
+	config.Get().Config.Cloud.Enabled = false
+}
+
+func TestIsolateConfigDisablesCloudPolicy(t *testing.T) {
+	t.Setenv("PMG_CLOUD_ENABLED", "true")
+	t.Setenv("PMG_CLOUD_POLICY", "true")
+	isolateConfig(t)
+	assert.False(t, config.Get().CloudPolicyEnabled())
 }
 
 // helper to make a basic PackageVersion for tests
