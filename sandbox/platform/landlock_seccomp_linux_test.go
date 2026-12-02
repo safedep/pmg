@@ -957,7 +957,7 @@ func TestReadSyscallFlags(t *testing.T) {
 	assert.Equal(t, openat2Args{flags: unix.O_WRONLY | unix.O_CREAT}, readSyscallFlags(openat, [6]uint64{0, 0, uint64(unix.O_WRONLY | unix.O_CREAT)}, nil))
 	assert.Equal(t, openat2Args{flags: unix.RENAME_EXCHANGE}, readSyscallFlags(renameat2, [6]uint64{0, 0, 0, 0, unix.RENAME_EXCHANGE}, nil))
 	assert.Equal(t, openat2Args{}, readSyscallFlags(mkdirat, [6]uint64{0, 0, 0x777}, nil), "no flags argument")
-	assert.Equal(t, openat2Args{flags: unix.O_RDONLY}, readSyscallFlags(openat2, [6]uint64{0, 0, 0x1234}, nil), "unreadable open_how defaults to read-only")
+	assert.Equal(t, openat2Args{unreadable: true}, readSyscallFlags(openat2, [6]uint64{0, 0, 0x1234}, nil), "unreadable open_how must deny the operation")
 
 	for nr, op := range archPathSyscalls() {
 		if op.name == "creat" {

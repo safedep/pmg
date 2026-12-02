@@ -13,6 +13,7 @@ import (
 	"github.com/safedep/dry/utils"
 	"github.com/safedep/pmg/internal/platform/platformtest"
 	"github.com/safedep/pmg/sandbox"
+	"github.com/safedep/pmg/sandbox/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -545,7 +546,7 @@ func TestSeatbeltPinRules(t *testing.T) {
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, seatbeltPinRules(tt.patterns, tt.bases, "test"))
+			assert.Equal(t, tt.want, seatbeltPinRules(tt.patterns, nil, tt.bases, "test"))
 		})
 	}
 }
@@ -553,7 +554,7 @@ func TestSeatbeltPinRules(t *testing.T) {
 // A node_modules tree carries no deny target, so nothing under it is pinned
 // and a package manager can rename its staging directories.
 func TestSeatbeltPinRulesLeaveNodeModulesAlone(t *testing.T) {
-	rules := seatbeltPinRules([]string{"/repo/.env", "**/.env", "/repo/.git/hooks/**"}, []string{"/repo"}, "test")
+	rules := seatbeltPinRules([]string{"/repo/.env", "**/.env", "/repo/.git/hooks/**"}, nil, []string{"/repo"}, "test")
 	for _, rule := range rules {
 		assert.NotContains(t, rule, "node_modules")
 	}
@@ -576,7 +577,7 @@ func TestFilesystemTranslationPinsDenyTargets(t *testing.T) {
 	actual, err := translator.translate(policy, nil)
 	require.NoError(t, err)
 
-	assert.Contains(t, actual, ";; Pin the paths that hold a deny target against a move")
+	assert.Contains(t, actual, ";; Pin the paths that hold a deny target or a credential exception")
 	assert.Contains(t, actual, "(deny file-write-unlink (subpath \"/private/sensitive\") (with message")
 	assert.Contains(t, actual, "(deny file-write-unlink (literal \"/private\") (with message")
 	assert.Contains(t, actual, "(deny file-write-unlink (subpath \"/usr/local/bin\") (with message")
@@ -810,6 +811,68 @@ func TestSeatbeltMandatoryDenySuppression(t *testing.T) {
 		assert.Contains(t, out, fmt.Sprintf(`(deny file-read* (subpath "%s")`, filepath.Join(home, ".env")))
 		assert.Contains(t, out, fmt.Sprintf(`(deny file-read* (subpath "%s")`, filepath.Join(cwd, ".ssh")))
 	})
+}
+
+func TestSeatbeltMandatoryGlobExceptions(t *testing.T) {
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	policy := &sandbox.SandboxPolicy{Filesystem: sandbox.FilesystemPolicy{
+		AllowRead:  []string{"${CWD}/.env.local", "${CWD}/.env.dev*", "${CWD}/.git/hooks/example"},
+		AllowWrite: []string{"${CWD}/.env.test"},
+		DenyRead:   []string{"${CWD}/.env.*"},
+	}}
+	out := translateFilesystemForTest(t, policy)
+	for _, pattern := range []string{filepath.Join(cwd, ".env.*"), "**/.env.*"} {
+		filter := fmt.Sprintf(`(regex #"%s")`, util.GlobToRegex(pattern))
+		for op, name := range map[string]string{"file-read*": ".env.local", "file-write*": ".env.test"} {
+			assert.Contains(t, out, fmt.Sprintf(`(deny %s (require-all %s (require-not (literal %q)))`,
+				op, filter, filepath.Join(cwd, name)))
+		}
+		assert.Contains(t, out, "(deny file-write-unlink "+filter)
+	}
+	// The profile deny still covers the read exception in the mandatory glob.
+	assert.Contains(t, out, fmt.Sprintf(`(deny file-read* (regex #"%s") (with message`,
+		util.GlobToRegex(filepath.Join(cwd, ".env.*"))))
+	assert.NotContains(t, out, fmt.Sprintf(`(require-not (literal %q))`, filepath.Join(cwd, ".git/hooks/example")))
+}
+
+func TestSeatbeltPinsCredentialExceptionAncestors(t *testing.T) {
+	const base = "/project/apps"
+	for _, op := range []string{"read", "write"} {
+		t.Run(op, func(t *testing.T) {
+			fs := sandbox.FilesystemPolicy{AllowWrite: []string{base + "/**"}}
+			file := base + "/services/web/.env.local"
+			if op == "read" {
+				fs.AllowRead = []string{file}
+			} else {
+				fs.AllowWrite = append(fs.AllowWrite, file)
+			}
+			out := translateFilesystemForTest(t, &sandbox.SandboxPolicy{Filesystem: fs})
+			for _, dir := range []string{base, base + "/services", base + "/services/web"} {
+				for _, operation := range []string{"file-write-unlink", "file-write-create"} {
+					pin := fmt.Sprintf(`(deny %s (literal %q)`, operation, dir)
+					assert.Equal(t, 1, strings.Count(out, pin), "pin %s", dir)
+				}
+			}
+			assert.Contains(t, out, `(deny file-write-create (literal "/project")`)
+			assert.NotContains(t, out, fmt.Sprintf(`(deny file-write-create (literal %q)`, base+"/services/api"))
+			assert.Contains(t, out, `(deny file-write-unlink (literal "/project")`)
+			assert.NotContains(t, out, fmt.Sprintf(`(deny file-write-unlink (literal %q)`, base+"/services/api"))
+			assert.NotContains(t, out, fmt.Sprintf(`(deny file-write-unlink (subpath %q)`, file))
+		})
+	}
+}
+
+func TestSeatbeltPinsReadExceptionWhenWriteGlobIsSuppressed(t *testing.T) {
+	policy := &sandbox.SandboxPolicy{Filesystem: sandbox.FilesystemPolicy{
+		AllowRead:  []string{"/project/apps/web/.env.local"},
+		AllowWrite: []string{"**", "**/.env.*"},
+	}}
+	out := translateFilesystemForTest(t, policy)
+	filter := fmt.Sprintf(`(regex #"%s")`, util.GlobToRegex("**/.env.*"))
+	assert.NotContains(t, out, "(deny file-write* "+filter)
+	assert.Contains(t, out, "(deny file-write-unlink "+filter)
+	assert.Contains(t, out, `(deny file-write-unlink (literal "/project/apps/web")`)
 }
 
 func translateFilesystemForTest(t *testing.T, policy *sandbox.SandboxPolicy) string {

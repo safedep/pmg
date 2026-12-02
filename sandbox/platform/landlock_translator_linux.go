@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,8 +50,9 @@ type landlockNetworkPolicy struct {
 // landlockPathRule represents a single Landlock filesystem rule mapping a path
 // to its allowed access bitmask.
 type landlockPathRule struct {
-	Path   string `json:"path"`
-	Access uint64 `json:"access"` // Raw kernel Landlock AccessFs bitmask
+	Path      string `json:"path"`
+	Access    uint64 `json:"access"` // Raw kernel Landlock AccessFs bitmask
+	ExactFile bool   `json:"exact_file,omitempty"`
 }
 
 // Landlock access flag groups composed from go-landlock syscall constants.
@@ -95,21 +97,6 @@ var landlockFileAccess = uint64(
 		llsyscall.AccessFSTruncate |
 		llsyscall.AccessFSIoctlDev)
 
-// landlockAdjustAccessForPath stats the given path and strips directory-only
-// access flags when the path refers to a regular file. If the path does not
-// exist or cannot be stat'd, the original access mask is returned unchanged
-// (go-landlock's IgnoreIfMissing handles missing paths).
-func landlockAdjustAccessForPath(path string, access uint64) uint64 {
-	info, err := os.Stat(path)
-	if err != nil {
-		return access
-	}
-	if !info.IsDir() {
-		access &= landlockFileAccess
-	}
-	return access
-}
-
 // landlockUsrBinAlternate returns the /usr/bin equivalent of a /bin path and
 // vice versa, to handle merged-/usr systems where /bin is a symlink to /usr/bin.
 // Returns empty string if the path is not in /bin or /usr/bin.
@@ -137,7 +124,7 @@ func landlockUsrBinAlternate(path string) string {
 func landlockMaskDeniedRules(rules []landlockPathRule, denies []denyPathEntry) []landlockPathRule {
 	out := make([]landlockPathRule, 0, len(rules))
 	for _, r := range rules {
-		r.Access = landlockMaskDeniedAccess(r, denies)
+		r = landlockMaskDeniedRule(r, denies)
 		if r.Access == 0 {
 			log.Warnf("sandbox: dropping allow rule for %q: fully covered by deny rules", r.Path)
 			continue
@@ -147,23 +134,30 @@ func landlockMaskDeniedRules(rules []landlockPathRule, denies []denyPathEntry) [
 	return out
 }
 
-func landlockMaskDeniedAccess(r landlockPathRule, denies []denyPathEntry) uint64 {
-	access := r.Access
+func landlockMaskDeniedRule(r landlockPathRule, denies []denyPathEntry) landlockPathRule {
 	path := filepath.Clean(r.Path)
 	for _, d := range denies {
 		if !pathCoveredBy(path, d) {
 			continue
 		}
-		switch d.Mode {
-		case denyRead:
-			access &^= landlockReadAccess
-		case denyWrite:
-			access &^= landlockWriteAccessFull
-		default:
-			access &^= landlockReadAccess | landlockWriteAccessFull
+		var mask uint64
+		if d.Mode != denyWrite {
+			mask |= landlockReadAccess
 		}
+		if d.Mode != denyRead {
+			mask |= landlockWriteAccessFull
+		}
+		if slices.Contains(d.Except, path) {
+			r.ExactFile = true
+			if d.Mode == denyRead {
+				mask &^= uint64(llsyscall.AccessFSReadFile)
+			} else {
+				mask &^= uint64(llsyscall.AccessFSWriteFile | llsyscall.AccessFSTruncate)
+			}
+		}
+		r.Access &^= mask
 	}
-	return access
+	return r
 }
 
 // landlockWriteAccessFull mirrors landlockWriteAccessBase plus the
@@ -192,9 +186,10 @@ func landlockGlobMatches(pattern string) ([]string, error) {
 // appendDenyPaths adds the deny entries for one pattern. A globstar with a
 // base becomes its directory. Every other glob stays a pattern for the
 // supervisor, so a file created after setup is covered.
-func appendDenyPaths(entries []denyPathEntry, pattern string, mode denyMode) []denyPathEntry {
+func appendDenyPaths(entries []denyPathEntry, entry denyPathEntry) []denyPathEntry {
+	pattern := entry.Path
 	if !strings.Contains(pattern, "**") || strings.HasPrefix(pattern, "**/") {
-		return append(entries, denyPathEntry{Path: pattern, Mode: mode})
+		return append(entries, entry)
 	}
 
 	matches, err := expandGlobstarPattern(pattern, landlockGlobstarMaxDepth, landlockGlobstarMaxPaths)
@@ -203,9 +198,53 @@ func appendDenyPaths(entries []denyPathEntry, pattern string, mode denyMode) []d
 		return entries
 	}
 	for _, m := range matches {
-		entries = append(entries, denyPathEntry{Path: m, Mode: mode})
+		entry.Path = m
+		entries = append(entries, entry)
 	}
 	return entries
+}
+
+func landlockMandatoryDenyPaths(m mandatoryDenySet) ([]denyPathEntry, error) {
+	var out []denyPathEntry
+	plainWrites := make(map[string]bool)
+	var writes []denyPathEntry
+	for _, pattern := range m.DenyWrite {
+		entry, err := landlockCredentialDeny(pattern, denyWrite, m.expandedAllowWrite)
+		if err != nil {
+			return nil, err
+		}
+		writes = append(writes, entry)
+		plainWrites[pattern] = len(entry.Except) == 0
+	}
+	combined := make(map[string]bool)
+	for _, pattern := range m.DenyRead {
+		entry, err := landlockCredentialDeny(pattern, denyRead, m.expandedAllowRead)
+		if err != nil {
+			return nil, err
+		}
+		if len(entry.Except) == 0 && plainWrites[pattern] {
+			entry.Mode = denyBoth
+			combined[pattern] = true
+		}
+		out = appendDenyPaths(out, entry)
+	}
+	for _, entry := range writes {
+		if !combined[entry.Path] {
+			out = appendDenyPaths(out, entry)
+		}
+	}
+	return out, nil
+}
+
+func landlockCredentialDeny(pattern string, mode denyMode, allows []string) (denyPathEntry, error) {
+	entry := denyPathEntry{Path: pattern, Mode: mode}
+	exceptions, err := credentialGlobExceptions(pattern, allows)
+	if err != nil {
+		return entry, err
+	}
+	// A matching directory still protects all its descendants.
+	entry.Except = slices.DeleteFunc(exceptions, func(path string) bool { return pathCoveredBy(filepath.Dir(path), entry) })
+	return entry, nil
 }
 
 // landlockIsWithinWritableArea checks if a path (or glob pattern) falls within
@@ -333,7 +372,7 @@ func landlockTranslatePolicy(policy *sandbox.SandboxPolicy, abi *landlockABI, rt
 			log.Warnf("Dropping /proc deny entry '%s': Landlock cannot deny /proc sub-paths reliably", expanded)
 			continue
 		}
-		ep.DenyPaths = appendDenyPaths(ep.DenyPaths, expanded, denyRead)
+		ep.DenyPaths = appendDenyPaths(ep.DenyPaths, denyPathEntry{Path: expanded, Mode: denyRead})
 	}
 
 	// Landlock already prevents writes outside allow_write, so deny_write is
@@ -353,7 +392,7 @@ func landlockTranslatePolicy(policy *sandbox.SandboxPolicy, abi *landlockABI, rt
 		if !landlockIsWithinWritableArea(expanded, writablePrefixes) {
 			continue
 		}
-		ep.DenyPaths = appendDenyPaths(ep.DenyPaths, expanded, denyWrite)
+		ep.DenyPaths = appendDenyPaths(ep.DenyPaths, denyPathEntry{Path: expanded, Mode: denyWrite})
 	}
 
 	for _, pattern := range policy.Process.DenyExec {
@@ -379,35 +418,11 @@ func landlockTranslatePolicy(policy *sandbox.SandboxPolicy, abi *landlockABI, rt
 		return nil, err
 	}
 
-	// Collapse paths that appear in both directions into a single denyBoth
-	// entry; emit per-direction entries for the rest.
-	denyWriteSet := make(map[string]bool, len(mandatoryResult.DenyWrite))
-	for _, p := range mandatoryResult.DenyWrite {
-		denyWriteSet[p] = true
+	mandatoryEntries, err := landlockMandatoryDenyPaths(mandatoryResult)
+	if err != nil {
+		return nil, err
 	}
-	bothSet := make(map[string]bool)
-	for _, p := range mandatoryResult.DenyRead {
-		if denyWriteSet[p] {
-			bothSet[p] = true
-		}
-	}
-	appendDeny := func(pattern string, mode denyMode) {
-		ep.DenyPaths = appendDenyPaths(ep.DenyPaths, pattern, mode)
-	}
-
-	for _, p := range mandatoryResult.DenyRead {
-		if bothSet[p] {
-			appendDeny(p, denyBoth)
-			continue
-		}
-		appendDeny(p, denyRead)
-	}
-	for _, p := range mandatoryResult.DenyWrite {
-		if bothSet[p] {
-			continue // already emitted as denyBoth
-		}
-		appendDeny(p, denyWrite)
-	}
+	ep.DenyPaths = append(ep.DenyPaths, mandatoryEntries...)
 
 	// Unlike bubblewrap's read-only bind mounts, Landlock requires explicit
 	// execute permission on system binary directories. The deny_exec list

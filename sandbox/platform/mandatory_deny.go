@@ -4,6 +4,10 @@ package platform
 
 import (
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/utils"
@@ -24,10 +28,11 @@ func expandAll(patterns []string) ([]string, error) {
 }
 
 // mandatoryDenySet is the mandatory deny patterns of a policy, with the
-// expanded allow_read list that suppressed some of them.
+// expanded allow lists for each direction.
 type mandatoryDenySet struct {
 	util.MandatoryDenyResult
-	expandedAllowRead []string
+	expandedAllowRead  []string
+	expandedAllowWrite []string
 }
 
 // mandatoryDenies returns the mandatory deny patterns of policy, and logs
@@ -60,5 +65,29 @@ func mandatoryDenies(policy *sandbox.SandboxPolicy) (mandatoryDenySet, error) {
 		log.Warnf("sandbox: mandatory deny %q suppressed for write by explicit allow rule in policy %q", p, policy.Name)
 	}
 
-	return mandatoryDenySet{MandatoryDenyResult: result, expandedAllowRead: expandedAllowRead}, nil
+	return mandatoryDenySet{
+		MandatoryDenyResult: result,
+		expandedAllowRead:   expandedAllowRead,
+		expandedAllowWrite:  expandedAllowWrite,
+	}, nil
+}
+
+// A literal exception belongs to one mandatory credential glob. Other denies still apply.
+func credentialGlobExceptions(pattern string, allows []string) ([]string, error) {
+	if len(allows) == 0 || !util.ContainsGlob(pattern) || !slices.ContainsFunc(util.DANGEROUS_FILES, func(name string) bool {
+		return strings.HasSuffix(pattern, "/"+name)
+	}) {
+		return nil, nil
+	}
+	re, err := regexp.Compile(util.GlobToRegex(pattern))
+	if err != nil {
+		return nil, fmt.Errorf("invalid mandatory deny pattern %q: %w", pattern, err)
+	}
+	var exceptions []string
+	for _, path := range allows {
+		if filepath.IsAbs(path) && !util.ContainsGlob(path) && re.MatchString(path) {
+			exceptions = append(exceptions, path)
+		}
+	}
+	return exceptions, nil
 }

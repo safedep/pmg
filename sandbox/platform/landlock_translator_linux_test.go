@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	llsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"github.com/safedep/dry/utils"
@@ -826,7 +827,7 @@ func TestLandlockMaskDeniedAccess(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, landlockMaskDeniedAccess(tt.rule, tt.denies))
+			assert.Equal(t, tt.want, landlockMaskDeniedRule(tt.rule, tt.denies).Access)
 		})
 	}
 }
@@ -892,4 +893,68 @@ func TestLandlockTranslatePolicyFailsClosedWithoutHome(t *testing.T) {
 
 	_, err := landlockTranslatePolicy(&sandbox.SandboxPolicy{}, newLandlockABI(3), nil)
 	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func TestLandlockExactCredentialGrant(t *testing.T) {
+	project := t.TempDir()
+	t.Chdir(project)
+	dir := filepath.Join(project, "apps", "web")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, ".env.local")
+	require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
+	for _, tc := range []struct {
+		name                  string
+		read, write, denyRead bool
+	}{
+		{name: "read", read: true},
+		{name: "write", write: true},
+		{name: "both", read: true, write: true},
+		{name: "profile deny wins", read: true, write: true, denyRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestPolicy()
+			if tc.read {
+				p.Filesystem.AllowRead = []string{path}
+			}
+			if tc.write {
+				p.Filesystem.AllowWrite = []string{path}
+			}
+			if tc.denyRead {
+				p.Filesystem.DenyRead = []string{"**/.env.*"}
+			}
+			ep, err := landlockTranslatePolicy(p, newLandlockABI(3), nil)
+			require.NoError(t, err)
+			entries := resolveDenyEntries(uint32(os.Getpid()), ep.DenyPaths)
+			read := tc.read && !tc.denyRead
+			assert.Equal(t, !read, isPathDenied(path, unix.O_RDONLY, entries))
+			assert.Equal(t, !tc.write, isPathDenied(path, unix.O_WRONLY, entries))
+			assert.Equal(t, !read || !tc.write, isPathDenied(path, unix.O_RDWR, entries))
+			assert.True(t, isPathDenied(filepath.Join(dir, ".env.other"), unix.O_RDONLY, entries))
+			assert.True(t, isPathDenied(filepath.Join(dir, ".env.other"), unix.O_WRONLY, entries))
+			for _, flags := range []int{unix.O_ACCMODE, unix.O_ACCMODE | unix.O_TRUNC} {
+				assert.True(t, isPathDenied(filepath.Join(dir, ".env.other"), flags, entries))
+			}
+			_, srcPinned := matchDeniedMoveSource(dir, entries)
+			assert.True(t, srcPinned)
+			_, parentPinned := matchDeniedWriteTarget(filepath.Dir(dir), false, entries)
+			assert.True(t, parentPinned)
+			_, leafPinned := matchDeniedWriteTarget(path, false, entries)
+			assert.True(t, leafPinned)
+			_, unrelatedPinned := matchDeniedMoveSource(filepath.Join(project, "apps", "other"), entries)
+			assert.False(t, unrelatedPinned)
+			var got, want uint64
+			for _, r := range ep.FilesystemRules {
+				if r.Path == path {
+					got |= r.Access
+				}
+			}
+			if read {
+				want |= uint64(llsyscall.AccessFSReadFile)
+			}
+			if tc.write {
+				want |= uint64(llsyscall.AccessFSWriteFile | llsyscall.AccessFSTruncate)
+			}
+			assert.Equal(t, want, got)
+		})
+	}
 }

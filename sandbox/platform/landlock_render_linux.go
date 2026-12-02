@@ -71,6 +71,9 @@ func RenderLandlock(policy *sandbox.SandboxPolicy) ([]byte, error) {
 	fmt.Fprintf(&sb, "\ndeny_paths (%d):\n", len(ep.DenyPaths))
 	for _, d := range ep.DenyPaths {
 		fmt.Fprintf(&sb, "  - path: %s\n    mode: %s\n", d.Path, landlockDenyModeString(d.Mode))
+		for _, path := range d.Except {
+			fmt.Fprintf(&sb, "    except_file: %q\n", path)
+		}
 	}
 
 	fmt.Fprintf(&sb, "\ndeny_exec_paths (%d):\n", len(ep.DenyExecPaths))
