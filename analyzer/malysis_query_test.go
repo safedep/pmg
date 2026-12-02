@@ -53,6 +53,10 @@ func isolateConfig(t *testing.T) {
 }
 
 func TestIsolateConfigDisablesCloudPolicy(t *testing.T) {
+	// Cleanups run last in, first out. Registering the reload before the
+	// outer t.Setenv calls makes it run after they restore the environment,
+	// so the config is reloaded from the restored values.
+	t.Cleanup(config.Reload)
 	t.Setenv("PMG_CLOUD_ENABLED", "true")
 	t.Setenv("PMG_CLOUD_POLICY", "true")
 	isolateConfig(t)
