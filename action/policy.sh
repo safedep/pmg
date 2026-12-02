@@ -1,13 +1,13 @@
 #!/bin/sh
-# Fetches the cloud policy before the first install of the job, so that
-# install applies it. The step fails when no cloud policy applies.
+# Fetch the cloud policy and the enabled bundle before the first install.
 #
 # The arguments are the command that runs pmg. Shim mode and server mode
 # pass `pmg`. Enforce mode passes the sudo prefix and the binary of the root
 # daemon, so the fetch fills the cache that the daemon reads.
 #
-# The fetch waits at most 5 seconds for the sync lock and runs for at most
-# 20 seconds. A PMG release without --require-policy runs the full sync, and
+# The policy check waits up to 5 seconds for its lock and up to 20 seconds
+# for the fetch. The bundle check has 2 minutes for its lock and download.
+# A PMG release without --require-policy runs the full sync, and
 # a failure only warns. When pmg cannot run, the step fails. POSIX sh,
 # because server mode runs in job containers that have no bash.
 set -eu
@@ -33,7 +33,7 @@ esac
 # PMG reads the pilot switch from its effective config, including managed files.
 case "$help" in
   *--require-malysis-bundle*)
-    "$@" cloud sync --require-malysis-bundle
+    "$@" cloud sync --require-malysis-bundle --timeout 2m
     ;;
   *)
     # Older binaries can still read an explicit key from the user's config.

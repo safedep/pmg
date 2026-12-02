@@ -6,6 +6,7 @@ import (
 
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/usefulerror"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,7 @@ func TestRequireBundleOutcome(t *testing.T) {
 		{"unentitled", false, malysisbundle.ErrNotEntitled, "tenant plan", ""},
 		{"old file", true, failed, "revision 7", ""},
 		{"missing", false, failed, "", "connection"},
+		{"another downloader", false, audit.ErrSyncInProgress, "", "Wait for the other bundle sync"},
 		{"missing despite successful fetch", false, nil, "", "connection"},
 		{"unsupported with retained file", true, malysisbundle.ErrUpgradeRequired, "", "Upgrade PMG"},
 	} {

@@ -386,5 +386,6 @@ cloud:
   # and keeps the last policy when it is offline.
   policy: true
 
-  # Fetch the verified malware bundle every hour when cloud access is enabled.
+  # Check the verified malware bundle every hour when cloud access is enabled.
+  # Retry a failed download or credential lookup after five minutes.
   malysis_bundle: false

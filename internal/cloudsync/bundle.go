@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/safedep/dry/log"
 	"os"
 	"time"
 
 	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/malysis/v1/malysisv1grpc"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/malysisbundle"
+	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
 )
@@ -57,10 +57,13 @@ func (s steps) syncBundle(ctx context.Context, cfg *config.RuntimeConfig, creds 
 // The modification time paces background attempts, including failures. A strict
 // sync may reuse a recent successful check. It must retry a failed check so a
 // retained older reader cannot hide a required upgrade.
-func recordBundleAttempt(cfg *config.RuntimeConfig, success bool) {
+func recordBundleAttempt(cfg *config.RuntimeConfig, fetchErr error) {
 	status := "failed"
-	if success {
+	switch {
+	case fetchErr == nil:
 		status = "ok"
+	case errors.Is(fetchErr, malysisbundle.ErrNotEntitled), errors.Is(fetchErr, malysisbundle.ErrUpgradeRequired):
+		status = "unavailable"
 	}
 	if err := os.WriteFile(cfg.MalysisBundleLastRunPath(), []byte(status), 0o600); err != nil {
 		log.Warnf("Cannot record the SafeDep Threat Intel bundle sync attempt: %v", err)
@@ -77,6 +80,11 @@ func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, tim
 	if !cfg.MalysisBundleSyncEnabled() {
 		return malysisbundle.State{}, nil
 	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	state, err := BundleState(cfg)
 	if err != nil {
 		return state, err
@@ -84,7 +92,14 @@ func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, tim
 	if bundleCurrent(cfg, state) {
 		return state, nil
 	}
-	res, err := s.run(ctx, cfg, Plan{Bundle: stepRequireBundle, Timeout: timeout, LockTimeout: fetchLockWait})
+	lockWait := fetchLockWait
+	if !state.Readable {
+		lockWait = timeout
+		if lockWait <= 0 {
+			lockWait = DefaultBundleTimeout
+		}
+	}
+	res, err := s.run(ctx, cfg, Plan{Bundle: stepRequireBundle, LockTimeout: lockWait})
 	if err == nil && res.BundleRan {
 		return res.Bundle, res.BundleErr
 	}

@@ -56,8 +56,20 @@ func BundleFetchDue(cfg *config.RuntimeConfig) bool {
 	if !cfg.MalysisBundleSyncEnabled() {
 		return false
 	}
-	info, err := os.Stat(cfg.MalysisBundleLastRunPath())
-	return err != nil || time.Since(info.ModTime()) >= time.Hour
+	path := cfg.MalysisBundleLastRunPath()
+	info, err := os.Stat(path)
+	if err != nil {
+		return true
+	}
+	age := time.Since(info.ModTime())
+	if age < 5*time.Minute {
+		return false
+	}
+	if age >= time.Hour {
+		return true
+	}
+	status, err := os.ReadFile(path)
+	return err != nil || (string(status) != "ok" && string(status) != "unavailable")
 }
 
 // EventSyncDue reports whether the event drain is due: auto_sync is on and

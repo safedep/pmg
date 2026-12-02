@@ -226,12 +226,15 @@ func (s steps) runLocked(ctx context.Context, cfg *config.RuntimeConfig, plan Pl
 	var locked bool
 	var err error
 	if plan.LockTimeout > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		lockCtx, cancel := context.WithTimeout(ctx, plan.LockTimeout)
 		defer cancel()
 		locked, err = lock.TryLockContext(lockCtx, 250*time.Millisecond)
 		// flock reports the end of the wait as the error of the context.
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			locked, err = false, nil
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.Join(audit.ErrSyncInProgress, err)
 		}
 	} else {
 		locked, err = lock.TryLock()
@@ -269,7 +272,7 @@ func (s steps) runLocked(ctx context.Context, cfg *config.RuntimeConfig, plan Pl
 	creds, closeResolver, err := s.resolveCredentials()
 	if err != nil {
 		if runBundle {
-			recordBundleAttempt(cfg, false)
+			recordBundleAttempt(cfg, err)
 		}
 		if runEvents {
 			recordEventAttempt(cfg)
@@ -297,8 +300,8 @@ func (s steps) runLocked(ctx context.Context, cfg *config.RuntimeConfig, plan Pl
 	if runBundle {
 		res.BundleRan = true
 		res.Bundle, res.BundleErr = s.syncBundle(runCtx, cfg, creds, plan.BundleStore)
-		if ctx.Err() == nil {
-			recordBundleAttempt(cfg, res.BundleErr == nil)
+		if ctx.Err() != context.Canceled {
+			recordBundleAttempt(cfg, res.BundleErr)
 		}
 		return res, nil
 	}

@@ -267,11 +267,19 @@ func TestShimSchedulesOnlyDueMalysisBundle(t *testing.T) {
 	cfg.Config.Cloud.MalysisBundle = true
 	MaybeSpawnBackgroundSync(cfg)
 	require.Equal(t, 1, rec.callCount())
-	require.NoError(t, WriteLastSyncAttempt(cfg.MalysisBundleLastRunPath()))
+	require.NoError(t, os.WriteFile(cfg.MalysisBundleLastRunPath(), []byte("ok"), 0o600))
 	MaybeSpawnBackgroundSync(cfg)
 	require.Equal(t, 1, rec.callCount())
 	before := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(cfg.MalysisBundleLastRunPath(), before, before))
 	MaybeSpawnBackgroundSync(cfg)
 	assert.Equal(t, 2, rec.callCount())
+
+	// An interrupted write can leave the marker empty.
+	path := cfg.MalysisBundleLastRunPath()
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	before = time.Now().Add(-5 * time.Minute)
+	require.NoError(t, os.Chtimes(path, before, before))
+	MaybeSpawnBackgroundSync(cfg)
+	assert.Equal(t, 3, rec.callCount())
 }

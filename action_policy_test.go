@@ -70,7 +70,7 @@ printf '%s\n' "$*" >>"$CALLS"
 case "$*" in
   'cloud sync --help') printf '%s\n' '--require-policy'; if [ "$SUPPORTED" = yes ]; then echo '--require-malysis-bundle'; fi ;;
   'config get cloud.malysis_bundle') echo "$PILOT" ;;
-  'cloud sync --require-malysis-bundle') exit "$STRICT_EXIT" ;;
+  'cloud sync --require-malysis-bundle --timeout 2m') exit "$STRICT_EXIT" ;;
 esac
 `), 0o755))
 			cmd := exec.Command("sh", "action/policy.sh", fake)
@@ -87,7 +87,7 @@ esac
 			}
 			data, err := os.ReadFile(calls)
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantStrict, strings.Contains(string(data), "cloud sync --require-malysis-bundle\n"))
+			assert.Equal(t, tt.wantStrict, strings.Contains(string(data), "cloud sync --require-malysis-bundle --timeout 2m\n"))
 		})
 	}
 }
@@ -115,5 +115,5 @@ esac
 	require.NoError(t, err, string(out))
 	data, err := os.ReadFile(calls)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"1 setup install", "1 cloud sync --help", "off cloud sync --require-policy --timeout 20s", "off cloud sync --require-malysis-bundle"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
+	assert.Equal(t, []string{"1 setup install", "1 cloud sync --help", "off cloud sync --require-policy --timeout 20s", "off cloud sync --require-malysis-bundle --timeout 2m"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
 }

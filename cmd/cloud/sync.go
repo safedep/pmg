@@ -153,6 +153,9 @@ func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
 		return "", nil
 	}
 	help := "Check your SafeDep Cloud credentials and connection, then run 'pmg cloud sync' again."
+	if errors.Is(fetchErr, audit.ErrSyncInProgress) {
+		help = "Wait for the other bundle sync to finish, then run 'pmg cloud sync' again."
+	}
 	if errors.Is(fetchErr, malysisbundle.ErrUpgradeRequired) {
 		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
 			WithHumanError("SafeDep Cloud no longer serves this bundle format").WithHelp("Upgrade PMG and run 'pmg cloud sync' again.")

@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/malysis/v1/malysisv1grpc"
@@ -97,6 +98,27 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	assert.True(t, state.Readable)
 	assert.Empty(t, fixture.requests)
 
+	t.Run("reuse a first download that takes more than five seconds", func(t *testing.T) {
+		path := filepath.Join(cfg.MalysisBundleDir(), "state.json")
+		pending := path + ".pending"
+		require.NoError(t, os.Rename(path, pending))
+		lock := audit.NewSyncLock(cfg.MalysisBundleLockPath())
+		require.NoError(t, lock.Lock())
+		t.Cleanup(func() { assert.NoError(t, lock.Unlock()) })
+		synctest.Test(t, func(t *testing.T) {
+			time.AfterFunc(6*time.Second, func() {
+				assert.NoError(t, os.Rename(pending, path))
+				recordBundleAttempt(cfg, nil)
+				assert.NoError(t, lock.Unlock())
+			})
+			state, err := s.requireBundle(t.Context(), cfg, 10*time.Second)
+			require.NoError(t, err)
+			assert.True(t, state.Readable)
+			assert.EqualValues(t, 7, state.Revision)
+			assert.Empty(t, fixture.requests)
+		})
+	})
+
 	t.Run("GitHub Action workload credential", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("PMG workload credential files are supported on Unix")
@@ -119,7 +141,7 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	})
 
 	// Record a new timestamp after a failed refresh. Strict sync must retry a
-	// missing file or a rejected format even during that hourly cooldown.
+	// missing file or a rejected format during the background cooldown.
 	s.fetchBundle = func(context.Context, *malysisbundle.Store, *cloud.Credentials) (malysisbundle.SyncResult, error) {
 		return malysisbundle.SyncResult{}, malysisbundle.ErrUpgradeRequired
 	}
@@ -143,7 +165,7 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	cachedState, err := json.Marshal(map[string]any{"version": 1, "revision": 8, "generated_at": time.Unix(20000, 0), "sha256": badHex})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.MalysisBundleDir(), "state.json"), cachedState, 0o600))
-	recordBundleAttempt(cfg, true)
+	recordBundleAttempt(cfg, nil)
 	unavailable := errors.New("download unavailable")
 	s.fetchBundle = func(_ context.Context, store *malysisbundle.Store, _ *cloud.Credentials) (malysisbundle.SyncResult, error) {
 		assert.False(t, store.State().Readable)
@@ -232,4 +254,75 @@ func TestBundleDownloadDeadline(t *testing.T) {
 			require.NoError(t, res.BundleErr)
 		})
 	}
+}
+
+func TestBundleRetryAfterFailure(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	failed := errors.New("offline")
+	for _, tt := range []struct {
+		name                 string
+		resolveErr, fetchErr error
+		retry                bool
+	}{
+		{"download failed", nil, failed, true},
+		{"credential lookup failed", failed, nil, true},
+		{"success", nil, nil, false},
+		{"plan excludes bundle", nil, malysisbundle.ErrNotEntitled, false},
+		{"upgrade required", nil, malysisbundle.ErrUpgradeRequired, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := (&recorder{}).steps(t)
+			if tt.resolveErr != nil {
+				s.resolveCredentials = func() (*cloud.Credentials, func() error, error) { return nil, nil, tt.resolveErr }
+			}
+			s.fetchBundle = func(context.Context, *malysisbundle.Store, *cloud.Credentials) (malysisbundle.SyncResult, error) {
+				return malysisbundle.SyncResult{}, tt.fetchErr
+			}
+			res, err := s.run(t.Context(), cfg, Plan{Bundle: StepForce})
+			require.ErrorIs(t, err, tt.resolveErr)
+			if res != nil {
+				require.ErrorIs(t, res.BundleErr, tt.fetchErr)
+			}
+			path := cfg.MalysisBundleLastRunPath()
+			for _, check := range []struct {
+				age time.Duration
+				due bool
+			}{
+				{4 * time.Minute, false}, {5 * time.Minute, tt.retry}, {time.Hour, true},
+			} {
+				when := time.Now().Add(-check.age)
+				require.NoError(t, os.Chtimes(path, when, when))
+				assert.Equal(t, check.due, audit.BundleFetchDue(cfg), "after %v", check.age)
+			}
+		})
+	}
+}
+
+func TestColdBundleLockAndFetchShareDeadline(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	lock := audit.NewSyncLock(cfg.MalysisBundleLockPath())
+	require.NoError(t, lock.Lock())
+	t.Cleanup(func() { assert.NoError(t, lock.Unlock()) })
+	synctest.Test(t, func(t *testing.T) {
+		s := (&recorder{}).steps(t)
+		_, err := s.requireBundle(t.Context(), cfg, time.Second)
+		require.ErrorIs(t, err, audit.ErrSyncInProgress)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		start := time.Now()
+		time.AfterFunc(6*time.Second, func() { assert.NoError(t, lock.Unlock()) })
+		s.fetchBundle = func(ctx context.Context, _ *malysisbundle.Store, _ *cloud.Credentials) (malysisbundle.SyncResult, error) {
+			<-ctx.Done()
+			return malysisbundle.SyncResult{}, ctx.Err()
+		}
+		_, err = s.requireBundle(t.Context(), cfg, 10*time.Second)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.NotErrorIs(t, err, audit.ErrSyncInProgress)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		marker, err := os.ReadFile(cfg.MalysisBundleLastRunPath())
+		require.NoError(t, err)
+		assert.Equal(t, "failed", string(marker))
+	})
 }
