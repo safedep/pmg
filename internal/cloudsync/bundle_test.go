@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/safedep/pmg/internal/cloudauth"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,7 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -153,4 +153,56 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	require.ErrorIs(t, err, unavailable)
 	assert.False(t, state.Readable)
 	assert.False(t, audit.BundleFetchDue(cfg))
+}
+
+// Hold a mixed sync inside its object download, then simulate a second PMG
+// process fetching policy and delivering audit events through the same state dir.
+func TestSlowBundleLeavesPolicyAndEventLockAvailable(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	first := (&recorder{}).steps(t)
+	downloading := make(chan struct{})
+	first.fetchBundle = func(ctx context.Context, _ *malysisbundle.Store, _ *cloud.Credentials) (malysisbundle.SyncResult, error) {
+		close(downloading)
+		<-ctx.Done()
+		return malysisbundle.SyncResult{}, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = first.run(ctx, cfg, Plan{Policy: StepForce, Bundle: StepForce})
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-downloading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("bundle download did not start")
+	}
+
+	second := &recorder{}
+	res, err := second.steps(t).run(t.Context(), cfg, Plan{Policy: StepForce, Events: StepForce, LockTimeout: time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"policy", "events", "check-in"}, second.order)
+	assert.Equal(t, 3, res.Synced)
+	_, err = second.steps(t).run(t.Context(), cfg, Plan{Bundle: StepForce})
+	require.ErrorIs(t, err, audit.ErrSyncInProgress)
+}
+
+func TestMixedSyncReportsBundleResultWhenPolicyLockIsBusy(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	lock := audit.NewSyncLock(cfg.CloudSyncLockPath())
+	require.NoError(t, lock.Lock())
+	t.Cleanup(func() { assert.NoError(t, lock.Unlock()) })
+
+	s := (&recorder{}).steps(t)
+	s.fetchBundle = func(context.Context, *malysisbundle.Store, *cloud.Credentials) (malysisbundle.SyncResult, error) {
+		return malysisbundle.SyncResult{}, malysisbundle.ErrUpgradeRequired
+	}
+	res, err := s.run(t.Context(), cfg, Plan{Policy: StepForce, Bundle: StepForce})
+	require.ErrorIs(t, err, audit.ErrSyncInProgress)
+	require.NotNil(t, res)
+	assert.True(t, res.BundleRan)
+	assert.ErrorIs(t, res.BundleErr, malysisbundle.ErrUpgradeRequired)
 }

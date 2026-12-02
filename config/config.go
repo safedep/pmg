@@ -530,6 +530,10 @@ func (r *RuntimeConfig) MalysisBundleDir() string {
 	return filepath.Join(r.StateDir(), "malysis-bundle")
 }
 
+func (r *RuntimeConfig) MalysisBundleLockPath() string {
+	return filepath.Join(r.StateDir(), "malysis-bundle.lock")
+}
+
 func (r *RuntimeConfig) MalysisBundleLastRunPath() string {
 	return filepath.Join(r.StateDir(), "malysis-bundle.lastrun")
 }

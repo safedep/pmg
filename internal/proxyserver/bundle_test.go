@@ -50,13 +50,52 @@ func TestDaemonBundleScheduling(t *testing.T) {
 		select {
 		case plan := <-plans:
 			assert.Equal(t, cloudsync.StepDue, plan.Bundle)
-			assert.Greater(t, plan.BundleTimeout, plan.Timeout)
+			assert.Equal(t, cloudsync.DefaultBundleTimeout, plan.Timeout)
 			assert.Same(t, store, plan.BundleStore)
 			assert.Equal(t, cloudsync.StepOff, plan.Events)
 		case <-time.After(time.Second):
 			t.Error("daemon did not schedule the bundle")
 		}
 		stop()
+	}
+}
+
+func TestDaemonKeepsSyncingWhileBundleIsDownloading(t *testing.T) {
+	cfg := newReloadConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	cfg.Config.Cloud.AutoSync.Enabled = true
+	downloading := make(chan struct{})
+	policyTicks := make(chan struct{}, 2)
+	stop := startCloudSyncLoop(cfg, &cloudpolicy.Runtime{}, nil, time.Millisecond, func(ctx context.Context, _ *config.RuntimeConfig, p cloudsync.Plan) (*cloudsync.Result, error) {
+		if p.Bundle == cloudsync.StepDue {
+			select {
+			case <-downloading:
+			default:
+				close(downloading)
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		assert.Equal(t, cloudsync.StepDue, p.Policy)
+		assert.Equal(t, cloudsync.StepForce, p.Events)
+		select {
+		case <-downloading:
+			select {
+			case policyTicks <- struct{}{}:
+			default:
+			}
+		default:
+		}
+		return &cloudsync.Result{Synced: 1}, nil
+	})
+	defer stop()
+	deadline := time.After(5 * time.Second)
+	for range 2 {
+		select {
+		case <-policyTicks:
+		case <-deadline:
+			t.Fatal("policy and audit events stopped during the bundle download")
+		}
 	}
 }
 

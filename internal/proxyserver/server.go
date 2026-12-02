@@ -580,54 +580,41 @@ func openDaemonBundle(cfg *config.RuntimeConfig) (*malysisbundle.Store, error) {
 	return cloudsync.OpenBundleStore(cfg, malysisbundle.WithReaderRefreshInterval(5*time.Second))
 }
 
-// Each tick drains enabled events and checks the policy and bundle on their
-// own schedules. Stop the loop before the final event flush takes the sync lock.
+// The bundle worker can spend minutes downloading an object. Policy checks
+// and event delivery continue on their own ticker during that time.
 func startCloudSyncLoop(cfg *config.RuntimeConfig, policy *cloudpolicy.Runtime, bundle *malysisbundle.Store,
 	interval time.Duration, syncCloud func(context.Context, *config.RuntimeConfig, cloudsync.Plan) (*cloudsync.Result, error),
 ) func() int {
-	events := cloudsync.StepOff
-	if cfg.Config.Cloud.AutoSync.Enabled {
-		events = cloudsync.StepForce
-	}
-	if !cfg.Config.Cloud.Enabled || (events == cloudsync.StepOff && !cfg.CloudPolicyEnabled() && !cfg.MalysisBundleSyncEnabled()) {
-		return func() int { return 0 }
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	var total int // written only by the goroutine; read after <-done (happens-before)
-
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				res, err := syncCloud(ctx, cfg, cloudsync.Plan{
-					Bundle:        cloudsync.StepDue,
-					BundleStore:   bundle,
-					BundleTimeout: cloudsync.DefaultBundleTimeout,
-					Policy:        cloudsync.StepDue,
-					Events:        events,
-					LockTimeout:   cloudSyncTickLockWait,
-					Timeout:       cloudSyncTickTimeout,
-					AfterPolicy:   func() { reloadIfCacheMoved(cfg, policy, os.Stderr) },
-				})
-				reloadIfCacheMoved(cfg, policy, os.Stderr)
-				if err != nil {
-					if errors.Is(err, audit.ErrSyncInProgress) {
-						log.Debugf("periodic cloud sync skipped: another sync in progress")
-					} else {
-						log.Warnf("periodic cloud sync failed: %v", err)
-					}
+	var workers sync.WaitGroup
+	var total int // Only the policy/event worker writes this, and stop waits for it.
+	start := func(plan cloudsync.Plan) {
+		workers.Go(func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+				res, err := syncCloud(ctx, cfg, plan)
+				if plan.AfterPolicy != nil {
+					plan.AfterPolicy()
+				}
+				if errors.Is(err, audit.ErrSyncInProgress) {
+					log.Debugf("periodic cloud sync skipped: another sync in progress")
 					continue
 				}
-				if res.BundleErr != nil {
-					log.Warnf("Periodic SafeDep Threat Intel bundle sync failed: %v", res.BundleErr)
+				if err != nil {
+					log.Warnf("periodic cloud sync failed: %v", err)
+					continue
+				}
+				if plan.Bundle != cloudsync.StepOff {
+					if res.BundleErr != nil {
+						log.Warnf("Periodic SafeDep Threat Intel bundle sync failed: %v", res.BundleErr)
+					}
+					continue
 				}
 				if res.EventsErr != nil {
 					log.Warnf("periodic cloud sync failed: %v", res.EventsErr)
@@ -638,12 +625,29 @@ func startCloudSyncLoop(cfg *config.RuntimeConfig, policy *cloudpolicy.Runtime, 
 					log.Infof("Periodic cloud sync: flushed %d events", res.Synced)
 				}
 			}
-		}
-	}()
+		})
+	}
 
+	if cfg.Config.Cloud.Enabled && (cfg.Config.Cloud.AutoSync.Enabled || cfg.CloudPolicyEnabled()) {
+		events := cloudsync.StepOff
+		if cfg.Config.Cloud.AutoSync.Enabled {
+			events = cloudsync.StepForce
+		}
+		start(cloudsync.Plan{
+			Policy: cloudsync.StepDue, Events: events,
+			LockTimeout: cloudSyncTickLockWait, Timeout: cloudSyncTickTimeout,
+			AfterPolicy: func() { reloadIfCacheMoved(cfg, policy, os.Stderr) },
+		})
+	}
+	if cfg.MalysisBundleSyncEnabled() {
+		start(cloudsync.Plan{
+			Bundle: cloudsync.StepDue, BundleStore: bundle,
+			LockTimeout: cloudSyncTickLockWait, Timeout: cloudsync.DefaultBundleTimeout,
+		})
+	}
 	return func() int {
 		cancel()
-		<-done
+		workers.Wait()
 		return total
 	}
 }

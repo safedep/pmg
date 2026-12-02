@@ -94,15 +94,15 @@ func runSync(cmd *cobra.Command, args []string) error {
 	}
 
 	// The policy fetch runs first, so a user or IT can force a fetch.
-	res, err := cloudsync.Run(cmd.Context(), cfg, cloudsync.Plan{
+	res, runErr := cloudsync.Run(cmd.Context(), cfg, cloudsync.Plan{
 		Policy:      cloudsync.StepForce,
 		Bundle:      cloudsync.StepForce,
 		Events:      cloudsync.StepForce,
 		LockTimeout: manualSyncLockTimeout,
 		Timeout:     syncTimeout,
 	})
-	if err != nil {
-		ui.ErrorExit(syncFailureError(err, nil))
+	if res == nil {
+		ui.ErrorExit(syncFailureError(runErr, nil))
 	}
 
 	if res.PolicyRan && res.PolicyErr == nil {
@@ -117,10 +117,16 @@ func runSync(cmd *cobra.Command, args []string) error {
 		bundleErr = reportBundle(res.Bundle, res.BundleErr)
 	}
 	warning, err := syncOutcome(res, appliedPolicyRevision(cfg))
+	if runErr != nil {
+		err = syncFailureError(runErr, res.Key)
+	}
 	if warning != "" {
 		ui.ShowWarning(warning)
 	}
 	if err != nil {
+		if bundle, ok := usefulerror.AsUsefulError(bundleErr); ok {
+			ui.ShowWarning(bundle.HumanError() + ". " + bundle.Help())
+		}
 		ui.ErrorExit(err)
 	}
 	if bundleErr != nil {

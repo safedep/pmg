@@ -49,12 +49,10 @@ type Plan struct {
 	Events Step
 
 	Bundle Step
-	// BundleTimeout overrides Timeout for a full download on a daemon tick.
-	BundleTimeout time.Duration
 	// BundleStore lets the daemon sync the same reader it keeps between ticks.
 	BundleStore *malysisbundle.Store
 
-	// LockTimeout bounds the wait for cloud-sync.lock. Zero tries once.
+	// LockTimeout bounds the wait for each cross-process lock. Zero tries once.
 	LockTimeout time.Duration
 
 	// Timeout bounds the steps after the lock.
@@ -116,8 +114,8 @@ var defaultSteps = steps{
 	},
 }
 
-// Run takes cloud-sync.lock and runs the requested steps. A due Malysis
-// bundle downloads alongside the other steps, which run in this order.
+// Run downloads a due bundle under its own lock. The other steps share
+// cloud-sync.lock and run in this order.
 //  1. The policy fetch, when cloud.policy applies. It runs also when
 //     cloud.auto_sync.enabled is false.
 //  2. The event drain.
@@ -125,8 +123,8 @@ var defaultSteps = steps{
 //     succeeded, with the rate limit of cloud-checkin.lastrun.
 //
 // It returns audit.ErrSyncInProgress when another process holds the lock,
-// and an error when pmg cannot reach the cloud at all. A failure of one step
-// is in the Result.
+// and an error when pmg cannot reach the cloud at all. A mixed sync can
+// return a bundle result alongside an error from the policy/event lock.
 func Run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*Result, error) {
 	return defaultSteps.run(ctx, cfg, plan)
 }
@@ -180,7 +178,46 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 		return &Result{}, nil
 	}
 
-	lock := audit.NewSyncLock(cfg.CloudSyncLockPath())
+	if !cfg.MalysisBundleSyncEnabled() || plan.Bundle == StepOff {
+		plan.Bundle = StepOff
+		return s.runLocked(ctx, cfg, plan, cfg.CloudSyncLockPath())
+	}
+
+	bundlePlan := Plan{Bundle: plan.Bundle, BundleStore: plan.BundleStore, Timeout: plan.Timeout, LockTimeout: plan.LockTimeout}
+	if plan.Events == StepOff && plan.Policy == StepOff {
+		return s.runLocked(ctx, cfg, bundlePlan, cfg.MalysisBundleLockPath())
+	}
+
+	// Manual sync and the detached child request both. A slow object download
+	// must leave the policy/event lock available to other processes.
+	var bundle *Result
+	var bundleErr error
+	var downloads sync.WaitGroup
+	downloads.Go(func() {
+		bundle, bundleErr = s.runLocked(ctx, cfg, bundlePlan, cfg.MalysisBundleLockPath())
+	})
+	plan.Bundle = StepOff
+	res, err := s.runLocked(ctx, cfg, plan, cfg.CloudSyncLockPath())
+	downloads.Wait()
+	if res == nil {
+		res = &Result{}
+	}
+	if bundleErr != nil {
+		res.BundleRan = true
+		state, readErr := BundleState(cfg)
+		res.Bundle, res.BundleErr = state, errors.Join(bundleErr, readErr)
+	} else {
+		res.BundleRan, res.Bundle, res.BundleErr = bundle.BundleRan, bundle.Bundle, bundle.BundleErr
+		if res.Key == nil {
+			res.Key = bundle.Key
+		}
+	}
+	return res, err
+}
+
+// A plan under one lock contains either a bundle or the policy/event steps.
+func (s steps) runLocked(ctx context.Context, cfg *config.RuntimeConfig, plan Plan, lockPath string) (*Result, error) {
+	lock := audit.NewSyncLock(lockPath)
 	var locked bool
 	var err error
 	if plan.LockTimeout > 0 {
@@ -252,22 +289,13 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 
 	key := cloudauth.StatusOf(creds, time.Now())
 	res := &Result{Key: &key}
-	var fetching sync.WaitGroup
 	if runBundle {
 		res.BundleRan = true
-		// Give the bundle its share of the deadline even if the event drain stalls.
-		fetching.Go(func() {
-			bundleCtx := runCtx
-			if plan.BundleTimeout > 0 {
-				var cancel context.CancelFunc
-				bundleCtx, cancel = context.WithTimeout(ctx, plan.BundleTimeout)
-				defer cancel()
-			}
-			res.Bundle, res.BundleErr = s.syncBundle(bundleCtx, cfg, creds, plan.BundleStore)
-			if ctx.Err() == nil {
-				recordBundleAttempt(cfg, res.BundleErr == nil)
-			}
-		})
+		res.Bundle, res.BundleErr = s.syncBundle(runCtx, cfg, creds, plan.BundleStore)
+		if ctx.Err() == nil {
+			recordBundleAttempt(cfg, res.BundleErr == nil)
+		}
+		return res, nil
 	}
 	if runPolicy {
 		res.PolicyRan = true
@@ -277,10 +305,7 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 		plan.AfterPolicy()
 	}
 
-	if runEvents || runPolicy {
-		s.syncEventsAndCheckIn(runCtx, cfg, creds, runEvents, res)
-	}
-	fetching.Wait()
+	s.syncEventsAndCheckIn(runCtx, cfg, creds, runEvents, res)
 	return res, nil
 }
 
