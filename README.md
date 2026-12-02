@@ -431,3 +431,25 @@ PMG collects anonymous usage data. To disable, either:
 
 - Set `disable_telemetry: true` in your PMG config file, or
 - Export `PMG_DISABLE_TELEMETRY=true`.
+
+## Update Check
+
+PMG tells you when a newer release exists. After a package manager command, it prints one line:
+
+```
+↳ pmg: v1.7.0 is available, you have v1.6.2. Run: brew upgrade --cask safedep/tap/pmg
+  Release notes: https://github.com/safedep/pmg/releases/tag/v1.7.0
+```
+
+- PMG asks `api.github.com` for the latest release at most once a day, in the background. A command
+  never waits for it. The request carries no data about you or your packages.
+- When stderr is not a terminal, for example when an AI agent runs the command, PMG prints the same
+  facts on one plain line. The line asks the agent to ask you before it upgrades PMG.
+- `pmg version` shows the saved answer. `pmg version --check --json` asks GitHub now and also prints
+  the release notes and the upgrade command for your install method. The release notes list commit
+  subjects, so the JSON marks them `"release_notes_trust": "untrusted"`.
+- PMG turns the check off in CI, with `--silent`, and on a managed endpoint: a managed config, or
+  the shared managed file `/etc/safedep/cloud.yml`. Your organization then owns the updates.
+
+To turn the check off, set `disable_update_check: true` in your PMG config file, or export
+`PMG_DISABLE_UPDATE_CHECK=true`.

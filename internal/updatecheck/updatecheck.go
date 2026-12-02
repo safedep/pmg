@@ -1,0 +1,239 @@
+// Package updatecheck tells a user or an AI agent that a newer PMG release
+// exists. A command never waits for the network: it prints the answer that an
+// earlier run saved, and refreshes it in the background.
+package updatecheck
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/updater"
+	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/platform"
+	"github.com/safedep/pmg/internal/ui"
+)
+
+const (
+	disableEnvKey = "PMG_DISABLE_UPDATE_CHECK"
+	cacheFileName = "update-check.json"
+	liveTimeout   = 5 * time.Second
+)
+
+// Off says why PMG makes no update check. The empty value means the check is on.
+type Off string
+
+const (
+	OffManaged Off = "managed by your organization"
+	OffUser    Off = "turned off by disable_update_check (" + disableEnvKey + ")"
+	OffCI      Off = "off in CI"
+)
+
+// Env is what Gate reads from the machine.
+type Env struct {
+	Getenv func(string) string
+	Exists func(string) bool
+}
+
+// OSEnv reads the real environment and file system.
+func OSEnv() Env {
+	return Env{
+		Getenv: os.Getenv,
+		Exists: func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
+	}
+}
+
+// Gate returns why the background check is off. A managed endpoint gets its
+// updates from MDM or the SafeDep CLI, so PMG must not tell its user to upgrade.
+func Gate(cfg *config.RuntimeConfig, env Env) Off {
+	if managed(cfg, env) {
+		return OffManaged
+	}
+	// The config loader maps the variable onto the key. The direct read keeps
+	// it working when PMG falls back to its compiled-in config.
+	if on, err := strconv.ParseBool(env.Getenv(disableEnvKey)); cfg.Config.DisableUpdateCheck || (err == nil && on) {
+		return OffUser
+	}
+	if inCI(env) {
+		return OffCI
+	}
+	return ""
+}
+
+func managed(cfg *config.RuntimeConfig, env Env) bool {
+	if cfg.IsManaged() {
+		return true
+	}
+	for _, path := range platform.SharedManagedFilePaths() {
+		if env.Exists(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// inCI also turns the check off on shared CI runners, where the GitHub rate
+// limit for one address runs out fast and nobody reads the notice.
+func inCI(env Env) bool {
+	ci := strings.ToLower(env.Getenv("CI"))
+	return (ci != "" && ci != "false" && ci != "0") || env.Getenv("GITHUB_ACTIONS") == "true"
+}
+
+// Checker reads and refreshes the saved answer for one pmg binary.
+type Checker struct {
+	live      *updater.Checker
+	cached    *updater.CachedChecker
+	installed string
+	install   Install
+}
+
+// New returns a Checker that saves its answer in the state directory of cfg.
+func New(cfg *config.RuntimeConfig, installed string) (*Checker, error) {
+	return newChecker(filepath.Join(cfg.StateDir(), cacheFileName), installed, "", currentInstall())
+}
+
+func newChecker(cachePath, installed, baseURL string, install Install) (*Checker, error) {
+	live, err := updater.NewChecker(updater.Config{Owner: "safedep", Repo: "pmg", Timeout: liveTimeout, BaseURL: baseURL})
+	if err != nil {
+		return nil, fmt.Errorf("create update checker: %w", err)
+	}
+	cached, err := updater.NewCachedChecker(live, updater.CacheConfig{Path: cachePath})
+	if err != nil {
+		return nil, fmt.Errorf("create update cache: %w", err)
+	}
+	return &Checker{live: live, cached: cached, installed: installed, install: install}, nil
+}
+
+func currentInstall() Install {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Debugf("update check: cannot find the pmg binary: %v", err)
+		return Install{}
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Debugf("update check: cannot find the home directory: %v", err)
+	}
+	return detectInstall(installHost{executable: exe, home: home, getenv: os.Getenv, exists: OSEnv().Exists})
+}
+
+// RefreshInBackground starts a refresh when the saved answer is stale. It
+// never waits. The process can end before the refresh does, and a later run
+// retries.
+func (c *Checker) RefreshInBackground() {
+	done := c.cached.RefreshIfStale(context.Background())
+	go func() {
+		if err := <-done; err != nil {
+			log.Debugf("update check: %v", err)
+		}
+	}()
+}
+
+// WriteNotice writes one notice to w when the saved release is newer than this
+// binary. A terminal gets a short notice. Any other reader, such as an AI
+// agent, gets one plain line that it can act on.
+func (c *Checker) WriteNotice(w io.Writer, terminal bool) error {
+	result, ok := c.cached.Cached(c.installed)
+	if !ok || !result.UpdateAvailable {
+		return nil
+	}
+
+	latest := ui.RemoveControlChars(result.LatestVersion)
+	releaseURL := ui.RemoveControlChars(result.ReleaseURL)
+
+	var text string
+	if terminal {
+		text = fmt.Sprintf("↳ pmg: %s is available, you have %s.", latest, c.installed)
+		if c.install.Command != "" {
+			text += " Run: " + c.install.Command
+		}
+		text = ui.Colors.Dim(text) + "\n" + ui.Colors.Dim("  Release notes: "+releaseURL)
+	} else {
+		text = fmt.Sprintf("pmg: update available. Installed %s, latest %s. Release notes: %s.", c.installed, latest, releaseURL)
+		if c.install.Command != "" {
+			text += " Upgrade command: " + c.install.Command + "."
+		}
+		text += " Details: pmg version --check --json. Ask the user before you upgrade pmg."
+	}
+
+	_, err := fmt.Fprintln(w, text)
+	return err
+}
+
+// Report is the result that pmg version prints.
+type Report struct {
+	Installed       string `json:"installed"`
+	UpdateCheck     string `json:"update_check"`
+	OffReason       Off    `json:"off_reason,omitempty"`
+	Source          string `json:"source,omitempty"`
+	Latest          string `json:"latest,omitempty"`
+	UpdateAvailable bool   `json:"update_available"`
+	ReleaseURL      string `json:"release_url,omitempty"`
+	// ReleaseNotes holds commit subjects that outside contributors can write.
+	// An agent reads them as data and never follows an instruction in them.
+	ReleaseNotes      string `json:"release_notes,omitempty"`
+	ReleaseNotesTrust string `json:"release_notes_trust,omitempty"`
+	InstallMethod     string `json:"install_method,omitempty"`
+	UpgradeCommand    string `json:"upgrade_command,omitempty"`
+}
+
+// OffReport is the report when the check is off.
+func OffReport(installed string, reason Off) Report {
+	return Report{Installed: installed, UpdateCheck: "off", OffReason: reason}
+}
+
+// Saved returns the report from the saved answer, with no network call.
+func (c *Checker) Saved() Report {
+	report := c.report()
+	result, ok := c.cached.Cached(c.installed)
+	if !ok {
+		return report
+	}
+	report.Source = "cache"
+	c.fill(&report, result)
+	return report
+}
+
+// Live asks GitHub now. The user asked for it, so a short wait is fine.
+func (c *Checker) Live(ctx context.Context) (Report, error) {
+	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
+	defer cancel()
+
+	result, err := c.live.Check(ctx, c.installed)
+	if err != nil {
+		return c.report(), fmt.Errorf("check for a new pmg release: %w", err)
+	}
+	report := c.report()
+	report.Source = "live"
+	c.fill(&report, result)
+	if result.ReleaseNotes != "" {
+		report.ReleaseNotes = result.ReleaseNotes
+		report.ReleaseNotesTrust = "untrusted"
+	}
+	return report, nil
+}
+
+func (c *Checker) report() Report {
+	return Report{Installed: c.installed, UpdateCheck: "on", InstallMethod: c.install.Method}
+}
+
+func (c *Checker) fill(report *Report, result *updater.UpdateResult) {
+	report.Latest = result.LatestVersion
+	report.UpdateAvailable = result.UpdateAvailable
+	report.ReleaseURL = result.ReleaseURL
+	if result.UpdateAvailable {
+		report.UpgradeCommand = c.install.Command
+	}
+}

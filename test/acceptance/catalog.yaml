@@ -575,6 +575,12 @@
   tier: P1
   guarantee: "pmg starts and does not panic when HOME, XDG_* and the Windows profile variables are not set."
   labels: [version, offline]
+- id: version/update-check-off
+  title: "the update check stays off when the user or CI turns it off"
+  category: version
+  tier: P2
+  guarantee: "PMG_DISABLE_UPDATE_CHECK and CI turn the update check off, and pmg version says why."
+  labels: [version, offline]
 
 # --- enforce: eBPF enforcement for the persistent proxy (docs/persistent-proxy.md, "Kernel enforcement") ---
 # Scripts skip unless the host runs as root with kernel BTF and cgroup v2.
