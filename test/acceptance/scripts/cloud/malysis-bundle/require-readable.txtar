@@ -15,6 +15,13 @@ env PMG_CLOUD_MALYSIS_BUNDLE=true
 stderr 'no readable Malysis bundle'
 exists $WORK/config/malysis-bundle.lastrun
 
+# The doctor check reports how to fetch the missing bundle in each cloud mode.
+exec pmg setup info --json
+stdout '"message": "No readable Malysis bundle",\s+"fix": "Run pmg cloud sync"'
+env PMG_CLOUD_ENABLED=false
+exec pmg setup info --json
+stdout '"message": "No readable Malysis bundle",\s+"fix": "Enable cloud.enabled, then run pmg cloud sync"'
+
 -- config/config.yml --
 cloud:
   policy: false

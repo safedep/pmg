@@ -268,13 +268,18 @@ func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
 	if cfg.Config.Cloud.MalysisBundle {
 		checks = append(checks, doctor.Check{Name: "malysis-bundle", Category: categoryCloud, Run: func() doctor.CheckResult {
 			state, err := cloudsync.BundleState(cfg)
+			if err == nil && state.Readable {
+				return doctor.CheckResult{Status: doctor.StatusPass, Message: cloudsync.DescribeBundle(state)}
+			}
+			message := cloudsync.DescribeBundle(state)
 			if err != nil {
-				return doctor.CheckResult{Status: doctor.StatusWarn, Message: err.Error(), Fix: "Run pmg cloud sync"}
+				message = err.Error()
 			}
-			if !state.Readable {
-				return doctor.CheckResult{Status: doctor.StatusWarn, Message: cloudsync.DescribeBundle(state), Fix: "Run pmg cloud sync"}
+			fix := "Run pmg cloud sync"
+			if !cfg.Config.Cloud.Enabled {
+				fix = "Enable cloud.enabled, then run pmg cloud sync"
 			}
-			return doctor.CheckResult{Status: doctor.StatusPass, Message: cloudsync.DescribeBundle(state)}
+			return doctor.CheckResult{Status: doctor.StatusWarn, Message: message, Fix: fix}
 		}})
 	}
 
