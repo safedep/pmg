@@ -103,6 +103,24 @@ func TestDetectInstall(t *testing.T) {
 			want:       Install{Method: "go", Command: goCommand},
 		},
 		{
+			name:       "GOPATH bin when GOBIN points elsewhere has no command",
+			executable: "/home/dev/go/bin/pmg",
+			env:        map[string]string{"GOBIN": "/opt/gobin"},
+			want:       Install{},
+		},
+		{
+			name:       "go install in the first GOPATH entry",
+			executable: "/work/gopath/bin/pmg",
+			env:        map[string]string{"GOPATH": pathList("/work/gopath", "/home/dev/go")},
+			want:       Install{Method: "go", Command: goCommand},
+		},
+		{
+			name:       "a later GOPATH entry has no command",
+			executable: "/home/dev/go/bin/pmg",
+			env:        map[string]string{"GOPATH": pathList("/work/gopath", "/home/dev/go")},
+			want:       Install{},
+		},
+		{
 			name:       "install script in the user bin directory",
 			executable: "/home/dev/.local/bin/pmg",
 			env:        map[string]string{"PATH": localBinPath},

@@ -40,7 +40,7 @@ func detectInstall(h installHost) Install {
 		return npmInstall(exe)
 	case isChocolatey(h, dir):
 		return Install{Method: "chocolatey", Command: "choco upgrade pmg"}
-	case slices.Contains(goBinDirs(h), dir):
+	case dir == goBinDir(h):
 		return goInstall(h)
 	case isInstallScript(h, dir):
 		return Install{Method: "install-script", Command: installScriptCommand}
@@ -98,19 +98,20 @@ func isInstallScript(h installHost, dir string) bool {
 	return dir == "/usr/local/bin"
 }
 
-func goBinDirs(h installHost) []string {
-	var dirs []string
+// goBinDir is where go install writes: GOBIN, else the bin directory of the
+// first GOPATH entry, else ~/go/bin. A copy in any other directory stays old
+// after go install.
+func goBinDir(h installHost) string {
 	if gobin := h.getenv("GOBIN"); gobin != "" {
-		dirs = append(dirs, slashPath(gobin))
+		return slashPath(gobin)
 	}
-	if gopath := h.getenv("GOPATH"); gopath != "" {
-		for _, p := range filepath.SplitList(gopath) {
-			dirs = append(dirs, slashPath(p)+"/bin")
-		}
-	} else if h.home != "" {
-		dirs = append(dirs, slashPath(h.home)+"/go/bin")
+	if gopath := filepath.SplitList(h.getenv("GOPATH")); len(gopath) > 0 && gopath[0] != "" {
+		return slashPath(gopath[0]) + "/bin"
 	}
-	return dirs
+	if h.home != "" {
+		return slashPath(h.home) + "/go/bin"
+	}
+	return ""
 }
 
 // slashPath cleans a path with forward slashes on every OS, so one rule

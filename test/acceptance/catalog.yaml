@@ -778,6 +778,12 @@
   tier: P1
   guarantee: "pmg config set --system changes the managed config that the next enforcing daemon reads, and get --system reads it back."
   labels: [config]
+- id: enforce/config/update-check-off-when-managed
+  title: "A managed config turns the update check off"
+  category: enforce
+  tier: P1
+  guarantee: "With a managed config, pmg version reports that the organization manages updates, and pmg version --check makes no call to GitHub."
+  labels: [config, version]
 - id: enforce/config/writable-managed-config-ignored
   title: "a managed config that another account can change is ignored, with a warning"
   category: enforce

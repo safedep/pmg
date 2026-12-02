@@ -1,0 +1,24 @@
+# guarantee: a managed config turns the update check off. pmg version --check
+# overrides the user and CI opt-outs, but it makes no call to GitHub on a
+# managed endpoint.
+#
+# The script is in the enforce category because only that job runs as root,
+# and the harness restores the managed config when the script ends.
+
+[!enforce] skip 'enforcement needs root, kernel BTF and cgroup v2'
+
+env HOME=$WORK/home
+env CI=
+env GITHUB_ACTIONS=
+env PMG_DISABLE_UPDATE_CHECK=
+mkdir $WORK/home
+
+exec pmg config set --system disable_update_check false
+
+exec pmg version
+stdout '^Updates: managed by your organization$'
+
+exec pmg version --check --json
+stdout '"update_check": "off"'
+stdout '"off_reason": "managed by your organization"'
+! stdout '"source"'
