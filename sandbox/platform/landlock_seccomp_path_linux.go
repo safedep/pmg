@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -224,7 +225,8 @@ func resolveDenyEntries(pid uint32, entries []denyPathEntry) []denyPathEntry {
 	for _, entry := range entries {
 		out = append(out, entry)
 		if resolved := canonicalDenyPath(pid, entry.Path); resolved != entry.Path {
-			out = append(out, denyPathEntry{Path: resolved, Mode: entry.Mode})
+			entry.Path = resolved
+			out = append(out, entry)
 		}
 	}
 	return out
@@ -282,6 +284,10 @@ func anywhereCoversPath(name, path string) bool {
 	return false
 }
 
+func (entry denyPathEntry) aboveException(path string) bool {
+	return slices.ContainsFunc(entry.Except, func(file string) bool { return strings.HasPrefix(file, path+"/") })
+}
+
 // pathAboveDeny reports whether a deny entry lies strictly beneath path. A
 // "**/" entry can lie beneath any directory, so it never counts.
 func pathAboveDeny(path string, entry denyPathEntry) bool {
@@ -296,7 +302,10 @@ func pathAboveDeny(path string, entry denyPathEntry) bool {
 // renamed onto ${CWD}/.git replaces .git/hooks.
 func matchDeniedWriteTarget(path string, includeAncestors bool, denyPaths []denyPathEntry) (denyPathEntry, bool) {
 	for _, entry := range denyPaths {
-		if entry.Mode != denyRead && pathCoveredBy(path, entry) {
+		if entry.aboveException(path) {
+			return entry, true
+		}
+		if (entry.Mode != denyRead || len(entry.Except) != 0) && pathCoveredBy(path, entry) {
 			return entry, true
 		}
 		if includeAncestors && pathAboveDeny(path, entry) {
@@ -311,7 +320,7 @@ func matchDeniedWriteTarget(path string, includeAncestors bool, denyPaths []deny
 // readable, and a moved ancestor carries the protected content.
 func matchDeniedMoveSource(path string, denyPaths []denyPathEntry) (denyPathEntry, bool) {
 	for _, entry := range denyPaths {
-		if pathCoveredBy(path, entry) || pathAboveDeny(path, entry) {
+		if pathCoveredBy(path, entry) || pathAboveDeny(path, entry) || entry.aboveException(path) {
 			return entry, true
 		}
 	}
@@ -337,13 +346,13 @@ func matchDeniedMove(src, dst string, exchange bool, denyPaths []denyPathEntry) 
 
 // openat2Args are the fields of struct open_how the supervisor acts on.
 type openat2Args struct {
-	flags   int
-	resolve uint64
+	unreadable bool
+	flags      int
+	resolve    uint64
 }
 
 // readSyscallFlags returns the flags of a path syscall, reading struct
-// open_how for openat2. An unreadable open_how fails open as a read-only
-// open in the caller's root.
+// open_how for openat2.
 func readSyscallFlags(op pathSyscall, args [6]uint64, memFd *os.File) openat2Args {
 	if op.flags < 0 {
 		return openat2Args{flags: op.fixedFlags}
@@ -352,13 +361,13 @@ func readSyscallFlags(op pathSyscall, args [6]uint64, memFd *os.File) openat2Arg
 		return openat2Args{flags: int(args[op.flags])}
 	}
 	if memFd == nil {
-		return openat2Args{flags: op.fixedFlags}
+		return openat2Args{unreadable: true}
 	}
 
 	// struct open_how { u64 flags; u64 mode; u64 resolve; }
 	buf := make([]byte, unix.SizeofOpenHow)
 	if _, err := memFd.ReadAt(buf, int64(args[op.flags])); err != nil {
-		return openat2Args{flags: op.fixedFlags}
+		return openat2Args{unreadable: true}
 	}
 	return openat2Args{
 		flags:   int(binary.LittleEndian.Uint64(buf[0:8])),
@@ -421,6 +430,10 @@ func (s *seccompSupervisor) handlePathOp(notif *seccompNotification, phase *secc
 	defer closeMemFd(memFd)
 
 	args := readSyscallFlags(op, notif.Data.Args, memFd)
+	if args.unreadable {
+		s.denyUnverifiable(notif, phase, "unreadable open_how")
+		return
+	}
 	flags := args.flags
 	if op.kind == pathOpOpen {
 		flags = openAccessFlags(flags)

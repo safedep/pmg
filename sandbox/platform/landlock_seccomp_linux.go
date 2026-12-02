@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,8 +78,9 @@ const (
 
 // denyPathEntry pairs a filesystem path with the access mode to deny.
 type denyPathEntry struct {
-	Path string
-	Mode denyMode
+	Path   string
+	Mode   denyMode
+	Except []string `json:"except,omitempty"`
 }
 
 // auditEventType categorizes security audit events.
@@ -149,16 +151,26 @@ func matchDeniedPath(path string, flags int, denyPaths []denyPathEntry) (denyPat
 	accessMode := flags & unix.O_ACCMODE
 
 	for _, entry := range denyPaths {
+		if flags&unix.O_CREAT != 0 && entry.aboveException(path) {
+			return entry, true
+		}
 		if !pathCoveredBy(path, entry) {
 			continue
 		}
+		if slices.Contains(entry.Except, path) {
+			// A directory grant covers its children. A hard link shares its inode.
+			var st unix.Stat_t
+			if err := unix.Lstat(path, &st); err == nil && singleCredentialFile(&st) {
+				continue
+			}
+		}
 		switch entry.Mode {
 		case denyRead:
-			if accessMode == unix.O_RDONLY || accessMode == unix.O_RDWR {
+			if accessMode != unix.O_WRONLY {
 				return entry, true
 			}
 		case denyWrite:
-			if accessMode == unix.O_WRONLY || accessMode == unix.O_RDWR {
+			if accessMode != unix.O_RDONLY {
 				return entry, true
 			}
 		case denyBoth:
