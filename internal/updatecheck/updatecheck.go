@@ -132,7 +132,7 @@ func currentInstall() Install {
 	if err != nil {
 		log.Debugf("update check: cannot find the home directory: %v", err)
 	}
-	return detectInstall(installHost{executable: exe, home: home, windows: os.PathSeparator == '\\', getenv: os.Getenv})
+	return detectInstall(installHost{executable: exe, home: home, windows: os.PathSeparator == '\\', getenv: os.Getenv, exists: OSEnv().Exists})
 }
 
 // RefreshInBackground starts a refresh when the saved answer is stale. It

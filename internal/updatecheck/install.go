@@ -23,6 +23,7 @@ type installHost struct {
 	home       string
 	windows    bool
 	getenv     func(string) string
+	exists     func(string) bool
 }
 
 // detectInstall reads the resolved path of the binary. Homebrew and mise link
@@ -63,14 +64,16 @@ func npmInstall(exe string) Install {
 	return Install{Method: "npm"}
 }
 
-// isChocolatey needs the binary in the directory where the Chocolatey package
-// puts it. A go install or ZIP copy on the same machine is not Chocolatey's.
+// isChocolatey needs the pmg package in Chocolatey and the binary in the
+// directory where that package puts it. The MSI installs to the same directory,
+// and a go install or ZIP copy can sit on the same machine.
 func isChocolatey(h installHost, dir string) bool {
 	root, programFiles := h.getenv("ChocolateyInstall"), h.getenv("ProgramFiles")
 	if root == "" || programFiles == "" {
 		return false
 	}
-	return strings.EqualFold(dir, slashPath(programFiles)+"/safedep/pmg")
+	return strings.EqualFold(dir, slashPath(programFiles)+"/safedep/pmg") &&
+		h.exists(filepath.Join(root, "lib", "pmg"))
 }
 
 // goInstall leaves out CGO_ENABLED=0 on Windows, where the POSIX variable
@@ -83,17 +86,14 @@ func goInstall(h installHost) Install {
 }
 
 // isInstallScript follows the choice in install.sh. The script installs into
-// ~/.local/bin when that directory is on PATH, else into /usr/local/bin.
+// $HOME/.local/bin when PATH has that exact entry, else into /usr/local/bin.
+// The PATH match is literal, as in the script, so a trailing slash counts.
 func isInstallScript(h installHost, dir string) bool {
 	if h.home == "" {
 		return false
 	}
-	localBin := slashPath(h.home) + "/.local/bin"
-	onPath := slices.ContainsFunc(filepath.SplitList(h.getenv("PATH")), func(p string) bool {
-		return slashPath(p) == localBin
-	})
-	if onPath {
-		return dir == localBin
+	if slices.Contains(filepath.SplitList(h.getenv("PATH")), h.home+"/.local/bin") {
+		return dir == slashPath(h.home)+"/.local/bin"
 	}
 	return dir == "/usr/local/bin"
 }

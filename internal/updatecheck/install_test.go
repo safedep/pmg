@@ -23,6 +23,7 @@ func TestDetectInstall(t *testing.T) {
 		executable string
 		windows    bool
 		env        map[string]string
+		exists     string
 		want       Install
 	}{
 		{
@@ -75,7 +76,15 @@ func TestDetectInstall(t *testing.T) {
 			executable: `C:\Program Files\SafeDep\pmg\pmg.exe`,
 			windows:    true,
 			env:        map[string]string{"ChocolateyInstall": chocoRoot, "ProgramFiles": programFiles},
+			exists:     filepath.Join(chocoRoot, "lib", "pmg"),
 			want:       Install{Method: "chocolatey", Command: "choco upgrade pmg"},
+		},
+		{
+			name:       "msi on a machine with chocolatey but no pmg package has no command",
+			executable: `C:\Program Files\SafeDep\pmg\pmg.exe`,
+			windows:    true,
+			env:        map[string]string{"ChocolateyInstall": chocoRoot, "ProgramFiles": programFiles},
+			want:       Install{},
 		},
 		{
 			name:       "msi without chocolatey has no command",
@@ -89,6 +98,7 @@ func TestDetectInstall(t *testing.T) {
 			executable: `C:\Users\dev\go\bin\pmg.exe`,
 			windows:    true,
 			env:        map[string]string{"ChocolateyInstall": chocoRoot, "ProgramFiles": programFiles, "GOBIN": `C:\Users\dev\go\bin`},
+			exists:     filepath.Join(chocoRoot, "lib", "pmg"),
 			want:       Install{Method: "go", Command: "go install github.com/safedep/pmg@latest"},
 		},
 		{
@@ -139,6 +149,18 @@ func TestDetectInstall(t *testing.T) {
 			want:       Install{},
 		},
 		{
+			name:       "user bin directory with a trailing slash in PATH has no command",
+			executable: "/home/dev/.local/bin/pmg",
+			env:        map[string]string{"PATH": pathList("/usr/bin", "/home/dev/.local/bin/")},
+			want:       Install{},
+		},
+		{
+			name:       "/usr/local/bin with a trailing slash user bin entry in PATH",
+			executable: "/usr/local/bin/pmg",
+			env:        map[string]string{"PATH": pathList("/usr/bin", "/home/dev/.local/bin/", "/usr/local/bin")},
+			want:       Install{Method: "install-script", Command: installScriptCommand},
+		},
+		{
 			name:       "an unknown path has no command",
 			executable: "/usr/bin/pmg",
 			want:       Install{},
@@ -152,6 +174,7 @@ func TestDetectInstall(t *testing.T) {
 				home:       "/home/dev",
 				windows:    tt.windows,
 				getenv:     func(key string) string { return tt.env[key] },
+				exists:     func(path string) bool { return tt.exists != "" && path == tt.exists },
 			})
 			assert.Equal(t, tt.want, got)
 		})
