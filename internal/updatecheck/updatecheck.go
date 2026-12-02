@@ -18,6 +18,7 @@ import (
 
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/updater"
+	"github.com/safedep/dry/updater/install"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/platform"
 	"github.com/safedep/pmg/internal/ui"
@@ -99,15 +100,26 @@ type Checker struct {
 	live      *updater.Checker
 	cached    *updater.CachedChecker
 	installed string
-	install   Install
+	install   install.Install
+}
+
+// pmgChannels lists the channels that PMG publishes to. The release
+// binaries set CGO_ENABLED=0, because the Linux sandbox hangs in a cgo build.
+var pmgChannels = install.Spec{
+	Binary:     "pmg",
+	Homebrew:   install.Homebrew{Cask: "safedep/tap/pmg"},
+	NPM:        install.NPM{Package: "@safedep/pmg"},
+	Go:         install.Go{Package: "github.com/safedep/pmg", Env: "CGO_ENABLED=0"},
+	Script:     install.Script{URL: "https://raw.githubusercontent.com/safedep/pmg/main/install.sh"},
+	Chocolatey: install.Chocolatey{Package: "pmg", Dir: "safedep/pmg"},
 }
 
 // New returns a Checker that saves its answer in the state directory of cfg.
 func New(cfg *config.RuntimeConfig, installed string) (*Checker, error) {
-	return newChecker(filepath.Join(cfg.StateDir(), cacheFileName), installed, "", currentInstall())
+	return newChecker(filepath.Join(cfg.StateDir(), cacheFileName), installed, "", install.Detect(pmgChannels))
 }
 
-func newChecker(cachePath, installed, baseURL string, install Install) (*Checker, error) {
+func newChecker(cachePath, installed, baseURL string, inst install.Install) (*Checker, error) {
 	live, err := updater.NewChecker(updater.Config{Owner: "safedep", Repo: "pmg", Timeout: liveTimeout, BaseURL: baseURL})
 	if err != nil {
 		return nil, fmt.Errorf("create update checker: %w", err)
@@ -116,7 +128,7 @@ func newChecker(cachePath, installed, baseURL string, install Install) (*Checker
 	if err != nil {
 		return nil, fmt.Errorf("create update cache: %w", err)
 	}
-	return &Checker{live: live, cached: cached, installed: installed, install: install}, nil
+	return &Checker{live: live, cached: cached, installed: installed, install: inst}, nil
 }
 
 // RefreshInBackground starts a refresh when the saved answer is stale. It
@@ -216,7 +228,7 @@ func (c *Checker) Live(ctx context.Context) (Report, error) {
 }
 
 func (c *Checker) report() Report {
-	return Report{Installed: c.installed, UpdateCheck: "on", InstallMethod: c.install.Method}
+	return Report{Installed: c.installed, UpdateCheck: "on", InstallMethod: string(c.install.Method)}
 }
 
 func (c *Checker) fill(report *Report, result *updater.UpdateResult) {
