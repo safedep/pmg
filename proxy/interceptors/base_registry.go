@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"os"
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
@@ -17,6 +20,7 @@ import (
 	"github.com/safedep/pmg/proxy"
 	gobreaker "github.com/sony/gobreaker/v2"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -68,9 +72,10 @@ func newAnalyzerCircuitBreaker(name string, openPeriod time.Duration) *gobreaker
 
 func newAnalyzerCircuitBreakerWithTimeout(name string, cooldown time.Duration) *gobreaker.CircuitBreaker[*analyzer.PackageVersionAnalysisResult] {
 	return gobreaker.NewCircuitBreaker[*analyzer.PackageVersionAnalysisResult](gobreaker.Settings{
-		Name:        name,
-		MaxRequests: 1,
-		Timeout:     cooldown,
+		Name:         name,
+		MaxRequests:  1,
+		Timeout:      cooldown,
+		IsSuccessful: analyzerTransportOK,
 		ReadyToTrip: func(counts gobreaker.Counts) bool {
 			return counts.ConsecutiveFailures >= 3
 		},
@@ -78,6 +83,30 @@ func newAnalyzerCircuitBreakerWithTimeout(name string, cooldown time.Duration) *
 			log.Infof("Circuit breaker %s: %s -> %s", name, from, to)
 		},
 	})
+}
+
+// An RPC error can show that the service answered even when it gave no verdict.
+func analyzerTransportOK(err error) bool {
+	if s, ok := status.FromError(err); ok {
+		switch s.Code() {
+		case codes.Unavailable, codes.DeadlineExceeded:
+			return false
+		case codes.Canceled:
+			return !errors.Is(err, grpc.ErrClientConnClosing) //nolint:staticcheck // gRPC also uses Canceled when the connection closes.
+		default:
+			return true
+		}
+	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) {
+		return false
+	}
+	var opErr *net.OpError
+	return !errors.As(err, &opErr)
 }
 
 func (b *baseRegistryInterceptor) policy() *cloudpolicy.Policy {
