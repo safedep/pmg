@@ -3,7 +3,10 @@
 // shim or cmd.
 package platform
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 // Dirs are the base directories of one account, in the convention of the OS.
 type Dirs struct {
@@ -55,9 +58,23 @@ func IsTransientAcceptError(err error) bool { return isTransientAcceptError(err)
 func ParentProcessName() (string, error) { return parentProcessName() }
 
 // IsProcessAlive reports whether pid is a live process. Unix probes with
-// signal 0 and treats a Linux zombie as exited. Windows opens the process and
-// checks GetExitCodeProcess against STILL_ACTIVE.
+// signal 0 and treats a Linux zombie as exited. Windows waits on the process
+// handle with a zero timeout.
 func IsProcessAlive(pid int) bool { return isProcessAlive(pid) }
+
+// ErrNoStopListener reports that a process cannot receive a stop request. It
+// has exited, or on Windows the PID now belongs to another program.
+var ErrNoStopListener = errors.New("process does not listen for a stop request")
+
+// ListenStopRequest returns a channel that closes when another process calls
+// RequestStop with this PID, and a function that releases the listener. Unix
+// returns a nil channel, because the process gets SIGTERM from os/signal.
+// Windows has no SIGTERM, so it waits on a named event in its Windows session.
+func ListenStopRequest() (<-chan struct{}, func(), error) { return listenStopRequest() }
+
+// RequestStop asks process pid to stop. Unix sends SIGTERM. Windows sets the
+// stop event of pid. Both return ErrNoStopListener when pid cannot receive it.
+func RequestStop(pid int) error { return requestStop(pid) }
 
 // IsZombieProcess reports whether pid has exited and waits for its parent to
 // reap it. Linux reads the state from /proc. A read or parse failure, and

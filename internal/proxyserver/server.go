@@ -29,6 +29,7 @@ import (
 	"github.com/safedep/pmg/internal/flows"
 	"github.com/safedep/pmg/internal/localstore"
 	"github.com/safedep/pmg/internal/netenforce"
+	"github.com/safedep/pmg/internal/platform"
 	pmgproxy "github.com/safedep/pmg/proxy"
 	"github.com/safedep/pmg/proxy/certmanager"
 	"github.com/safedep/pmg/proxy/interceptors"
@@ -318,7 +319,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 		state.Enforce.Warnings = append(state.Enforce.Warnings, namespaces.warnings()...)
 	}
 
-	stopReqCh, closeStopReq, err := listenStopRequest()
+	stopReqCh, closeStopReq, err := platform.ListenStopRequest()
 	if err != nil {
 		if enforceHandle != nil {
 			if cerr := enforceHandle.Close(); cerr != nil {

@@ -109,11 +109,12 @@ pmg proxy status   # report whether a proxy runs, and which network policy it ap
 ```
 
 `pmg proxy <command> --help` lists the flags. `--daemon` works on Unix only.
-On Windows use the foreground `pmg proxy start`, and stop it with Ctrl+C in
-that terminal. `pmg proxy stop` and `status` do not work on Windows.
-There, `pmg proxy stop` deletes the state file of a running proxy. Then it
-fails, and the proxy continues to run. `pmg proxy env` and `pmg proxy stop` then cannot
-find it.
+On Windows use the foreground `pmg proxy start`. Stop it with Ctrl+C in that
+terminal, or with `pmg proxy stop` from another terminal. `pmg proxy stop`
+signals the proxy through a named event that only its Windows session can
+see, so run it in the same session as the proxy. From another session, such
+as a Remote Desktop session, it fails and keeps the state file. The proxy
+continues to run.
 
 To run more than one proxy on a host, give each its own `--state` path.
 Also give each its own `PMG_CONFIG_DIR`, or run `pmg setup cert install` so
@@ -1028,8 +1029,8 @@ reaches the registry directly.
 
 ## Limitations
 
-- `--daemon` works on Unix only. The foreground mode works on Windows, but
-  `pmg proxy stop` and `status` do not. See [Commands](#commands).
+- `--daemon` works on Unix only. On Windows, `pmg proxy stop` reaches only a
+  foreground proxy in the same Windows session. See [Commands](#commands).
 - There is no interactive prompt. A flagged package is always blocked. That
   is intended for CI.
 - One proxy per state file. On Unix, a second foreground start on the same

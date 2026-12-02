@@ -5,7 +5,7 @@ mkdir $WORK/home
 
 exec sh lifecycle.sh
 stdout 'PMG proxy: running'
-stdout 'PMG proxy stopped — 0 package\(s\) blocked'
+stdout 'PMG proxy stopped, 0 package\(s\) blocked'
 stdout 'PMG proxy: not running'
 ! exists proxy-state.json
 

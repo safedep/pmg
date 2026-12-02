@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/pmg/internal/platform"
 )
 
 const (
@@ -98,14 +99,14 @@ func Stop(statePath string) (StopResult, error) {
 	}
 
 	if !state.IsRunning() {
-		if rerr := removeState(statePath); rerr != nil {
-			log.Warnf("failed to remove proxy state file: %v", rerr)
-		}
-		return StopResult{}, fmt.Errorf("proxy process (pid %d) is not running; state file cleaned up", state.PID)
+		return StopResult{}, removeStaleState(statePath, state.PID)
 	}
 
-	if err := requestStop(state.PID); err != nil {
-		return StopResult{}, err
+	if err := platform.RequestStop(state.PID); err != nil {
+		if errors.Is(err, platform.ErrNoStopListener) {
+			return StopResult{}, removeStaleState(statePath, state.PID)
+		}
+		return StopResult{}, fmt.Errorf("stop proxy: %w", err)
 	}
 
 	deadline := time.Now().Add(stopWaitTimeout)
@@ -142,4 +143,13 @@ func Stop(statePath string) (StopResult, error) {
 		RunID:         final.RunID,
 		Observed:      final.ObservedDestinations,
 	}, nil
+}
+
+// removeStaleState removes the state of a proxy that no longer runs. Windows
+// reuses a PID fast, so a PID can look alive and have no stop event.
+func removeStaleState(statePath string, pid int) error {
+	if err := removeState(statePath); err != nil {
+		log.Warnf("failed to remove proxy state file: %v", err)
+	}
+	return fmt.Errorf("proxy process (pid %d) is not running; state file cleaned up", pid)
 }

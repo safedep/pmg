@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 )
 
 // The test binary starts itself as a child. The child reports its parent,
@@ -97,8 +98,8 @@ func TestIsProcessAliveChildLifecycle(t *testing.T) {
 
 	require.NoError(t, stdin.Close())
 
-	// Even before Wait releases the process handle, GetExitCodeProcess reports
-	// the real exit code rather than STILL_ACTIVE.
+	// Wait has not released the process handle yet, so the process object
+	// still exists in its exited state.
 	require.Eventually(t, func() bool {
 		return !IsProcessAlive(pid)
 	}, 5*time.Second, 20*time.Millisecond, "exited unwaited child should not report alive")
@@ -106,4 +107,32 @@ func TestIsProcessAliveChildLifecycle(t *testing.T) {
 	require.NoError(t, child.Wait())
 	waited = true
 	assert.False(t, IsProcessAlive(pid), "waited child process should not report alive")
+}
+
+// GetExitCodeProcess returns 259, STILL_ACTIVE, for a process that exited with
+// that code. The child stays unreaped, so the exited process object remains.
+func TestIsProcessAliveExitCodeStillActive(t *testing.T) {
+	if os.Getenv("PMG_EXIT_259_CHILD") == "1" {
+		os.Exit(259)
+	}
+
+	self, err := os.Executable()
+	require.NoError(t, err)
+	child := exec.Command(self, "-test.run=^TestIsProcessAliveExitCodeStillActive$")
+	child.Env = append(os.Environ(), "PMG_EXIT_259_CHILD=1")
+	require.NoError(t, child.Start())
+	t.Cleanup(func() {
+		if err := child.Wait(); err != nil {
+			t.Logf("wait child: %v", err)
+		}
+	})
+
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(child.Process.Pid))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, windows.CloseHandle(handle)) })
+	event, err := windows.WaitForSingleObject(handle, 10_000)
+	require.NoError(t, err)
+	require.Equal(t, uint32(windows.WAIT_OBJECT_0), event)
+
+	assert.False(t, IsProcessAlive(child.Process.Pid))
 }
