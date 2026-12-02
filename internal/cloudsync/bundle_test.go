@@ -206,3 +206,30 @@ func TestMixedSyncReportsBundleResultWhenPolicyLockIsBusy(t *testing.T) {
 	assert.True(t, res.BundleRan)
 	assert.ErrorIs(t, res.BundleErr, malysisbundle.ErrUpgradeRequired)
 }
+
+func TestBundleDownloadDeadline(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	for _, tt := range []struct {
+		name string
+		plan Plan
+		want time.Duration
+	}{
+		{"background with a short audit timeout", Plan{Policy: StepDue, Bundle: StepForce, Timeout: time.Second, BundleTimeout: DefaultBundleTimeout}, DefaultBundleTimeout},
+		{"explicit CLI timeout", Plan{Policy: StepForce, Bundle: StepForce, Timeout: 2 * time.Minute}, 2 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := (&recorder{}).steps(t)
+			s.fetchBundle = func(ctx context.Context, _ *malysisbundle.Store, _ *cloud.Credentials) (malysisbundle.SyncResult, error) {
+				deadline, ok := ctx.Deadline()
+				assert.True(t, ok)
+				assert.WithinDuration(t, time.Now().Add(tt.want), deadline, time.Second)
+				return malysisbundle.SyncResult{}, nil
+			}
+			res, err := s.run(t.Context(), cfg, tt.plan)
+			require.NoError(t, err)
+			require.True(t, res.BundleRan)
+			require.NoError(t, res.BundleErr)
+		})
+	}
+}

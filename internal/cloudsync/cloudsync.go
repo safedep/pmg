@@ -49,6 +49,8 @@ type Plan struct {
 	Events Step
 
 	Bundle Step
+	// BundleTimeout, when positive, overrides Timeout for the bundle download.
+	BundleTimeout time.Duration
 	// BundleStore lets the daemon sync the same reader it keeps between ticks.
 	BundleStore *malysisbundle.Store
 
@@ -184,6 +186,9 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 	}
 
 	bundlePlan := Plan{Bundle: plan.Bundle, BundleStore: plan.BundleStore, Timeout: plan.Timeout, LockTimeout: plan.LockTimeout}
+	if plan.BundleTimeout > 0 {
+		bundlePlan.Timeout = plan.BundleTimeout
+	}
 	if plan.Events == StepOff && plan.Policy == StepOff {
 		return s.runLocked(ctx, cfg, bundlePlan, cfg.MalysisBundleLockPath())
 	}

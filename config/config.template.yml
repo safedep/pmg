@@ -376,7 +376,7 @@ cloud:
     # aggressive retry cadence.
     min_interval: 15m
 
-    # Hard timeout applied to a single background sync attempt.
+    # Hard timeout for background policy fetches and audit delivery.
     timeout: 5m
 
   # Policy applies the cloud policy of your tenant: package rules and the

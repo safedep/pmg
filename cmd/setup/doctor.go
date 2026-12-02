@@ -270,7 +270,8 @@ func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
 		checks = append(checks, doctor.Check{Name: checkMalysisBundle, Category: categoryCloud, Run: func() doctor.CheckResult {
 			state, err := cloudsync.BundleState(cfg)
 			if err == nil && state.Readable {
-				return doctor.CheckResult{Status: doctor.StatusPass, Message: cloudsync.DescribeBundle(state)}
+				// The check name identifies the bundle. Keep both values in the table.
+				return doctor.CheckResult{Status: doctor.StatusPass, Message: fmt.Sprintf("Rev %d · generated %s", state.Revision, state.GeneratedAt.UTC().Format(time.RFC3339))}
 			}
 			message := cloudsync.DescribeBundle(state)
 			if err != nil {
