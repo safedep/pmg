@@ -581,6 +581,12 @@
   tier: P2
   guarantee: "PMG_DISABLE_UPDATE_CHECK and CI turn the update check off, and pmg version says why."
   labels: [version, offline]
+- id: version/update-check-live
+  title: "pmg version --check prints a live release report"
+  category: version
+  tier: P2
+  guarantee: "pmg version --check --json asks GitHub now, also in CI, and prints the latest tag, a release link built from the tag and release notes marked untrusted."
+  labels: [version, network]
 
 # --- enforce: eBPF enforcement for the persistent proxy (docs/persistent-proxy.md, "Kernel enforcement") ---
 # Scripts skip unless the host runs as root with kernel BTF and cgroup v2.
