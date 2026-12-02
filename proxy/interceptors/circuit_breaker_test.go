@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/url"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -62,7 +65,7 @@ func newTestRequestContext() *proxy.RequestContext {
 }
 
 func TestCircuitBreaker_TripsAfterConsecutiveFailures(t *testing.T) {
-	mock := &mockAnalyzer{err: fmt.Errorf("rpc error: deadline exceeded")}
+	mock := &mockAnalyzer{err: context.DeadlineExceeded}
 	base := newTestBaseInterceptor(mock)
 	ctx := newTestRequestContext()
 
@@ -79,8 +82,42 @@ func TestCircuitBreaker_TripsAfterConsecutiveFailures(t *testing.T) {
 	assert.Equal(t, 3, mock.callCount, "circuit breaker should prevent further analyzer calls")
 }
 
+func TestCircuitBreaker_CountsOnlyTransportFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		isFailure bool
+	}{
+		{"invalid argument", status.Error(codes.InvalidArgument, "invalid input"), false},
+		{"permission denied", status.Error(codes.PermissionDenied, "permission denied"), false},
+		{"unauthenticated", status.Error(codes.Unauthenticated, "missing credentials"), false},
+		{"server error", status.Error(codes.Internal, "internal error"), false},
+		{"rate limited", status.Error(codes.ResourceExhausted, "quota exceeded"), false},
+		{"local error", errors.New("invalid input"), false},
+		{"caller canceled", context.Canceled, false},
+		{"caller canceled a dial", &net.OpError{Op: "dial", Net: "tcp", Err: context.Canceled}, false},
+		{"unavailable", status.Error(codes.Unavailable, "unavailable"), true},
+		{"RPC deadline", status.Error(codes.DeadlineExceeded, "timed out"), true},
+		{"local deadline", context.DeadlineExceeded, true},
+		{"socket deadline", os.ErrDeadlineExceeded, true},
+		{"dial error", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route")}, true},
+		{"canceled RPC", status.Error(codes.Canceled, "call canceled"), false},
+		{"closed RPC connection", grpc.ErrClientConnClosing, true}, //nolint:staticcheck // This gRPC error also carries Canceled.
+		{"connection lost", io.ErrUnexpectedEOF, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			breaker := newAnalyzerCircuitBreaker("test", 0)
+			_, err := breaker.Execute(func() (*analyzer.PackageVersionAnalysisResult, error) {
+				return nil, fmt.Errorf("query failed: %w", tc.err)
+			})
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.isFailure, breaker.Counts().TotalFailures == 1)
+		})
+	}
+}
+
 func TestCircuitBreaker_SuccessResetsFailureCount(t *testing.T) {
-	mock := &mockAnalyzer{err: fmt.Errorf("transient error")}
+	mock := &mockAnalyzer{err: status.Error(codes.Unavailable, "down")}
 	base := newTestBaseInterceptor(mock)
 	ctx := newTestRequestContext()
 
@@ -98,7 +135,7 @@ func TestCircuitBreaker_SuccessResetsFailureCount(t *testing.T) {
 	assert.Equal(t, analyzer.ActionAllow, result.Action)
 
 	// 2 more failures should not trip (count was reset)
-	mock.err = fmt.Errorf("transient error")
+	mock.err = status.Error(codes.Unavailable, "down")
 	for i := 0; i < 2; i++ {
 		_, err := base.analyzePackage(ctx, packagev1.Ecosystem_ECOSYSTEM_NPM, "pkg3", "1.0.0")
 		require.Error(t, err)
@@ -107,7 +144,7 @@ func TestCircuitBreaker_SuccessResetsFailureCount(t *testing.T) {
 }
 
 func TestCircuitBreaker_RecoveryAfterCooldown(t *testing.T) {
-	mock := &mockAnalyzer{err: fmt.Errorf("rpc error: deadline exceeded")}
+	mock := &mockAnalyzer{err: context.DeadlineExceeded}
 
 	base := &baseRegistryInterceptor{
 		analyzer:         mock,
@@ -142,7 +179,7 @@ func TestCircuitBreaker_RecoveryAfterCooldown(t *testing.T) {
 }
 
 func TestCircuitBreaker_CacheBypassesBreaker(t *testing.T) {
-	mock := &mockAnalyzer{err: fmt.Errorf("rpc error: deadline exceeded")}
+	mock := &mockAnalyzer{err: context.DeadlineExceeded}
 	base := newTestBaseInterceptor(mock)
 	ctx := newTestRequestContext()
 
@@ -207,7 +244,7 @@ func TestCircuitBreaker_NotFoundFollowedByRealFailures(t *testing.T) {
 	}
 
 	// Switch to real failures
-	mock.err = fmt.Errorf("rpc error: deadline exceeded")
+	mock.err = context.DeadlineExceeded
 
 	// 3 real failures should trip the breaker
 	for i := 0; i < 3; i++ {
@@ -328,7 +365,9 @@ func TestCircuitBreaker_HalfOpenWaiterWithoutBudget(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := newTestBaseInterceptor(&mockAnalyzer{})
 			base.circuitBreaker = newAnalyzerCircuitBreakerWithTimeout("test-budget", 100*time.Millisecond)
-			fail := func() (*analyzer.PackageVersionAnalysisResult, error) { return nil, errors.New("down") }
+			fail := func() (*analyzer.PackageVersionAnalysisResult, error) {
+				return nil, status.Error(codes.Unavailable, "down")
+			}
 			for range 3 {
 				_, err := base.circuitBreaker.Execute(fail)
 				require.Error(t, err)
