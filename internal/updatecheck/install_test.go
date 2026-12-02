@@ -1,6 +1,7 @@
 package updatecheck
 
 import (
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -177,6 +178,41 @@ func TestDetectInstall(t *testing.T) {
 				exists:     func(path string) bool { return tt.exists != "" && path == tt.exists },
 			})
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestWithGoEnvFile(t *testing.T) {
+	configDir := filepath.FromSlash("/home/dev/.config")
+	defaultFile := filepath.Join(configDir, "go", "env")
+	tests := []struct {
+		name  string
+		env   map[string]string
+		files map[string]string
+		key   string
+		want  string
+	}{
+		{"saved GOBIN", nil, map[string]string{defaultFile: "GOBIN=/opt/gobin\nGOPROXY=direct\n"}, "GOBIN", "/opt/gobin"},
+		{"process GOBIN wins", map[string]string{"GOBIN": "/env/bin"}, map[string]string{defaultFile: "GOBIN=/opt/gobin\n"}, "GOBIN", "/env/bin"},
+		{"GOENV names the file", map[string]string{"GOENV": "/custom/env"}, map[string]string{"/custom/env": "GOPATH=/work/gopath\n"}, "GOPATH", "/work/gopath"},
+		{"GOENV off ignores the file", map[string]string{"GOENV": "off"}, map[string]string{defaultFile: "GOBIN=/opt/gobin\n"}, "GOBIN", ""},
+		{"other keys come only from the process", nil, map[string]string{defaultFile: "ChocolateyInstall=/x\n"}, "ChocolateyInstall", ""},
+		{"no file", nil, nil, "GOBIN", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			getenv := withGoEnvFile(
+				func(key string) string { return tt.env[key] },
+				func(path string) ([]byte, error) {
+					data, ok := tt.files[path]
+					if !ok {
+						return nil, fs.ErrNotExist
+					}
+					return []byte(data), nil
+				},
+				configDir,
+			)
+			assert.Equal(t, tt.want, getenv(tt.key))
 		})
 	}
 }

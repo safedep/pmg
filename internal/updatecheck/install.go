@@ -1,10 +1,15 @@
 package updatecheck
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/safedep/dry/log"
 )
 
 // Install is how this pmg binary was installed, and the command that upgrades
@@ -24,6 +29,65 @@ type installHost struct {
 	windows    bool
 	getenv     func(string) string
 	exists     func(string) bool
+}
+
+func currentInstall() Install {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Debugf("update check: cannot find the pmg binary: %v", err)
+		return Install{}
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Debugf("update check: cannot find the home directory: %v", err)
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		log.Debugf("update check: cannot find the config directory: %v", err)
+	}
+	return detectInstall(installHost{
+		executable: exe,
+		home:       home,
+		windows:    os.PathSeparator == '\\',
+		getenv:     withGoEnvFile(os.Getenv, os.ReadFile, configDir),
+		// A Chocolatey command needs proof. Unlike the managed gate, a stat
+		// error here means no.
+		exists: func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
+	})
+}
+
+// withGoEnvFile adds GOBIN and GOPATH from the file that go env -w writes.
+// The process environment wins, as it does for the go command.
+func withGoEnvFile(getenv func(string) string, readFile func(string) ([]byte, error), configDir string) func(string) string {
+	saved := map[string]string{}
+	file := getenv("GOENV")
+	if file == "" && configDir != "" {
+		file = filepath.Join(configDir, "go", "env")
+	}
+	if file != "" && file != "off" {
+		data, err := readFile(file)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Debugf("update check: cannot read the go env file %s: %v", file, err)
+		}
+		for line := range strings.Lines(string(data)) {
+			key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+			if ok && (key == "GOBIN" || key == "GOPATH") {
+				saved[key] = value
+			}
+		}
+	}
+	return func(key string) string {
+		if value := getenv(key); value != "" {
+			return value
+		}
+		return saved[key]
+	}
 }
 
 // detectInstall reads the resolved path of the binary. Homebrew and mise link

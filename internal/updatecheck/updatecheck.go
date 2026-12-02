@@ -119,22 +119,6 @@ func newChecker(cachePath, installed, baseURL string, install Install) (*Checker
 	return &Checker{live: live, cached: cached, installed: installed, install: install}, nil
 }
 
-func currentInstall() Install {
-	exe, err := os.Executable()
-	if err != nil {
-		log.Debugf("update check: cannot find the pmg binary: %v", err)
-		return Install{}
-	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		log.Debugf("update check: cannot find the home directory: %v", err)
-	}
-	return detectInstall(installHost{executable: exe, home: home, windows: os.PathSeparator == '\\', getenv: os.Getenv, exists: OSEnv().Exists})
-}
-
 // RefreshInBackground starts a refresh when the saved answer is stale. It
 // never waits. The process can end before the refresh does, and a later run
 // retries.
