@@ -34,6 +34,7 @@ func runSyncBackground(cmd *cobra.Command, args []string) error {
 
 	res, err := cloudsync.Run(cmd.Context(), cfg, cloudsync.Plan{
 		Policy:  cloudsync.StepDue,
+		Bundle:  cloudsync.StepDue,
 		Events:  cloudsync.StepDue,
 		Timeout: cfg.Config.Cloud.AutoSync.Timeout,
 	})
@@ -42,6 +43,9 @@ func runSyncBackground(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	if res.BundleErr != nil {
+		log.Warnf("Auto-sync: Malysis bundle sync failed: %v", res.BundleErr)
+	}
 	if res.EventsErr != nil {
 		log.Warnf("Auto-sync: sync failed after %d events: %v", res.Synced, res.EventsErr)
 	} else if res.EventsRan {

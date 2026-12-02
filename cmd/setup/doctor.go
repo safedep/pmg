@@ -15,6 +15,7 @@ import (
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/fsutil"
 	"github.com/safedep/pmg/internal/netenforce"
@@ -262,6 +263,19 @@ func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
 				return cloudCredentialsResult(status, err)
 			},
 		})
+	}
+
+	if cfg.Config.Cloud.MalysisBundle {
+		checks = append(checks, doctor.Check{Name: "malysis-bundle", Category: categoryCloud, Run: func() doctor.CheckResult {
+			state, err := cloudsync.BundleState(cfg)
+			if err != nil {
+				return doctor.CheckResult{Status: doctor.StatusWarn, Message: err.Error(), Fix: "Run pmg cloud sync"}
+			}
+			if !state.Readable {
+				return doctor.CheckResult{Status: doctor.StatusWarn, Message: cloudsync.DescribeBundle(state), Fix: "Run pmg cloud sync"}
+			}
+			return doctor.CheckResult{Status: doctor.StatusPass, Message: cloudsync.DescribeBundle(state)}
+		}})
 	}
 
 	if cfg.IsManaged() || cfg.ManagedConfigError() != nil {
@@ -590,6 +604,7 @@ var checkDisplayNames = map[string]string{
 	checkManagedConfig:      "Managed config",
 	checkProxyEnforce:       "Proxy enforcement",
 	checkCloudPolicy:        "Cloud policy",
+	"malysis-bundle":        "Malysis bundle",
 	checkCloudCredentials:   "Cloud credentials",
 }
 

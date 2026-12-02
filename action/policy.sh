@@ -18,7 +18,7 @@ fi
 # pmg starts a background cloud sync when a command exits with cloud on,
 # also after --help. That sync would hold the lock that the fetch below
 # waits for, so the probe runs with cloud off. sudo keeps the variable.
-help="$(PMG_CLOUD_ENABLED=false "$@" cloud sync --help)"
+help="$(PMG_BACKGROUND_SYNC_CHILD=1 PMG_CLOUD_ENABLED=false "$@" cloud sync --help)"
 case "$help" in
   *--require-policy*)
     "$@" cloud sync --require-policy --timeout 20s
@@ -27,5 +27,24 @@ case "$help" in
     if ! "$@" cloud sync --timeout 10s; then
       printf '%s\n' "::warning::The PMG cloud sync failed. See the error above."
     fi
+    ;;
+esac
+
+# PMG reads the pilot switch from its effective config, including managed files.
+case "$help" in
+  *--require-malysis-bundle*)
+    "$@" cloud sync --require-malysis-bundle
+    ;;
+  *)
+    # Older binaries can still read an explicit key from the user's config.
+    if ! pilot=$(PMG_BACKGROUND_SYNC_CHILD=1 PMG_CLOUD_ENABLED=false "$@" config get cloud.malysis_bundle 2>/dev/null); then
+      pilot=${PMG_CLOUD_MALYSIS_BUNDLE:-}
+    fi
+    case "$pilot" in
+      true|TRUE|True|1|t|T|'"true"')
+        printf '%s\n' "::error::Upgrade PMG to fetch the Malysis bundle before installation." >&2
+        exit 1
+        ;;
+    esac
     ;;
 esac

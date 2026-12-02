@@ -253,3 +253,25 @@ func TestMaybeSpawnBackgroundSyncForThePolicyFetch(t *testing.T) {
 		})
 	}
 }
+
+func TestShimSchedulesOnlyDueMalysisBundle(t *testing.T) {
+	rec := withMockSpawner(t)
+	cfg := newAutoSyncConfig(t)
+	cfg.Config.Cloud.AutoSync.Enabled = false
+	cfg.Config.Cloud.Policy = false
+	cfg.Config.Cloud.Enabled = true
+	cfg.Config.Cloud.MalysisBundle = false
+	MaybeSpawnBackgroundSync(cfg)
+	require.Zero(t, rec.callCount())
+
+	cfg.Config.Cloud.MalysisBundle = true
+	MaybeSpawnBackgroundSync(cfg)
+	require.Equal(t, 1, rec.callCount())
+	require.NoError(t, WriteLastSyncAttempt(cfg.MalysisBundleLastRunPath()))
+	MaybeSpawnBackgroundSync(cfg)
+	require.Equal(t, 1, rec.callCount())
+	before := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(cfg.MalysisBundleLastRunPath(), before, before))
+	MaybeSpawnBackgroundSync(cfg)
+	assert.Equal(t, 2, rec.callCount())
+}

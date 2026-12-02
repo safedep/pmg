@@ -172,6 +172,8 @@ type CloudConfig struct {
 	// Enabled is true. It defaults to true, so Enabled is the one opt-in for
 	// the cloud. Set it to false to turn the policy off.
 	Policy bool `mapstructure:"policy"`
+
+	MalysisBundle bool `mapstructure:"malysis_bundle"`
 }
 
 // CloudAutoSyncConfig controls opportunistic background sync of the cloud
@@ -521,6 +523,19 @@ func (r *RuntimeConfig) CloudPolicyCacheDir() string {
 // policy fetch attempt, in Unix epoch seconds.
 func (r *RuntimeConfig) CloudPolicyLastRunPath() string {
 	return filepath.Join(r.StateDir(), "cloud-policy.lastrun")
+}
+
+// MalysisBundleDir holds the verified file and DRY's publication state.
+func (r *RuntimeConfig) MalysisBundleDir() string {
+	return filepath.Join(r.StateDir(), "malysis-bundle")
+}
+
+func (r *RuntimeConfig) MalysisBundleLastRunPath() string {
+	return filepath.Join(r.StateDir(), "malysis-bundle.lastrun")
+}
+
+func (r *RuntimeConfig) MalysisBundleSyncEnabled() bool {
+	return r.Config.Cloud.Enabled && r.Config.Cloud.MalysisBundle
 }
 
 // CloudPolicyEnabled reports whether PMG applies the cloud policy:

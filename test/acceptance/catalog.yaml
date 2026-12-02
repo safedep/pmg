@@ -877,3 +877,9 @@
   tier: P0
   guarantee: "Under sandbox.network_mode enforce the proxy refuses a connection a deny_outbound rule covers, npm gets a 403, the install fails, the report names the destination and the rule, the violation is cached, explain suggests the net-connect override, and the override lets the install through. Under audit the install succeeds and the report lists what the rule would deny."
   labels: [sandbox, network, block]
+- id: cloud/malysis-bundle/require-readable
+  title: "CI can require a readable Malysis bundle"
+  category: cloud
+  tier: P0
+  guarantee: "A cold runner with the bundle enabled fails its strict sync when it cannot reach the cloud."
+  labels: [cloud, offline]

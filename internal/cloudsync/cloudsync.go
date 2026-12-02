@@ -1,18 +1,18 @@
-// Package cloudsync runs one sync of pmg with SafeDep Cloud under
-// cloud-sync.lock: the policy fetch, the event drain and the check-in. The
-// background child, `pmg cloud sync` and the proxy daemon share it, so the
-// three steps run in one order everywhere.
+// Package cloudsync coordinates policy, event, check-in and Malysis bundle
+// sync for the CLI, background child and proxy daemon.
 package cloudsync
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/configsync"
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
@@ -33,6 +33,9 @@ const (
 
 	// StepForce runs the step when its switch is on, with no pacing.
 	StepForce
+
+	// stepRequireBundle repairs a cold CI cache even during the automatic cooldown.
+	stepRequireBundle
 )
 
 // Plan says which steps a sync runs.
@@ -44,6 +47,12 @@ type Plan struct {
 	// StepDue. StepForce drains also with auto_sync off, as `pmg cloud sync`
 	// does.
 	Events Step
+
+	Bundle Step
+	// BundleTimeout overrides Timeout for a full download on a daemon tick.
+	BundleTimeout time.Duration
+	// BundleStore lets the daemon sync the same reader it keeps between ticks.
+	BundleStore *malysisbundle.Store
 
 	// LockTimeout bounds the wait for cloud-sync.lock. Zero tries once.
 	LockTimeout time.Duration
@@ -71,6 +80,10 @@ type Result struct {
 	Synced    int
 	EventsErr error
 
+	BundleRan bool
+	Bundle    malysisbundle.State
+	BundleErr error
+
 	// CheckInErr is the error of the check-in, or the error that kept pmg
 	// from sending it.
 	CheckInErr error
@@ -83,6 +96,7 @@ type Result struct {
 // steps are the cloud calls of a sync. A test replaces them.
 type steps struct {
 	resolveCredentials func() (*cloud.Credentials, func() error, error)
+	fetchBundle        func(context.Context, *malysisbundle.Store, *cloud.Credentials) (malysisbundle.SyncResult, error)
 	fetchPolicy        func(ctx context.Context, cfg *config.RuntimeConfig, creds *cloud.Credentials) (*configsync.FetchResult, error)
 	newEventClient     func(cfg *config.RuntimeConfig, creds *cloud.Credentials) (eventClient, error)
 }
@@ -96,12 +110,14 @@ type eventClient interface {
 var defaultSteps = steps{
 	resolveCredentials: cloudauth.ResolveCredentials,
 	fetchPolicy:        cloudpolicy.Fetch,
+	fetchBundle:        fetchBundle,
 	newEventClient: func(cfg *config.RuntimeConfig, creds *cloud.Credentials) (eventClient, error) {
 		return audit.NewSyncClientBundleWithCredentials(cfg, creds)
 	},
 }
 
-// Run takes cloud-sync.lock and runs the steps of plan:
+// Run takes cloud-sync.lock and runs the requested steps. A due Malysis
+// bundle downloads alongside the other steps, which run in this order.
 //  1. The policy fetch, when cloud.policy applies. It runs also when
 //     cloud.auto_sync.enabled is false.
 //  2. The event drain.
@@ -195,13 +211,24 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 	runPolicy := cfg.CloudPolicyEnabled() &&
 		(plan.Policy == StepForce || (plan.Policy == StepDue && audit.PolicyFetchDue(cfg)))
 	runEvents := plan.Events == StepForce || (plan.Events == StepDue && audit.EventSyncDue(cfg))
-	if !runPolicy && !runEvents {
+	runBundle := cfg.MalysisBundleSyncEnabled() && (plan.Bundle == StepForce || (plan.Bundle == StepDue && audit.BundleFetchDue(cfg)))
+	if plan.Bundle == stepRequireBundle && cfg.MalysisBundleSyncEnabled() {
+		state, err := BundleState(cfg)
+		if err != nil {
+			return nil, err
+		}
+		runBundle = !bundleCurrent(cfg, state)
+	}
+	if !runPolicy && !runEvents && !runBundle {
 		log.Debugf("cloud sync: no step is due")
 		return &Result{}, nil
 	}
 
 	creds, closeResolver, err := s.resolveCredentials()
 	if err != nil {
+		if runBundle {
+			recordBundleAttempt(cfg, false)
+		}
 		if runEvents {
 			recordEventAttempt(cfg)
 		}
@@ -225,6 +252,23 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 
 	key := cloudauth.StatusOf(creds, time.Now())
 	res := &Result{Key: &key}
+	var fetching sync.WaitGroup
+	if runBundle {
+		res.BundleRan = true
+		// Give the bundle its share of the deadline even if the event drain stalls.
+		fetching.Go(func() {
+			bundleCtx := runCtx
+			if plan.BundleTimeout > 0 {
+				var cancel context.CancelFunc
+				bundleCtx, cancel = context.WithTimeout(ctx, plan.BundleTimeout)
+				defer cancel()
+			}
+			res.Bundle, res.BundleErr = s.syncBundle(bundleCtx, cfg, creds, plan.BundleStore)
+			if ctx.Err() == nil {
+				recordBundleAttempt(cfg, res.BundleErr == nil)
+			}
+		})
+	}
 	if runPolicy {
 		res.PolicyRan = true
 		res.Policy, res.PolicyErr = s.fetchPolicy(runCtx, cfg, creds)
@@ -233,6 +277,14 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 		plan.AfterPolicy()
 	}
 
+	if runEvents || runPolicy {
+		s.syncEventsAndCheckIn(runCtx, cfg, creds, runEvents, res)
+	}
+	fetching.Wait()
+	return res, nil
+}
+
+func (s steps) syncEventsAndCheckIn(ctx context.Context, cfg *config.RuntimeConfig, creds *cloud.Credentials, runEvents bool, res *Result) {
 	client, err := s.newEventClient(cfg, creds)
 	if err != nil {
 		err = fmt.Errorf("init cloud sync client: %w", err)
@@ -243,7 +295,7 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 			res.EventsErr = err
 		}
 		res.CheckInErr = err
-		return res, nil
+		return
 	}
 	defer func() {
 		if err := client.Close(); err != nil {
@@ -253,7 +305,7 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 
 	if runEvents {
 		res.EventsRan = true
-		res.Synced, res.EventsErr = client.Sync(runCtx)
+		res.Synced, res.EventsErr = client.Sync(ctx)
 		// Record the attempt on every outcome, so a stuck endpoint does not
 		// make the next invocation retry at once.
 		recordEventAttempt(cfg)
@@ -262,12 +314,11 @@ func (s steps) run(ctx context.Context, cfg *config.RuntimeConfig, plan Plan) (*
 	policyOK := res.PolicyRan && res.PolicyErr == nil
 	eventsOK := res.EventsRan && res.EventsErr == nil
 	if policyOK || eventsOK {
-		res.CheckInErr = client.CheckIn(runCtx, checkInOptions(cfg, creds)...)
+		res.CheckInErr = client.CheckIn(ctx, checkInOptions(cfg, creds)...)
 		if res.CheckInErr != nil {
 			log.Warnf("cloud check-in failed: %v", res.CheckInErr)
 		}
 	}
-	return res, nil
 }
 
 // checkInOptions adds the cloud policy state of pmg and the reported labels
@@ -303,5 +354,5 @@ func recordPolicyAttempt(cfg *config.RuntimeConfig) {
 // Err returns the first error of the steps that ran, so `pmg cloud sync` can
 // report it.
 func (r *Result) Err() error {
-	return errors.Join(r.PolicyErr, r.EventsErr)
+	return errors.Join(r.PolicyErr, r.EventsErr, r.BundleErr)
 }

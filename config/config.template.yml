@@ -385,3 +385,6 @@ cloud:
   # off. PMG fetches the policy in the background, also when auto_sync is off,
   # and keeps the last policy when it is offline.
   policy: true
+
+  # Fetch the verified malware bundle every hour when cloud access is enabled.
+  malysis_bundle: false

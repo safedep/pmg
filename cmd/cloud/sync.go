@@ -1,11 +1,13 @@
 package cloud
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
@@ -26,34 +28,43 @@ const manualSyncLockTimeout = 30 * time.Second
 var (
 	syncTimeout   time.Duration
 	requirePolicy bool
+	requireBundle bool
 )
 
 func newSyncCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Fetch the cloud policy and sync pending audit events to SafeDep Cloud",
+		Short: "Fetch enabled cloud policy and Malysis data and sync pending audit events",
 		RunE:  runSync,
 	}
 
-	cmd.Flags().DurationVar(&syncTimeout, "timeout", 15*time.Minute, "Maximum time to spend on the sync")
+	cmd.Flags().DurationVar(&syncTimeout, "timeout", cloudsync.DefaultBundleTimeout, "Maximum time to spend on the sync")
 	cmd.Flags().BoolVar(&requirePolicy, "require-policy", false,
 		"Fetch only the cloud policy, and fail when no cloud policy applies. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
+	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
+		"Fetch a missing or due Malysis bundle when enabled. Fail if the client still has no readable file.")
 	return cmd
 }
 
 func runSync(cmd *cobra.Command, args []string) error {
 	cfg := config.Get()
+	ctx := cmd.Context()
+	if requirePolicy && requireBundle && syncTimeout > 0 && cmd.Flags().Changed("timeout") {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, syncTimeout)
+		defer cancel()
+	}
 
-	if requirePolicy {
-		// The command sends no events, so it must not start the background
-		// event sync either.
+	if requirePolicy || requireBundle {
 		audit.SuppressBackgroundSync()
+	}
+	if requirePolicy {
 		timeout := cloudsync.DefaultFetchTimeout
 		if cmd.Flags().Changed("timeout") {
 			timeout = syncTimeout
 		}
-		st, key, err := cloudsync.RequirePolicy(cmd.Context(), cfg, timeout)
+		st, key, err := cloudsync.RequirePolicy(ctx, cfg, timeout)
 		warnings, err := requirePolicyOutcome(err, key)
 		if err != nil {
 			ui.ErrorExit(err)
@@ -64,6 +75,14 @@ func runSync(cmd *cobra.Command, args []string) error {
 		if st.Applied != nil {
 			ui.Successf("Cloud policy revision %d applies", st.Applied.Revision)
 		}
+	}
+	if requireBundle && cfg.MalysisBundleSyncEnabled() {
+		state, fetchErr := cloudsync.RequireBundle(ctx, cfg, syncTimeout)
+		if err := reportBundle(state, fetchErr); err != nil {
+			ui.ErrorExit(err)
+		}
+	}
+	if requirePolicy || requireBundle {
 		return nil
 	}
 
@@ -77,6 +96,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 	// The policy fetch runs first, so a user or IT can force a fetch.
 	res, err := cloudsync.Run(cmd.Context(), cfg, cloudsync.Plan{
 		Policy:      cloudsync.StepForce,
+		Bundle:      cloudsync.StepForce,
 		Events:      cloudsync.StepForce,
 		LockTimeout: manualSyncLockTimeout,
 		Timeout:     syncTimeout,
@@ -88,10 +108,14 @@ func runSync(cmd *cobra.Command, args []string) error {
 	if res.PolicyRan && res.PolicyErr == nil {
 		ui.Successf("Fetched the cloud policy: revision %d (%s)", res.Policy.Revision, res.Policy.Status)
 	}
-	if res.EventsErr == nil {
+	if res.EventsRan && res.EventsErr == nil {
 		ui.Successf("Synced %d events to SafeDep Cloud", res.Synced)
 	}
 
+	var bundleErr error
+	if res.BundleRan {
+		bundleErr = reportBundle(res.Bundle, res.BundleErr)
+	}
 	warning, err := syncOutcome(res, appliedPolicyRevision(cfg))
 	if warning != "" {
 		ui.ShowWarning(warning)
@@ -99,7 +123,39 @@ func runSync(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		ui.ErrorExit(err)
 	}
+	if bundleErr != nil {
+		ui.ErrorExit(bundleErr)
+	}
 	return nil
+}
+
+func reportBundle(state malysisbundle.State, fetchErr error) error {
+	warning, err := bundleOutcome(state, fetchErr)
+	if warning != "" {
+		ui.ShowWarning(warning)
+	} else if err == nil {
+		ui.Successf("%s", cloudsync.DescribeBundle(state))
+	}
+	return err
+}
+
+func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
+	if errors.Is(fetchErr, malysisbundle.ErrNotEntitled) {
+		return "The tenant plan does not include the Malysis bundle.", nil
+	}
+	if fetchErr == nil && state.Readable {
+		return "", nil
+	}
+	help := "Check your SafeDep Cloud credentials and connection, then run 'pmg cloud sync' again."
+	if errors.Is(fetchErr, malysisbundle.ErrUpgradeRequired) {
+		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
+			WithHumanError("SafeDep Cloud no longer serves this bundle format").WithHelp("Upgrade PMG and run 'pmg cloud sync' again.")
+	}
+	if state.Readable {
+		return fmt.Sprintf("Malysis bundle refresh failed (%v). %s. %s", fetchErr, cloudsync.DescribeBundle(state), help), nil
+	}
+	return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
+		WithHumanError("PMG has no readable Malysis bundle").WithHelp(help)
 }
 
 // requirePolicyOutcome maps the result of cloudsync.RequirePolicy to the

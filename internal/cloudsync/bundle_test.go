@@ -1,0 +1,156 @@
+package cloudsync
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/safedep/pmg/internal/cloudauth"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/malysis/v1/malysisv1grpc"
+	v1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/malysis/v1"
+	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/cloud/malysisbundle"
+	"github.com/safedep/pmg/internal/audit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+type manifestFixture struct {
+	malysisv1grpc.UnimplementedMalwareAnalysisServiceServer
+
+	base     *v1.MaliciousPackageBundleManifest_BaseObject
+	requests chan metadata.MD
+}
+
+func (f *manifestFixture) GetMaliciousPackageBundleManifest(ctx context.Context, _ *v1.GetMaliciousPackageBundleManifestRequest) (*v1.GetMaliciousPackageBundleManifestResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	f.requests <- md
+	return &v1.GetMaliciousPackageBundleManifestResponse{Manifest: &v1.MaliciousPackageBundleManifest{
+		Revision: 7, GeneratedAt: timestamppb.New(time.Unix(10000, 0)), Base: f.base,
+	}}, nil
+}
+
+func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.Policy = false
+	cfg.Config.Cloud.AutoSync.Enabled = false
+	cfg.Config.Cloud.MalysisBundle = true
+
+	var file bytes.Buffer
+	var writer malysisbundle.Writer
+	require.NoError(t, writer.Write(&file))
+	digest := sha256.Sum256(file.Bytes())
+	var downloads atomic.Int32
+	objects := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		downloads.Add(1)
+		_, err := w.Write(file.Bytes())
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(objects.Close)
+	fixture := &manifestFixture{requests: make(chan metadata.MD, 3), base: &v1.MaliciousPackageBundleManifest_BaseObject{Sha256: digest[:], DownloadUrl: objects.URL + "/test"}}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	malysisv1grpc.RegisterMalwareAnalysisServiceServer(server, fixture)
+	go func() { assert.NoError(t, server.Serve(lis)) }()
+	t.Cleanup(server.Stop)
+	t.Setenv("INSECURE_GRPC_CLIENT_USE_INSECURE_TRANSPORT", "true")
+	t.Setenv("SAFEDEP_CLOUD_DATA_ADDR", lis.Addr().String())
+
+	store, err := OpenBundleStore(cfg, malysisbundle.WithDownloadTransport(objects.Client().Transport))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	s := (&recorder{}).steps(t)
+	s.fetchBundle = fetchBundle
+	plan := Plan{Bundle: StepDue, BundleStore: store, Timeout: 5 * time.Second}
+	res, err := s.run(t.Context(), cfg, plan)
+	require.NoError(t, err)
+	require.NoError(t, res.BundleErr)
+	require.True(t, res.Bundle.Readable)
+	assert.EqualValues(t, 7, res.Bundle.Revision)
+	md := <-fixture.requests
+	assert.Equal(t, []string{"sk_test"}, md.Get("authorization"))
+	assert.Equal(t, []string{"acme.safedep.io"}, md.Get("x-tenant-id"))
+	assert.EqualValues(t, 1, downloads.Load())
+	res, err = s.run(t.Context(), cfg, plan)
+	require.NoError(t, err)
+	assert.False(t, res.BundleRan)
+	// A recent confirmed file satisfies strict CI without another manifest request.
+	state, err := s.requireBundle(t.Context(), cfg, time.Second)
+	require.NoError(t, err)
+	assert.True(t, state.Readable)
+	assert.Empty(t, fixture.requests)
+
+	t.Run("GitHub Action workload credential", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("PMG workload credential files are supported on Unix")
+		}
+		path := filepath.Join(t.TempDir(), "credential")
+		require.NoError(t, cloudauth.WriteCredentialFile(path, cloud.WorkloadCredential{
+			AccessToken: "workload-test-token", TenantDomain: "ci.safedep.io", ExpiresAt: time.Now().Add(time.Hour),
+			EndpointID: "ci", CredentialID: "test-credential",
+		}))
+		t.Setenv(cloudauth.CredentialFileEnv, path)
+		force := plan
+		force.Bundle = StepForce
+		res, err := Run(t.Context(), cfg, force)
+		require.NoError(t, err)
+		require.NoError(t, res.BundleErr)
+		md := <-fixture.requests
+		assert.Equal(t, []string{"workload-test-token"}, md.Get("authorization"))
+		assert.Equal(t, []string{"ci.safedep.io"}, md.Get("x-tenant-id"))
+		assert.EqualValues(t, 1, downloads.Load())
+	})
+
+	// Record a new timestamp after a failed refresh. Strict sync must retry a
+	// missing file or a rejected format even during that hourly cooldown.
+	s.fetchBundle = func(context.Context, *malysisbundle.Store, *cloud.Credentials) (malysisbundle.SyncResult, error) {
+		return malysisbundle.SyncResult{}, malysisbundle.ErrUpgradeRequired
+	}
+	plan.Bundle = StepForce
+	res, err = s.run(t.Context(), cfg, plan)
+	require.NoError(t, err)
+	require.ErrorIs(t, res.BundleErr, malysisbundle.ErrUpgradeRequired)
+	state, err = s.requireBundle(t.Context(), cfg, time.Second)
+	require.ErrorIs(t, err, malysisbundle.ErrUpgradeRequired)
+	assert.True(t, state.Readable)
+
+	// The digest matches the file, but its content kind is wrong. A strict
+	// client must try a repair even with a recent successful sync.
+
+	bad := bytes.Clone(file.Bytes())
+	bad[12] = 0
+	bad[13] = 0
+	badDigest := sha256.Sum256(bad)
+	badHex := hex.EncodeToString(badDigest[:])
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.MalysisBundleDir(), badHex), bad, 0o600))
+	cachedState, err := json.Marshal(map[string]any{"version": 1, "revision": 8, "generated_at": time.Unix(20000, 0), "sha256": badHex})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.MalysisBundleDir(), "state.json"), cachedState, 0o600))
+	recordBundleAttempt(cfg, true)
+	unavailable := errors.New("download unavailable")
+	s.fetchBundle = func(_ context.Context, store *malysisbundle.Store, _ *cloud.Credentials) (malysisbundle.SyncResult, error) {
+		assert.False(t, store.State().Readable)
+		return malysisbundle.SyncResult{}, unavailable
+	}
+	state, err = s.requireBundle(t.Context(), cfg, time.Second)
+	require.ErrorIs(t, err, unavailable)
+	assert.False(t, state.Readable)
+	assert.False(t, audit.BundleFetchDue(cfg))
+}
