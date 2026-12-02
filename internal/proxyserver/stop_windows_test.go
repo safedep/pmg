@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/safedep/pmg/internal/platform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestStopGracefullyStopsProcessOnWindows(t *testing.T) {
 	if statePath := os.Getenv("PMG_TEST_STOP_CHILD_STATE"); statePath != "" {
-		stopCh, cleanup, err := listenStopRequest()
+		stopCh, cleanup, err := platform.ListenStopRequest()
 		require.NoError(t, err)
 		defer cleanup()
 
@@ -67,4 +68,17 @@ func TestStopGracefullyStopsProcessOnWindows(t *testing.T) {
 	_, statErr := os.Stat(statePath)
 	assert.True(t, os.IsNotExist(statErr), "Stop should remove the state file")
 	assert.False(t, GetStatus(statePath).Running)
+}
+
+// A reused PID is alive but has no stop event. Stop treats it as a proxy
+// that no longer runs.
+func TestStopRemovesStateOfAPIDWithoutStopEvent(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "proxy-state.json")
+	require.NoError(t, writeState(statePath, State{PID: os.Getpid(), Addr: "127.0.0.1:18080"}))
+
+	_, err := Stop(statePath)
+	require.ErrorContains(t, err, "is not running; state file cleaned up")
+
+	_, statErr := os.Stat(statePath)
+	assert.True(t, os.IsNotExist(statErr))
 }
