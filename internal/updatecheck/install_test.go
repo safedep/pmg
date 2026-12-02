@@ -1,19 +1,25 @@
 package updatecheck
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestDetectInstall(t *testing.T) {
-	home := filepath.FromSlash("/home/dev")
+	const (
+		npmCommand    = "npm install -g @safedep/pmg@latest"
+		goCommand     = "CGO_ENABLED=0 go install github.com/safedep/pmg@latest"
+		chocoRoot     = `C:\ProgramData\chocolatey`
+		programFiles  = `C:\Program Files`
+		localBinPath  = "/usr/bin:/home/dev/.local/bin"
+		systemBinPath = "/usr/bin:/usr/local/bin"
+	)
 	tests := []struct {
 		name       string
 		executable string
+		windows    bool
 		env        map[string]string
-		exists     string
 		want       Install
 	}{
 		{
@@ -22,9 +28,34 @@ func TestDetectInstall(t *testing.T) {
 			want:       Install{Method: "homebrew", Command: "brew upgrade --cask safedep/tap/pmg"},
 		},
 		{
-			name:       "npm platform package",
+			name:       "npm global root",
 			executable: "/usr/lib/node_modules/@safedep/pmg/node_modules/@safedep/pmg-linux-x64/bin/pmg",
-			want:       Install{Method: "npm", Command: "npm install -g @safedep/pmg@latest"},
+			want:       Install{Method: "npm", Command: npmCommand},
+		},
+		{
+			name:       "npm global root on windows",
+			executable: `C:\Users\dev\AppData\Roaming\npm\node_modules\@safedep\pmg\node_modules\@safedep\pmg-win32-x64\bin\pmg.exe`,
+			want:       Install{Method: "npm", Command: npmCommand},
+		},
+		{
+			name:       "pnpm global has no command",
+			executable: "/home/dev/.local/share/pnpm/global/5/.pnpm/@safedep+pmg-linux-x64@1.6.2/node_modules/@safedep/pmg-linux-x64/bin/pmg",
+			want:       Install{Method: "npm"},
+		},
+		{
+			name:       "bun global has no command",
+			executable: "/home/dev/.bun/install/global/node_modules/@safedep/pmg-linux-x64/bin/pmg",
+			want:       Install{Method: "npm"},
+		},
+		{
+			name:       "npx cache has no command",
+			executable: "/home/dev/.npm/_npx/abc123/node_modules/@safedep/pmg-linux-x64/bin/pmg",
+			want:       Install{Method: "npm"},
+		},
+		{
+			name:       "project dependency has no command",
+			executable: "/work/app/node_modules/@safedep/pmg-linux-x64/bin/pmg",
+			want:       Install{Method: "npm"},
 		},
 		{
 			name:       "mise has no command",
@@ -32,38 +63,59 @@ func TestDetectInstall(t *testing.T) {
 			want:       Install{Method: "mise"},
 		},
 		{
+			name:       "mise npm backend has no command",
+			executable: "/home/dev/.local/share/mise/installs/npm-safedep-pmg/1.6.2/lib/node_modules/@safedep/pmg/bin/pmg",
+			want:       Install{Method: "mise"},
+		},
+		{
 			name:       "chocolatey",
 			executable: `C:\Program Files\SafeDep\pmg\pmg.exe`,
-			env:        map[string]string{"ChocolateyInstall": `C:\ProgramData\chocolatey`},
-			exists:     filepath.Join(`C:\ProgramData\chocolatey`, "lib", "pmg"),
+			windows:    true,
+			env:        map[string]string{"ChocolateyInstall": chocoRoot, "ProgramFiles": programFiles},
 			want:       Install{Method: "chocolatey", Command: "choco upgrade pmg"},
 		},
 		{
 			name:       "msi without chocolatey has no command",
 			executable: `C:\Program Files\SafeDep\pmg\pmg.exe`,
-			env:        map[string]string{"ChocolateyInstall": `C:\ProgramData\chocolatey`},
+			windows:    true,
+			env:        map[string]string{"ProgramFiles": programFiles},
 			want:       Install{},
 		},
 		{
+			name:       "go install on a chocolatey machine",
+			executable: `C:\Users\dev\go\bin\pmg.exe`,
+			windows:    true,
+			env:        map[string]string{"ChocolateyInstall": chocoRoot, "ProgramFiles": programFiles, "GOBIN": `C:\Users\dev\go\bin`},
+			want:       Install{Method: "go", Command: "go install github.com/safedep/pmg@latest"},
+		},
+		{
 			name:       "go install in the default GOPATH",
-			executable: filepath.Join(home, "go", "bin", "pmg"),
-			want:       Install{Method: "go", Command: "CGO_ENABLED=0 go install github.com/safedep/pmg@latest"},
+			executable: "/home/dev/go/bin/pmg",
+			want:       Install{Method: "go", Command: goCommand},
 		},
 		{
 			name:       "go install in GOBIN",
-			executable: filepath.FromSlash("/opt/gobin/pmg"),
-			env:        map[string]string{"GOBIN": filepath.FromSlash("/opt/gobin")},
-			want:       Install{Method: "go", Command: "CGO_ENABLED=0 go install github.com/safedep/pmg@latest"},
+			executable: "/opt/gobin/pmg",
+			env:        map[string]string{"GOBIN": "/opt/gobin"},
+			want:       Install{Method: "go", Command: goCommand},
 		},
 		{
 			name:       "install script in the user bin directory",
-			executable: filepath.Join(home, ".local", "bin", "pmg"),
+			executable: "/home/dev/.local/bin/pmg",
+			env:        map[string]string{"PATH": localBinPath},
 			want:       Install{Method: "install-script", Command: installScriptCommand},
 		},
 		{
 			name:       "install script in /usr/local/bin",
 			executable: "/usr/local/bin/pmg",
+			env:        map[string]string{"PATH": systemBinPath},
 			want:       Install{Method: "install-script", Command: installScriptCommand},
+		},
+		{
+			name:       "/usr/local/bin when the script would pick the user bin directory",
+			executable: "/usr/local/bin/pmg",
+			env:        map[string]string{"PATH": localBinPath + ":/usr/local/bin"},
+			want:       Install{},
 		},
 		{
 			name:       "an unknown path has no command",
@@ -76,9 +128,9 @@ func TestDetectInstall(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := detectInstall(installHost{
 				executable: tt.executable,
-				home:       home,
+				home:       "/home/dev",
+				windows:    tt.windows,
 				getenv:     func(key string) string { return tt.env[key] },
-				exists:     func(path string) bool { return tt.exists != "" && path == tt.exists },
 			})
 			assert.Equal(t, tt.want, got)
 		})

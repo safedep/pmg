@@ -25,7 +25,7 @@ func NewVersionCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := updateReport(cmd, check)
 			if err != nil {
-				return err
+				ui.ErrorExit(err)
 			}
 			if asJSON {
 				return writeJSON(os.Stdout, report)

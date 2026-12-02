@@ -1,12 +1,15 @@
 // Package updatecheck tells a user or an AI agent that a newer PMG release
-// exists. A command never waits for the network: it prints the answer that an
+// exists. A command never waits for the network. It prints the answer that an
 // earlier run saved, and refreshes it in the background.
 package updatecheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -41,13 +44,14 @@ type Env struct {
 	Exists func(string) bool
 }
 
-// OSEnv reads the real environment and file system.
+// OSEnv reads the real environment and file system. Exists fails closed. A
+// managed file that the user cannot stat still turns the check off.
 func OSEnv() Env {
 	return Env{
 		Getenv: os.Getenv,
 		Exists: func(path string) bool {
 			_, err := os.Stat(path)
-			return err == nil
+			return !errors.Is(err, fs.ErrNotExist)
 		},
 	}
 }
@@ -126,7 +130,7 @@ func currentInstall() Install {
 	if err != nil {
 		log.Debugf("update check: cannot find the home directory: %v", err)
 	}
-	return detectInstall(installHost{executable: exe, home: home, getenv: os.Getenv, exists: OSEnv().Exists})
+	return detectInstall(installHost{executable: exe, home: home, windows: os.PathSeparator == '\\', getenv: os.Getenv})
 }
 
 // RefreshInBackground starts a refresh when the saved answer is stale. It
@@ -151,7 +155,7 @@ func (c *Checker) WriteNotice(w io.Writer, terminal bool) error {
 	}
 
 	latest := ui.RemoveControlChars(result.LatestVersion)
-	releaseURL := ui.RemoveControlChars(result.ReleaseURL)
+	releaseURL := releaseURL(result.LatestVersion)
 
 	var text string
 	if terminal {
@@ -232,8 +236,17 @@ func (c *Checker) report() Report {
 func (c *Checker) fill(report *Report, result *updater.UpdateResult) {
 	report.Latest = result.LatestVersion
 	report.UpdateAvailable = result.UpdateAvailable
-	report.ReleaseURL = result.ReleaseURL
+	report.ReleaseURL = releaseURL(result.LatestVersion)
 	if result.UpdateAvailable {
 		report.UpgradeCommand = c.install.Command
 	}
+}
+
+// releaseURL builds the link from the tag, so the notice carries no free text
+// from the GitHub response. Dry offers an update only for a valid semver tag.
+func releaseURL(tag string) string {
+	if tag == "" {
+		return ""
+	}
+	return "https://github.com/safedep/pmg/releases/tag/" + url.PathEscape(tag)
 }

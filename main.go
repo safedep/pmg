@@ -335,10 +335,16 @@ func isPackageManagerCommand(cmd *cobra.Command) bool {
 	return false
 }
 
+// updateCheckWanted is false for --silent too. A user who asks PMG to print
+// nothing does not expect it to call GitHub.
+func updateCheckWanted(cmd *cobra.Command) bool {
+	return isPackageManagerCommand(cmd) && !ui.Silent()
+}
+
 // startUpdateCheck refreshes the saved release answer in the background. The
 // command never waits for it.
 func startUpdateCheck(cmd *cobra.Command) {
-	if !isPackageManagerCommand(cmd) || updatecheck.Gate(config.Get(), updatecheck.OSEnv()) != "" {
+	if !updateCheckWanted(cmd) || updatecheck.Gate(config.Get(), updatecheck.OSEnv()) != "" {
 		return
 	}
 	checker, err := updatecheck.New(config.Get(), appVersion.Version)

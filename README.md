@@ -448,8 +448,11 @@ PMG tells you when a newer release exists. After a package manager command, it p
 - `pmg version` shows the saved answer. `pmg version --check --json` asks GitHub now and also prints
   the release notes and the upgrade command for your install method. The release notes list commit
   subjects, so the JSON marks them `"release_notes_trust": "untrusted"`.
-- PMG turns the check off in CI, with `--silent`, and on a managed endpoint: a managed config, or
-  the shared managed file `/etc/safedep/cloud.yml`. Your organization then owns the updates.
+- PMG prints an upgrade command only when it can tell how you installed PMG. A wrong command would
+  install a second copy and leave this one old.
+- PMG turns the check off in CI, with `--silent`, and on a managed endpoint. A managed endpoint has
+  a managed config or the shared managed file `/etc/safedep/cloud.yml`. Your organization then owns
+  the updates.
 
 To turn the check off, set `disable_update_check: true` in your PMG config file, or export
 `PMG_DISABLE_UPDATE_CHECK=true`.

