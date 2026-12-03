@@ -62,6 +62,27 @@ jobs:
           echo "HTTPS record through the stub:"; dig +short HTTPS crypto.cloudflare.com @127.0.0.53 || true
           echo "HTTPS record through the upstream:"; dig +short HTTPS crypto.cloudflare.com "@$upstream" || true
 
+      - name: ClientHello sniff without PMG
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          (cd "$GITHUB_WORKSPACE/.github/ech-verify/chsniff" && printf 'module chsniff\ngo 1.24\n' > go.mod && go build -o "$RUNNER_TEMP/chsniff" .)
+          "$RUNNER_TEMP/chsniff" > sniff.out 2>&1 &
+          sleep 1
+          cp "$GITHUB_WORKSPACE/.github/ech-verify/hello.mjs" .
+          node hello.mjs shell-default shell
+          node hello.mjs full-default full
+          node hello.mjs full-flag full --disable-features=EncryptedClientHello
+          for dir in /etc/chromium/policies/managed /etc/opt/chrome/policies/managed /etc/opt/chrome_for_testing/policies/managed; do
+            sudo mkdir -p "$dir"
+            echo '{"EncryptedClientHelloEnabled": false}' | sudo tee "$dir/ech-off.json" >/dev/null
+            node hello.mjs "full-policy-$(echo "$dir" | cut -d/ -f2-4 | tr / -)" full
+            node hello.mjs "shell-policy-$(echo "$dir" | cut -d/ -f2-4 | tr / -)" shell
+            sudo rm -f "$dir/ech-off.json"
+          done
+          sleep 1
+          cat sniff.out
+          kill %1 || true
+
       - name: Baselines without PMG
         working-directory: ${{ runner.temp }}/pw
         run: |
