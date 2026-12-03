@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: safedep/vet@ab411af714adac8eeee2e1c2ab11f71cc74adb64 # v2.0.0-alpha.20261007071725
+      - uses: safedep/vet@a3c7e529873e7d34b5ad123364aca1c244183533 # v2.0.0-alpha.20261129080659
         with:
           # The vet v2 alpha publishes a release on each merge. A short
           # release cooldown lets PMG test each release soon after it
