@@ -202,17 +202,8 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 		return fmt.Errorf("create certificate manager: %w", err)
 	}
 
-	bundle, err := openDaemonBundle(cfg)
-	if err != nil {
-		log.Warnf("Cannot open the SafeDep Threat Intel bundle: %v", err)
-	}
-	if bundle != nil {
-		defer func() {
-			if err := bundle.Close(); err != nil {
-				log.Warnf("Cannot close the SafeDep Threat Intel bundle: %v", err)
-			}
-		}()
-	}
+	bundle := openDaemonBundle(cfg)
+	defer cloudsync.CloseLocalBundle(bundle)
 
 	localDB := localstore.NewManager(cfg)
 	defer func() {
@@ -235,7 +226,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	failureLog := newAnalysisFailureLog(os.Stderr)
 	interceptorList, err := buildInterceptors(
 		malysisAnalyzer, cache, statsCollector, confirmationChan, cfg.Config.Proxy.Registries, ecosystems,
-		failureLog.Record,
+		interceptors.InterceptorContext{Policy: cloudpolicy.Global(), Bundle: bundle, OnNoVerdictBlocked: failureLog.Record},
 	)
 	if err != nil {
 		return err
@@ -477,14 +468,14 @@ func buildInterceptors(
 	confirmationChan chan *interceptors.ConfirmationRequest,
 	registries []config.ProxyRegistryConfig,
 	ecosystems []packagev1.Ecosystem,
-	onNoVerdictBlocked func(*packagev1.PackageVersion, error),
+	execContext interceptors.InterceptorContext,
 ) ([]pmgproxy.Interceptor, error) {
 	factory, err := interceptors.NewInterceptorFactory(
 		malysisAnalyzer,
 		cache,
 		statsCollector,
 		confirmationChan,
-		interceptors.InterceptorContext{Policy: cloudpolicy.Global(), OnNoVerdictBlocked: onNoVerdictBlocked},
+		execContext,
 		registries,
 	)
 	if err != nil {
@@ -573,11 +564,8 @@ func cloudFlush(cfg *config.RuntimeConfig, periodicSynced int) *CloudSyncResult 
 	return out
 }
 
-func openDaemonBundle(cfg *config.RuntimeConfig) (*malysisbundle.Store, error) {
-	if !cfg.Config.Cloud.MalysisBundle {
-		return nil, nil
-	}
-	return cloudsync.OpenBundleStore(cfg, malysisbundle.WithReaderRefreshInterval(5*time.Second))
+func openDaemonBundle(cfg *config.RuntimeConfig) *malysisbundle.Store {
+	return cloudsync.OpenLocalBundle(cfg, malysisbundle.WithReaderRefreshInterval(5*time.Second))
 }
 
 // The bundle worker can spend minutes downloading an object. Policy checks

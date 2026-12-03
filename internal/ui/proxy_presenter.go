@@ -48,8 +48,10 @@ func (p ProxyPresenter) BlockMessage(reason proxy.BlockReason, blockCtx *proxy.B
 			prefix = "Installation blocked by user"
 		}
 
-		message = fmt.Sprintf("%s: %s/%s@%s\n\nReason: %s",
-			prefix, ecosystem, blockCtx.PackageName, blockCtx.PackageVersion, blockCtx.MalwareSummary)
+		message = fmt.Sprintf("%s: %s/%s@%s", prefix, ecosystem, blockCtx.PackageName, blockCtx.PackageVersion)
+		if blockCtx.MalwareSummary != "" {
+			message += "\n\nReason: " + blockCtx.MalwareSummary
+		}
 		if blockCtx.MalwareReferenceURL != "" {
 			message += "\n\nReference: " + blockCtx.MalwareReferenceURL
 		}

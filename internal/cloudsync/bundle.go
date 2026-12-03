@@ -23,6 +23,26 @@ func OpenBundleStore(cfg *config.RuntimeConfig, opts ...malysisbundle.StoreOptio
 	return malysisbundle.NewStore(cfg.MalysisBundleDir(), opts...)
 }
 
+// OpenLocalBundle opens the optional reader for one proxy session.
+func OpenLocalBundle(cfg *config.RuntimeConfig, opts ...malysisbundle.StoreOption) *malysisbundle.Store {
+	if !cfg.Config.Cloud.MalysisBundle {
+		return nil
+	}
+	store, err := OpenBundleStore(cfg, opts...)
+	if err != nil {
+		log.Warnf("Cannot open the SafeDep Threat Intel bundle: %v", err)
+	}
+	return store
+}
+
+func CloseLocalBundle(store *malysisbundle.Store) {
+	if store != nil {
+		if err := store.Close(); err != nil {
+			log.Warnf("Cannot close the SafeDep Threat Intel bundle: %v", err)
+		}
+	}
+}
+
 // BundleState reads the current local publication without contacting SafeDep Cloud.
 func BundleState(cfg *config.RuntimeConfig) (malysisbundle.State, error) {
 	store, err := OpenBundleStore(cfg)
@@ -105,7 +125,7 @@ func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, tim
 }
 
 func bundleCurrent(cfg *config.RuntimeConfig, state malysisbundle.State) bool {
-	return state.Readable && audit.BundleFetchSucceededRecently(cfg.MalysisBundleLastRunPath())
+	return state.Readable && audit.BundleFetchSucceededRecently(cfg)
 }
 
 func DescribeBundle(state malysisbundle.State) string {

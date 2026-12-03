@@ -16,12 +16,16 @@ import (
 	"testing"
 	"time"
 
+	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
+	"github.com/oklog/ulid/v2"
 	"github.com/rogpeppe/go-internal/testscript"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
+	"github.com/safedep/pmg/internal/cloudsync/bundletest"
 	"github.com/safedep/pmg/internal/netenforce"
 	"github.com/safedep/pmg/internal/proxyserver"
 	"github.com/safedep/pmg/sandbox"
@@ -117,6 +121,7 @@ func TestAcceptance(t *testing.T) {
 				},
 				Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 					"policy-cache":      cmdPolicyCache,
+					"bundle-cache":      cmdBundleCache,
 					"workload-exchange": cmdWorkloadExchange(pmgBin),
 				},
 				Condition: func(cond string) (bool, error) {
@@ -198,6 +203,18 @@ func isolateManagedConfig(env *testscript.Env) error {
 		saved.restore()
 	})
 	return nil
+}
+
+func cmdBundleCache(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 4 {
+		ts.Fatalf("usage: bundle-cache <directory> <npm package> <version> <analysis ID>")
+	}
+	id, err := ulid.ParseStrict(args[3])
+	ts.Check(err)
+	var w malysisbundle.Writer
+	ts.Check(w.SetVersion(&packagev1.PackageVersion{Package: &packagev1.Package{Ecosystem: packagev1.Ecosystem_ECOSYSTEM_NPM, Name: args[1]}, Version: args[2]}, id))
+	_, err = bundletest.Publish(ts.MkAbs(args[0]), &w, 1, time.Unix(1, 0))
+	ts.Check(err)
 }
 
 // cmdPolicyCache writes the policy cache of pmg from a resolved policy in the

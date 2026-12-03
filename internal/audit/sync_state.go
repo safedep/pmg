@@ -60,8 +60,7 @@ const (
 	BundleAttemptFailed      BundleAttemptStatus = "failed"
 	BundleAttemptUnavailable BundleAttemptStatus = "unavailable"
 
-	bundleRetryInterval   = 5 * time.Minute
-	bundleRefreshInterval = time.Hour
+	bundleRetryInterval = 5 * time.Minute
 )
 
 func WriteBundleAttempt(path string, status BundleAttemptStatus) error {
@@ -86,7 +85,7 @@ func BundleFetchDue(cfg *config.RuntimeConfig) bool {
 	if age < bundleRetryInterval {
 		return false
 	}
-	if age >= bundleRefreshInterval {
+	if age >= cfg.MalysisBundleRefreshInterval() {
 		return true
 	}
 	status, err := readBundleAttempt(path)
@@ -94,9 +93,10 @@ func BundleFetchDue(cfg *config.RuntimeConfig) bool {
 }
 
 // A strict sync can reuse the local bundle only after a recent successful check.
-func BundleFetchSucceededRecently(path string) bool {
+func BundleFetchSucceededRecently(cfg *config.RuntimeConfig) bool {
+	path := cfg.MalysisBundleLastRunPath()
 	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) >= bundleRefreshInterval {
+	if err != nil || time.Since(info.ModTime()) >= cfg.MalysisBundleRefreshInterval() {
 		return false
 	}
 	status, err := readBundleAttempt(path)

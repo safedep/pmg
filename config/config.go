@@ -173,7 +173,8 @@ type CloudConfig struct {
 	// the cloud. Set it to false to turn the policy off.
 	Policy bool `mapstructure:"policy"`
 
-	MalysisBundle bool `mapstructure:"malysis_bundle"`
+	MalysisBundle                bool          `mapstructure:"malysis_bundle"`
+	MalysisBundleRefreshInterval time.Duration `mapstructure:"malysis_bundle_refresh_interval"`
 }
 
 // CloudAutoSyncConfig controls opportunistic background sync of the cloud
@@ -543,6 +544,10 @@ func (r *RuntimeConfig) MalysisBundleSyncEnabled() bool {
 	return r.Config.Cloud.Enabled && r.Config.Cloud.MalysisBundle
 }
 
+func (r *RuntimeConfig) MalysisBundleRefreshInterval() time.Duration {
+	return max(r.Config.Cloud.MalysisBundleRefreshInterval, 15*time.Minute)
+}
+
 // CloudPolicyEnabled reports whether PMG applies the cloud policy:
 // cloud.policy is on inside cloud.enabled. cloud.policy defaults to true.
 func (r *RuntimeConfig) CloudPolicyEnabled() bool {
@@ -800,8 +805,9 @@ func DefaultConfig() RuntimeConfig {
 				},
 			},
 			Cloud: CloudConfig{
-				Enabled: false,
-				Policy:  true,
+				MalysisBundleRefreshInterval: time.Hour,
+				Enabled:                      false,
+				Policy:                       true,
 				AutoSync: CloudAutoSyncConfig{
 					Enabled:     true,
 					MinInterval: 15 * time.Minute,
