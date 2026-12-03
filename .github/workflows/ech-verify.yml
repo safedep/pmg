@@ -65,7 +65,8 @@ jobs:
       - name: ClientHello sniff without PMG
         working-directory: ${{ runner.temp }}/pw
         run: |
-          (cd "$GITHUB_WORKSPACE/.github/ech-verify/chsniff" && printf 'module chsniff\ngo 1.24\n' > go.mod && go build -o "$RUNNER_TEMP/chsniff" .)
+          mkdir -p "$RUNNER_TEMP/chsniff-src" && cp "$GITHUB_WORKSPACE/.github/ech-verify/chsniff/main.go" "$RUNNER_TEMP/chsniff-src/"
+          (cd "$RUNNER_TEMP/chsniff-src" && printf 'module chsniff\ngo 1.24\n' > go.mod && go build -o "$RUNNER_TEMP/chsniff" .)
           "$RUNNER_TEMP/chsniff" >> sniff.out 2>&1 &
           sleep 1
           cp "$GITHUB_WORKSPACE/.github/ech-verify/hello.mjs" .
