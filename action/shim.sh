@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs the PMG shims and puts their directory on PATH.
 set -eu
-pmg setup install
+# The foreground preflight below owns the first sync of this job.
+PMG_BACKGROUND_SYNC_CHILD=1 pmg setup install
 
 # The shim directory depends on the installed pmg version: releases
 # before the XDG layout use ~/.pmg/bin, later ones use the data dir.

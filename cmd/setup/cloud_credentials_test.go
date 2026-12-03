@@ -144,7 +144,7 @@ func TestCloudCredentialsCheckRunsOnlyWithCloudOn(t *testing.T) {
 			cfg := config.Get()
 			cfg.Config.Cloud.Enabled = enabled
 
-			results := runCoreChecks(cfg)
+			results := runCoreChecks(cfg, nil)
 			idx := slices.IndexFunc(results, func(r doctor.CheckResult) bool { return r.Name == checkCloudCredentials })
 
 			if !enabled {
