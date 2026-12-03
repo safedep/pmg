@@ -1,5 +1,5 @@
 # Helpers for the ECH check. Source it in the Playwright folder.
-POL=/etc/chromium/policies/managed
+POL=/etc/opt/chrome_for_testing/policies/managed
 IMG="mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
 DOH_JSON='{"DnsOverHttpsMode":"secure","DnsOverHttpsTemplates":"https://cloudflare-dns.com/dns-query"}'
 ECH_OFF_JSON='{"EncryptedClientHelloEnabled": false}'
