@@ -611,7 +611,7 @@ var checkDisplayNames = map[string]string{
 	checkManagedConfig:      "Managed config",
 	checkProxyEnforce:       "Proxy enforcement",
 	checkCloudPolicy:        "Cloud policy",
-	checkMalysisBundle:      "SafeDep Threat Intel bundle",
+	checkMalysisBundle:      "Threat Intel bundle",
 	checkCloudCredentials:   "Cloud credentials",
 }
 
