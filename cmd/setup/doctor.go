@@ -15,7 +15,6 @@ import (
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/cloudauth"
-	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/fsutil"
 	"github.com/safedep/pmg/internal/netenforce"
@@ -82,12 +81,13 @@ func (e *doctorFailError) ExitCode() int { return 1 }
 func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	cfg := config.Get()
 
-	coreResults := runCoreChecks(cfg)
+	bundle := readMalysisBundleInfo(cfg)
+	coreResults := runCoreChecks(cfg, bundle)
 	protectionResults := runProtectionChecks(coreResults)
 	allResults := append(coreResults, protectionResults...)
 
 	if jsonOut {
-		if err := writeStatusJSON(out, buildDoctorReport(cfg, allResults)); err != nil {
+		if err := writeStatusJSON(out, buildDoctorReport(cfg, allResults, bundle)); err != nil {
 			return err
 		}
 	} else {
@@ -101,7 +101,7 @@ func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	return nil
 }
 
-func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
+func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []doctor.CheckResult {
 	checks := []doctor.Check{
 		{
 			Name:     checkConfigFile,
@@ -266,22 +266,16 @@ func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
 		})
 	}
 
-	if cfg.Config.Cloud.MalysisBundle {
+	if bundle != nil {
 		checks = append(checks, doctor.Check{Name: checkMalysisBundle, Category: categoryCloud, Run: func() doctor.CheckResult {
-			state, err := cloudsync.BundleState(cfg)
-			if err == nil && state.Readable {
-				// The check name identifies the bundle. Keep both values in the table.
-				return doctor.CheckResult{Status: doctor.StatusPass, Message: fmt.Sprintf("Rev %d · generated %s", state.Revision, state.GeneratedAt.UTC().Format(time.RFC3339))}
-			}
-			message := cloudsync.DescribeBundle(state)
-			if err != nil {
-				message = err.Error()
+			if bundle.Readable {
+				return doctor.CheckResult{Status: doctor.StatusPass, Message: bundle.summary()}
 			}
 			fix := "Run pmg cloud sync"
 			if !cfg.Config.Cloud.Enabled {
 				fix = "Enable cloud.enabled, then run pmg cloud sync"
 			}
-			return doctor.CheckResult{Status: doctor.StatusWarn, Message: message, Fix: fix}
+			return doctor.CheckResult{Status: doctor.StatusWarn, Message: bundle.problem, Fix: fix}
 		}})
 	}
 

@@ -883,3 +883,9 @@
   tier: P0
   guarantee: "A cold runner with the bundle enabled fails its strict sync when it cannot reach the cloud."
   labels: [cloud, offline]
+- id: cloud/malysis-bundle/setup-info
+  title: "Setup info shows the local Threat Intel bundle"
+  category: cloud
+  tier: P0
+  guarantee: "With the bundle enabled, setup info reports its local status in text and JSON even with cloud access off."
+  labels: [cloud, offline]
