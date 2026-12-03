@@ -37,27 +37,46 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Build PMG
+      - name: Build PMG and install the PMG CA
         run: |
           make
           sudo install -m 0755 bin/pmg /usr/local/bin/pmg
           sudo mkdir -p /run/pmg-ech
+          sudo pmg setup cert install --system
 
       - name: Install Playwright, Chromium and the Playwright image
         run: |
           mkdir -p "$RUNNER_TEMP/pw"
-          cp .github/ech-verify/*.mjs "$RUNNER_TEMP/pw/"
+          cp .github/ech-verify/*.mjs .github/ech-verify/lib.sh "$RUNNER_TEMP/pw/"
           cd "$RUNNER_TEMP/pw"
           npm init -y >/dev/null
           npm install --no-audit --no-fund "playwright@${PW_VERSION}"
           npx playwright install --with-deps chromium
           docker pull "mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
 
-      - name: Baseline without PMG
+      - name: DNS diagnostics
+        run: |
+          cat /etc/resolv.conf
+          upstream=$(awk '/^nameserver/ {print $2; exit}' /run/systemd/resolve/resolv.conf)
+          echo "upstream resolver: $upstream"
+          echo "HTTPS record through the stub:"; dig +short HTTPS crypto.cloudflare.com @127.0.0.53 || true
+          echo "HTTPS record through the upstream:"; dig +short HTTPS crypto.cloudflare.com "@$upstream" || true
+
+      - name: Baselines without PMG
         working-directory: ${{ runner.temp }}/pw
         run: |
-          node check.mjs pre-shell shell | tee -a results.txt || true
-          node check.mjs pre-full full | tee -a results.txt || true
+          . ./lib.sh
+          host_case pre-shell-stub shell
+          host_case pre-full-stub full
+          sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+          host_case pre-shell-dns shell
+          host_case pre-full-dns full
+          host_policy doh.json "$DOH_JSON"
+          host_case pre-shell-doh shell
+          host_case pre-full-doh full
+          host_policy doh.json off
+          ctr_case pre-ctr-dns full 0 0
+          ctr_case pre-ctr-doh full 1 0
 
       - name: Start PMG with kernel enforcement and the container redirect
         run: |
@@ -68,35 +87,32 @@ jobs:
       - name: Host browser under enforcement
         working-directory: ${{ runner.temp }}/pw
         run: |
-          node check.mjs enf-shell-nopolicy shell | tee -a results.txt || true
-          node check.mjs enf-full-nopolicy full | tee -a results.txt || true
-          sudo mkdir -p /etc/chromium/policies/managed
-          echo '{"EncryptedClientHelloEnabled": false}' | sudo tee /etc/chromium/policies/managed/ech-off.json
-          node check.mjs enf-full-policy full | tee -a results.txt || true
-          node check.mjs enf-shell-policy shell | tee -a results.txt || true
-          sudo rm /etc/chromium/policies/managed/ech-off.json
-          CHECK_PROXY=http://127.0.0.1:7777 node check.mjs enf-full-proxy full | tee -a results.txt || true
+          . ./lib.sh
+          host_suite dns
+          host_policy doh.json "$DOH_JSON"
+          host_suite doh
+          host_policy doh.json off
 
       - name: Container browser under enforcement
         working-directory: ${{ runner.temp }}/pw
         run: |
-          img="mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
-          in_container() { docker run --rm -v "$PWD:/work" -w /work -e CHECK_PROXY="${2:-}" "$img" bash -c "$1"; }
-          in_container 'node check.mjs ctr-full-nopolicy full' | tee -a results.txt || true
-          in_container 'mkdir -p /etc/chromium/policies/managed && echo "{\"EncryptedClientHelloEnabled\": false}" > /etc/chromium/policies/managed/ech-off.json && node check.mjs ctr-full-policy full' | tee -a results.txt || true
-          in_container 'node check.mjs ctr-ns-proxy full' http://169.254.200.1:18443 | tee -a results.txt || true
+          . ./lib.sh
+          ctr_suite dns 0
+          ctr_suite doh 1
+          ctr_case ctr-ns-proxy full 0 0 http://169.254.200.1:18443
 
       - name: Bind to the docker bridge address (open question)
         continue-on-error: true
         working-directory: ${{ runner.temp }}/pw
         run: |
+          . ./lib.sh
           sudo pmg proxy stop --state "$STATE"
           sudo pmg proxy start --daemon --enforce --enforce-namespaces redirect \
             --host 172.17.0.1 --port 7777 --state "$STATE" --log-file /run/pmg-ech/proxy-bridge.log
           sudo pmg proxy status --state "$STATE"
-          node check.mjs bridge-host-shell shell | tee -a results.txt || true
-          docker run --rm -v "$PWD:/work" -w /work -e CHECK_PROXY=http://172.17.0.1:7777 \
-            "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" node check.mjs bridge-ctr-proxy full | tee -a results.txt || true
+          host_case bridge-host-shell shell
+          ctr_case bridge-ctr-proxy-dns full 0 0 http://172.17.0.1:7777
+          ctr_case bridge-ctr-proxy-doh full 1 0 http://172.17.0.1:7777
 
       - name: Daemon logs
         if: always()
