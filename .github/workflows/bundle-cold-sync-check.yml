@@ -178,8 +178,9 @@ jobs:
           set -euo pipefail
           echo "sync1" > "${CHECK_ROOT}/proxy.tag"
           ls -la "$PMG_STATE_DIR"
-          if [ -n "$(ls -A "$PMG_STATE_DIR")" ]; then
-            echo "::error::The state directory is not empty before the cold sync"
+          # The exchange writes cloud-sync.db and logs. No bundle file may exist.
+          if compgen -G "$PMG_STATE_DIR/malysis-bundle*" > /dev/null; then
+            echo "::error::A bundle file exists before the cold sync"
             exit 1
           fi
           start=$(date +%s.%N)
