@@ -64,7 +64,10 @@ func TestBundleBlocksWithOpenBreaker(t *testing.T) {
 					assert.Equal(t, id, events[i].AnalysisID)
 					assert.True(t, events[i].IsVerified && events[i].IsMalware)
 					assert.Empty(t, events[i].Details["reason"])
-					assert.Equal(t, "https://app.safedep.io/community/malysis/"+id, events[i].Details["reference_url"])
+					reportURL := "https://app.safedep.io/community/malysis/" + id
+					assert.Equal(t, reportURL, events[i].Details["reference_url"])
+					assert.Contains(t, r.Requests[i].Body, "Reference: "+reportURL)
+					assert.NotContains(t, r.Requests[i].Body, "Reason:")
 					v := events[i].PackageVersion.GetVersion()
 					assert.Zero(t, h.Analyzer.AnalyzedCount(name, v))
 					assert.False(t, h.Registry.DownloadedTarball(name, v))
