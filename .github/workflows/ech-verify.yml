@@ -80,9 +80,15 @@ jobs:
 
       - name: Start PMG with kernel enforcement and the container redirect
         run: |
-          sudo pmg proxy start --daemon --enforce --enforce-namespaces redirect \
+          sudo pmg --debug --log /run/pmg-ech/app.log proxy start --daemon --enforce --enforce-namespaces redirect \
             --port 7777 --state "$STATE" --log-file /run/pmg-ech/proxy.log
           sudo pmg proxy status --state "$STATE"
+
+      - name: Non-browser clients under enforcement
+        run: |
+          curl -sS -o /dev/null -w 'curl github.com %{http_code}\n' https://github.com/ || true
+          curl -sS -o /dev/null -w 'curl crypto.cloudflare.com %{http_code}\n' https://crypto.cloudflare.com/cdn-cgi/trace || true
+          echo | openssl s_client -connect github.com:443 -servername github.com -brief 2>&1 | head -5 || true
 
       - name: Host browser under enforcement
         working-directory: ${{ runner.temp }}/pw
@@ -118,7 +124,7 @@ jobs:
         if: always()
         run: |
           sudo pmg proxy stop --state "$STATE" --if-running || true
-          sudo grep -h -E "ech=true|no server name|redirect-only|listen" /run/pmg-ech/*.log | tail -60 || true
+          sudo grep -h -i -E "transparent|splice|drop|error|warn" /run/pmg-ech/app.log /run/pmg-ech/proxy.log | cut -c1-400 | tail -150 || true
 
       - name: Compare with the expected results
         if: always()
