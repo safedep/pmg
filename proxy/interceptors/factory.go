@@ -6,6 +6,7 @@ import (
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudpolicy"
@@ -16,6 +17,8 @@ import (
 // the interceptor layer. Unlike the factory's long-lived dependencies
 // (analyzer, cache, stats), this holds context specific to the current run.
 type InterceptorContext struct {
+	// Bundle is the optional Store for this execution. The caller owns it.
+	Bundle         *malysisbundle.Store
 	PinnedVersions map[string]string
 
 	// GoProxyURLs are the module proxies from the GOPROXY of a `pmg go` run,

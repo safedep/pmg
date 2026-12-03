@@ -7,6 +7,7 @@ import (
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/proxy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,14 +81,15 @@ func TestGoRegistryInterceptorZipVerdictExpires(t *testing.T) {
 	now := time.Now()
 	interceptor.now = func() time.Time { return now }
 
+	var generation malysisbundle.CacheToken
 	blocked := &proxy.InterceptorResponse{Action: proxy.ActionBlock}
-	interceptor.rememberZipVerdict("example.com/m@v1.0.0", blocked)
-	assert.Same(t, blocked, interceptor.recentZipVerdict("example.com/m@v1.0.0"))
+	interceptor.rememberZipVerdict("example.com/m@v1.0.0", generation, blocked)
+	assert.Same(t, blocked, interceptor.recentZipVerdict("example.com/m@v1.0.0", generation))
 
 	now = now.Add(zipVerdictTTL)
-	assert.Nil(t, interceptor.recentZipVerdict("example.com/m@v1.0.0"), "a verdict expires after the TTL")
+	assert.Nil(t, interceptor.recentZipVerdict("example.com/m@v1.0.0", generation), "a verdict expires after the TTL")
 
-	interceptor.rememberZipVerdict("example.com/other@v1.0.0", blocked)
+	interceptor.rememberZipVerdict("example.com/other@v1.0.0", generation, blocked)
 	interceptor.zipVerdictsMu.Lock()
 	defer interceptor.zipVerdictsMu.Unlock()
 	assert.NotContains(t, interceptor.zipVerdicts, "example.com/m@v1.0.0", "an insert prunes expired verdicts")
