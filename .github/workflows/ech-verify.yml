@@ -70,7 +70,7 @@ jobs:
           "$RUNNER_TEMP/chsniff" >> sniff.out 2>&1 &
           sleep 1
           cp "$GITHUB_WORKSPACE/.github/ech-verify/hello.mjs" .
-          hello() { node hello.mjs "$@"; sleep 0.5; sort -u sniff.out | sed 's/ exts=.*//' | sed 's/^/  /'; : > sniff.out; }
+          hello() { node hello.mjs "$@" || true; sleep 0.5; sort -u sniff.out | sed 's/ exts=.*//' | sed 's/^/  /'; : > sniff.out; }
           hello shell-default shell
           hello full-default full
           hello full-flag full --disable-features=EncryptedClientHello
