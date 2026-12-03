@@ -21,6 +21,10 @@ type NpmVersion struct {
 	PublishedAt time.Time
 	Tarball     []byte
 
+	// NoTime omits the version from the time map, modeling a registry that
+	// serves a version with no publish time.
+	NoTime bool
+
 	// TarballURL overrides the canonical dist URL, so a test can advertise an
 	// opaque or off-host artifact that resolves only through discovery.
 	TarballURL string
@@ -42,6 +46,10 @@ type PypiVersion struct {
 	// FileURL overrides the canonical hash-directory file URL a custom pypi
 	// mount would otherwise generate, mirroring NpmVersion.TarballURL.
 	FileURL string
+
+	// NoUploadTime omits the optional upload-time field of the file, modeling
+	// an index that does not serve upload times.
+	NoUploadTime bool
 }
 
 func (v PypiVersion) filename(name string) string {
@@ -720,7 +728,9 @@ func buildPackument(pkg NpmPackage, tarballBase string) []byte {
 				"tarball": tarball,
 			},
 		}
-		times[v.Version] = v.PublishedAt.UTC().Format(time.RFC3339)
+		if !v.NoTime {
+			times[v.Version] = v.PublishedAt.UTC().Format(time.RFC3339)
+		}
 	}
 
 	latest := pkg.DistTagLatest
@@ -745,10 +755,12 @@ func buildPypiSimple(pkg PypiPackage, filesBase string) []byte {
 	for _, v := range pkg.Versions {
 		filename := v.filename(norm)
 		file := map[string]any{
-			"filename":    filename,
-			"url":         pypiFileURL(v.FileURL, filesBase, norm, filename),
-			"hashes":      map[string]string{},
-			"upload-time": v.PublishedAt.UTC().Format(time.RFC3339Nano),
+			"filename": filename,
+			"url":      pypiFileURL(v.FileURL, filesBase, norm, filename),
+			"hashes":   map[string]string{},
+		}
+		if !v.NoUploadTime {
+			file["upload-time"] = v.PublishedAt.UTC().Format(time.RFC3339Nano)
 		}
 		if v.CoreMetadata != nil {
 			file["core-metadata"] = true

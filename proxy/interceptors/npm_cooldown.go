@@ -129,6 +129,10 @@ func (h *npmCooldownHandler) parseMetadataTime(body []byte) (map[string]time.Tim
 // stripCooldownVersions removes versions published within the cooldown window from the
 // NPM metadata response. It strips entries from "versions", "time", and updates "dist-tags".
 // Returns the modified body, the stripped versions, and the count of versions remaining.
+//
+// After a strip, remaining counts the versions that stay in the "versions" object.
+// The strip keeps a version that has no "time" entry, and the count includes it.
+// When the strip removes nothing, remaining counts only the dated versions.
 func (h *npmCooldownHandler) stripCooldownVersions(body []byte, dates map[string]time.Time, cooldownDays int, exemptVersions map[string]bool) ([]byte, []string, int) {
 	tooNew := make(map[string]bool)
 	for version, publishDate := range dates {
@@ -172,6 +176,7 @@ func (h *npmCooldownHandler) stripCooldownVersions(body []byte, dates map[string
 			for v := range versions {
 				survivingVersions[v] = true
 			}
+			remaining = len(survivingVersions)
 			if updated, err := json.Marshal(versions); err != nil {
 				log.Warnf("Cooldown: failed to marshal updated versions: %v", err)
 			} else {

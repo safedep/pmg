@@ -224,6 +224,33 @@ func TestProxyFlow_Npm(t *testing.T) {
 			},
 		},
 		{
+			Name:   "cooldown records a withheld hint when an undated version survives",
+			Config: cooldownEnabled(7),
+			Setup: func(h *Harness) {
+				h.Registry.AddNpm(NpmPackage{Name: "left-pad", DistTagLatest: "2.0.0", Versions: []NpmVersion{
+					{Version: "1.0.0", NoTime: true},
+					{Version: "2.0.0", PublishedAt: recent()},
+				}})
+				h.Analyzer.SetNpm("left-pad", "1.0.0", Clean())
+			},
+			Exec: func(h *Harness) ExecResult { return h.Npm().Install("left-pad", "1.0.0") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.False(t, res.Blocked())
+				assert.True(t, h.Registry.DownloadedTarball("left-pad", "1.0.0"))
+
+				meta := h.Npm().FetchMetadata("left-pad")
+				assert.False(t, meta.HasVersion("2.0.0"), "the strip removes the in-window version")
+				assert.True(t, meta.HasVersion("1.0.0"), "the strip keeps the undated version")
+				assert.Empty(t, h.CooldownBlocks(), "the undated version stays installable")
+
+				withheld := h.CooldownWithheld()
+				require.Len(t, withheld, 1)
+				assert.Equal(t, "left-pad", withheld[0].Name)
+				require.Len(t, withheld[0].Versions, 1)
+				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
+			},
+		},
+		{
 			// Models a transitive exact pin (e.g. posthog-node requiring exactly
 			// @posthog/core@1.47.0): the version is not CLI-pinned, eligible
 			// versions remain, but resolution still fails. PMG cannot record a
@@ -1100,6 +1127,32 @@ func TestProxyFlow_Pypi(t *testing.T) {
 				assert.Len(t, withheld[0].Versions, 1)
 				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 				assert.Positive(t, withheld[0].Versions[0].DaysLeft)
+			},
+		},
+		{
+			Name:   "cooldown records a withheld hint when an undated file survives",
+			Config: cooldownEnabled(7),
+			Setup: func(h *Harness) {
+				h.Registry.AddPypi(PypiPackage{Name: "requests", Versions: []PypiVersion{
+					{Version: "1.0.0", NoUploadTime: true},
+					{Version: "2.0.0", PublishedAt: recent()},
+				}})
+				h.Analyzer.SetPypi("requests", "1.0.0", Clean())
+			},
+			Exec: func(h *Harness) ExecResult { return h.Pypi().Install("requests", "1.0.0") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.False(t, res.Blocked())
+
+				simple := h.Pypi().FetchSimple("requests")
+				assert.False(t, simple.HasVersion("requests", "2.0.0"), "the strip removes the in-window file")
+				assert.True(t, simple.HasVersion("requests", "1.0.0"), "the strip keeps the undated file")
+				assert.Empty(t, h.CooldownBlocks(), "the undated file stays installable")
+
+				withheld := h.CooldownWithheld()
+				require.Len(t, withheld, 1)
+				assert.Equal(t, "requests", withheld[0].Name)
+				require.Len(t, withheld[0].Versions, 1)
+				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 			},
 		},
 	})

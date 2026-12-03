@@ -719,7 +719,7 @@ func TestPyPICooldown_FileDownloadBypassesCooldown(t *testing.T) {
 	assert.NotEqual(t, "application/vnd.pypi.simple.v1+json", ctx.Headers.Get("Accept"))
 }
 
-func TestPypiCooldown_UndatedVersionSurvivesStripAndIsNotBlocked(t *testing.T) {
+func TestPyPICooldown_UndatedVersionSurvivesStripAndIsNotBlocked(t *testing.T) {
 	now := time.Now()
 	body, err := json.Marshal(map[string]any{
 		"meta": map[string]string{"api-version": "1.1"},
@@ -773,4 +773,10 @@ func TestPypiCooldown_UndatedVersionSurvivesStripAndIsNotBlocked(t *testing.T) {
 	assert.Empty(t, collector.GetCooldownBlocks())
 	assert.Equal(t, 0, collector.GetStats().BlockedCount)
 	assert.Equal(t, 0, collector.GetStats().CooldownBlockedCount)
+
+	withheld := collector.GetCooldownWithheld()
+	require.Len(t, withheld, 1)
+	assert.Equal(t, "testpkg", withheld[0].Name)
+	require.Len(t, withheld[0].Versions, 1)
+	assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 }
