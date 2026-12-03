@@ -955,6 +955,82 @@ With the redirect on, PMG adds `169.254.200.1` to `lo`. If the runner
 connects to a proxy on `172.17.0.1`, allow that address in the access list
 of the proxy.
 
+### Browsers and Encrypted ClientHello
+
+Chromium-based browsers, such as Chrome, put an Encrypted ClientHello (ECH)
+extension in every TLS connection. A site that publishes an ECH key in its
+DNS `HTTPS` record gets real ECH. The visible server name is then the public
+name of the ECH provider, not the name of the site. Any other site gets ECH
+GREASE. That is an ECH extension with random content, which keeps servers
+tolerant of the extension. The server name stays in plaintext. The proxy
+cannot tell GREASE from real ECH, so it drops both. The daemon log has a line
+that ends with `no server name to decide on (ech=true)`.
+
+A Chromium browser on the transparent path then fails on every HTTPS site
+with `ERR_CONNECTION_CLOSED`. When the browser uses DNS over HTTPS, the
+lookup fails the same way. The browser then reports `ERR_NAME_NOT_RESOLVED`.
+`curl`, `openssl` and the package managers do not send ECH, and they work.
+
+Each of the next two changes keeps the browser under enforcement.
+
+#### Turn off ECH with a browser policy
+
+The managed policy `EncryptedClientHelloEnabled` turns off real ECH and
+GREASE. The switch `--disable-features=EncryptedClientHello` does not. Write
+the policy before the browser starts. The directory depends on the build:
+
+| Build | Policy directory |
+|-------|------------------|
+| Playwright `chromium` (Chrome for Testing) | `/etc/opt/chrome_for_testing/policies/managed` |
+| Google Chrome | `/etc/opt/chrome/policies/managed` |
+
+The Chrome for Testing build ignores the Google Chrome directory and
+`/etc/chromium/policies/managed`. For Playwright, run as root:
+
+```shell
+mkdir -p /etc/opt/chrome_for_testing/policies/managed
+echo '{"EncryptedClientHelloEnabled": false}' \
+  > /etc/opt/chrome_for_testing/policies/managed/ech-off.json
+```
+
+In a GitHub Actions `container:` job, a step can write the file, because the
+job container usually runs as root. The policy goes in the container that
+runs the browser. On a host runner, write the file with `sudo tee`.
+
+The policy has no effect on the headless shell. Playwright uses the headless
+shell by default in headless mode. Run the tests with the full build:
+
+```js
+// playwright.config.ts
+use: { channel: 'chromium' }
+```
+
+#### Use the proxy as the HTTP proxy of the browser
+
+The browser then sends a `CONNECT` request with the host name. The proxy
+decides on that name and does not read the ClientHello. The proxy passes a
+site that is not a registry through with its real certificate, so the browser
+needs no PMG CA. Fix the port with `proxy.server.listen_port` or `--port`,
+then give the browser that address:
+
+```js
+chromium.launch({ proxy: { server: 'http://127.0.0.1:7777' } })
+```
+
+A browser in a container cannot use the redirect listener at `169.254.200.1`
+as its proxy, because that listener refuses a direct connection. Use the
+policy there.
+
+#### Exempt the browser
+
+`exempt_executables` with the browser path also stops the failure, but the
+browser then connects without the proxy. The exemption covers host processes
+only, so it does not help a browser in a container.
+
+The policy, the explicit proxy and the redirect listener results come from
+tests with Playwright 1.63 and Chrome for Testing 153 on an Ubuntu GitHub
+Actions runner, for a browser on the host and in a Docker container.
+
 ### Test it before you deploy
 
 Run these on a Linux machine with Docker. If a daemon runs, stop it first.
@@ -1015,10 +1091,13 @@ reaches the registry directly.
   start an exempt program with `LD_PRELOAD` and run its own code in it.
 - `sudo` bypasses `eligible_users`. See above.
 - The proxy decides by name. It drops a redirected TLS connection without
-  SNI or with Encrypted ClientHello. A client that connects by IP sends no
-  SNI, so the proxy drops its TLS connection. A plain HTTP request without a
-  `Host` header gets a 400. A plain HTTP request with an IP `Host` passes
-  unless the network policy refuses it, for example with `deny_ip_literals: true`.
+  SNI or with Encrypted ClientHello. Chromium-based browsers send an ECH
+  extension in every connection. See [Browsers and Encrypted
+  ClientHello](#browsers-and-encrypted-clienthello). A client that connects
+  by IP sends no SNI, so the proxy drops its TLS connection. A plain HTTP
+  request without a `Host` header gets a 400. A plain HTTP request with an
+  IP `Host` passes unless
+  the network policy refuses it, for example with `deny_ip_literals: true`.
   The proxy analyzes it only when `proxy.registries` names that IP. A
   registry that clients reach by IP over TLS needs a name. A `skip_destinations`
   entry keeps a host process away from the proxy, but not a container.
