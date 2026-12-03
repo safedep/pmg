@@ -131,6 +131,9 @@ func executeSetupInfo() error {
 	securityEntries["Event Logging"] = strconv.FormatBool(!cfg.Config.SkipEventLogging)
 	securityEntries["Event Log Directory"] = cfg.EventLogDir()
 
+	if bundle := readMalysisBundleInfo(cfg); bundle != nil {
+		securityEntries[displayName(checkMalysisBundle)] = bundle.summary()
+	}
 	ui.PrintInfoSection("Security", securityEntries)
 
 	// Sandbox section
