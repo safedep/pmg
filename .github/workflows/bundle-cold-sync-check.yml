@@ -1,0 +1,313 @@
+name: Bundle cold sync check
+
+# A one-off check against production SafeDep Cloud. A cold sync of the
+# Malysis bundle must work with GitHub workload identity, and a second sync
+# at the same revision must download no bundle bytes.
+
+on:
+  push:
+    branches: [claude/bundle-cold-sync-check]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  check:
+    name: Bundle cold sync check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build PMG
+        run: |
+          set -euo pipefail
+          echo "HEAD: $(git rev-parse HEAD)"
+          git log --oneline -3
+          git merge-base --is-ancestor 4b3aa6a HEAD
+          echo "HEAD contains 4b3aa6a"
+          go build -o "${RUNNER_TEMP}/bin/pmg" .
+          "${RUNNER_TEMP}/bin/pmg" version
+
+      - name: Prepare an empty state
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/check"
+          mkdir -p "$root/home" "$root/state" "$root/evidence" "$root/cred"
+          {
+            echo "CHECK_ROOT=$root"
+            echo "EV=$root/evidence"
+            echo "PMG=${RUNNER_TEMP}/bin/pmg"
+            echo "HOME=$root/home"
+            echo "PMG_STATE_DIR=$root/state"
+            echo "PMG_CLOUD_ENABLED=true"
+            echo "PMG_CLOUD_MALYSIS_BUNDLE=true"
+            echo "PMG_CLOUD_AUTO_SYNC_ENABLED=false"
+            echo "PMG_DISABLE_TELEMETRY=true"
+            echo "PMG_CLOUD_CREDENTIAL_FILE=$root/cred/credential.json"
+          } >> "$GITHUB_ENV"
+          echo "State directory: $root/state"
+          ls -la "$root/state"
+
+      # The proxy counts the bytes of each CONNECT tunnel. Go's default HTTP
+      # transport, which downloads the bundle object, obeys HTTPS_PROXY.
+      - name: Start a counting proxy
+        run: |
+          set -euo pipefail
+          cat > "${CHECK_ROOT}/proxy.py" <<'PY'
+          import json, socket, sys, threading, time
+
+          port, log_path, tag_path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+          log = open(log_path, "a", buffering=1)
+          lock = threading.Lock()
+
+          def write(entry):
+              with lock:
+                  log.write(json.dumps(entry) + "\n")
+
+          def pipe(src, dst, counter, key):
+              try:
+                  while True:
+                      data = src.recv(65536)
+                      if not data:
+                          break
+                      dst.sendall(data)
+                      counter[key] += len(data)
+              except OSError:
+                  pass
+              finally:
+                  try:
+                      dst.shutdown(socket.SHUT_WR)
+                  except OSError:
+                      pass
+
+          def handle(client):
+              start = time.time()
+              try:
+                  tag = open(tag_path).read().strip()
+              except OSError:
+                  tag = "none"
+              try:
+                  buf = b""
+                  while b"\r\n\r\n" not in buf:
+                      data = client.recv(4096)
+                      if not data:
+                          client.close()
+                          return
+                      buf += data
+                  head, rest = buf.split(b"\r\n\r\n", 1)
+                  method, target = head.split(b"\r\n", 1)[0].decode().split(" ")[:2]
+                  if method != "CONNECT":
+                      client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+                      client.close()
+                      write({"tag": tag, "error": "non-CONNECT " + method})
+                      return
+                  host, port_s = target.rsplit(":", 1)
+                  upstream = socket.create_connection((host, int(port_s)), timeout=30)
+                  upstream.settimeout(None)
+                  client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                  counter = {"up": 0, "down": 0}
+                  if rest:
+                      upstream.sendall(rest)
+                      counter["up"] += len(rest)
+                  t = threading.Thread(target=pipe, args=(client, upstream, counter, "up"))
+                  t.start()
+                  pipe(upstream, client, counter, "down")
+                  t.join()
+                  upstream.close()
+                  client.close()
+                  write({"tag": tag, "host": host, "port": int(port_s), "up": counter["up"],
+                         "down": counter["down"], "secs": round(time.time() - start, 3)})
+              except Exception as e:
+                  write({"tag": tag, "error": repr(e)})
+
+          srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+          srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          srv.bind(("127.0.0.1", port))
+          srv.listen(64)
+          while True:
+              conn, _ = srv.accept()
+              threading.Thread(target=handle, args=(conn,), daemon=True).start()
+          PY
+          echo "setup" > "${CHECK_ROOT}/proxy.tag"
+          nohup python3 "${CHECK_ROOT}/proxy.py" 18080 "${EV}/tunnels.jsonl" "${CHECK_ROOT}/proxy.tag" \
+            > "${CHECK_ROOT}/proxy.out" 2>&1 &
+          sleep 1
+          kill -0 $!
+          echo "Proxy runs on 127.0.0.1:18080"
+
+      # pmg reads the ID token request variables of the job. The credential
+      # file holds the secret, so the step masks its values and never prints
+      # the file.
+      - name: Exchange the GitHub ID token for a workload credential
+        env:
+          SAFEDEP_TENANT_ID: ${{ secrets.SAFEDEP_CLOUD_TENANT_DOMAIN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SAFEDEP_TENANT_ID}" ]; then
+            echo "::error::The tenant secret is empty"
+            exit 1
+          fi
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::The job has no ID token"
+            exit 1
+          fi
+          unset SAFEDEP_API_KEY
+          "$PMG" cloud workload exchange --tenant-id "$SAFEDEP_TENANT_ID" --output "$PMG_CLOUD_CREDENTIAL_FILE"
+          jq -r '.. | strings | select(length >= 16)' "$PMG_CLOUD_CREDENTIAL_FILE" | while IFS= read -r v; do
+            echo "::add-mask::$v"
+          done
+          echo "Credential file keys: $(jq -c 'keys' "$PMG_CLOUD_CREDENTIAL_FILE")"
+
+      - name: Cold sync with --require-malysis-bundle
+        run: |
+          set -euo pipefail
+          echo "sync1" > "${CHECK_ROOT}/proxy.tag"
+          ls -la "$PMG_STATE_DIR"
+          if [ -n "$(ls -A "$PMG_STATE_DIR")" ]; then
+            echo "::error::The state directory is not empty before the cold sync"
+            exit 1
+          fi
+          start=$(date +%s.%N)
+          set +e
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u NO_PROXY -u no_proxy \
+            HTTPS_PROXY=http://127.0.0.1:18080 https_proxy=http://127.0.0.1:18080 \
+            "$PMG" cloud sync --require-malysis-bundle > "$EV/sync1.out" 2>&1
+          rc=$?
+          set -e
+          end=$(date +%s.%N)
+          echo "$rc" > "$EV/sync1.rc"
+          echo "$start $end" > "$EV/sync1.time"
+          cat "$EV/sync1.out"
+          echo "Exit code: $rc"
+          echo "Wall time: $(echo "$end - $start" | bc) s"
+          echo "setup" > "${CHECK_ROOT}/proxy.tag"
+          exit "$rc"
+
+      - name: Bundle state after the cold sync
+        run: |
+          set -euo pipefail
+          "$PMG" setup info --json > "$EV/info1.json"
+          jq '.. | objects | select(has("malysis_bundle")) | .malysis_bundle' "$EV/info1.json" | tee "$EV/bundle1.json"
+          test "$(jq -r '.readable' "$EV/bundle1.json")" = "true"
+          test "$(jq -r '.revision // 0' "$EV/bundle1.json")" != "0"
+
+      - name: Second sync at the same revision
+        run: |
+          set -euo pipefail
+          snap() {
+            ( cd "$PMG_STATE_DIR" && find . -type f | sort | while read -r f; do
+                printf '%s inode=%s size=%s mtime=%s sha256=%s\n' "$f" \
+                  "$(stat -c %i "$f")" "$(stat -c %s "$f")" "$(stat -c %.Y "$f")" "$(sha256sum "$f" | cut -d' ' -f1)"
+              done )
+          }
+          snap > "$EV/files-before.txt"
+          cp "$PMG_STATE_DIR/malysis-bundle/state.json" "$EV/state-before.json"
+          sleep 2
+          echo "sync2" > "${CHECK_ROOT}/proxy.tag"
+          start=$(date +%s.%N)
+          set +e
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u NO_PROXY -u no_proxy \
+            HTTPS_PROXY=http://127.0.0.1:18080 https_proxy=http://127.0.0.1:18080 \
+            "$PMG" cloud sync --debug --log "$EV/sync2.debug.log" > "$EV/sync2.out" 2>&1
+          rc=$?
+          set -e
+          end=$(date +%s.%N)
+          echo "setup" > "${CHECK_ROOT}/proxy.tag"
+          echo "$rc" > "$EV/sync2.rc"
+          echo "$start $end" > "$EV/sync2.time"
+          snap > "$EV/files-after.txt"
+          cp "$PMG_STATE_DIR/malysis-bundle/state.json" "$EV/state-after.json"
+          "$PMG" setup info --json > "$EV/info2.json"
+          jq '.. | objects | select(has("malysis_bundle")) | .malysis_bundle' "$EV/info2.json" > "$EV/bundle2.json"
+          echo "Exit code: $rc"
+          echo "Wall time: $(echo "$end - $start" | bc) s"
+          exit "$rc"
+
+      - name: Check that the second sync downloaded no bundle bytes
+        run: |
+          set -euo pipefail
+          sleep 2
+          fail=0
+          rev1=$(jq -r '.revision' "$EV/bundle1.json")
+          rev2=$(jq -r '.revision' "$EV/bundle2.json")
+          echo "Revision after sync 1: $rev1, after sync 2: $rev2"
+          [ "$rev1" = "$rev2" ] || { echo "::error::The revision changed"; fail=1; }
+
+          digest=$(jq -r '.sha256' "$EV/state-before.json")
+          line1=$(grep "^./malysis-bundle/${digest} " "$EV/files-before.txt" || true)
+          line2=$(grep "^./malysis-bundle/${digest} " "$EV/files-after.txt" || true)
+          echo "Bundle file before: $line1"
+          echo "Bundle file after:  $line2"
+          [ -n "$line1" ] && [ "$line1" = "$line2" ] || { echo "::error::The bundle file changed (inode, size, mtime or hash)"; fail=1; }
+
+          cmp -s "$EV/state-before.json" "$EV/state-after.json" || { echo "::error::state.json content changed"; fail=1; }
+
+          size=$(stat -c %s "$PMG_STATE_DIR/malysis-bundle/${digest}")
+          obj=$(jq -rs '[.[] | select(.tag=="sync1" and .host)] | max_by(.down) | .host' "$EV/tunnels.jsonl")
+          obj_down1=$(jq -rs --arg h "$obj" '[.[] | select(.tag=="sync1" and .host==$h) | .down] | add // 0' "$EV/tunnels.jsonl")
+          obj_down2=$(jq -rs --arg h "$obj" '[.[] | select(.tag=="sync2" and .host==$h) | .down] | add // 0' "$EV/tunnels.jsonl")
+          obj_conn2=$(jq -rs --arg h "$obj" '[.[] | select(.tag=="sync2" and .host==$h)] | length' "$EV/tunnels.jsonl")
+          all_down2=$(jq -rs '[.[] | select(.tag=="sync2" and .host) | .down] | add // 0' "$EV/tunnels.jsonl")
+          echo "Bundle object size: $size bytes"
+          echo "Largest download host in sync 1: $obj ($obj_down1 bytes)"
+          echo "Sync 2 to that host: $obj_conn2 connections, $obj_down2 bytes down"
+          echo "Sync 2 bytes down over all tunnels: $all_down2"
+          if [ "$obj_down1" -lt "$size" ]; then
+            echo "::error::The proxy did not see the bundle download in sync 1, so the byte count is no proof"
+            fail=1
+          fi
+          if [ "$all_down2" -ge "$((size / 100))" ]; then
+            echo "::error::Sync 2 received at least 1% of the bundle size"
+            fail=1
+          fi
+          exit "$fail"
+
+      - name: Print the evidence
+        if: always()
+        run: |
+          set -uo pipefail
+          for n in 1 2; do
+            if [ -f "$EV/sync$n.time" ]; then
+              read -r s e < "$EV/sync$n.time"
+              echo "Sync $n wall time: $(echo "$e - $s" | bc) s, exit code $(cat "$EV/sync$n.rc")"
+            fi
+          done
+          for f in sync1.out bundle1.json files-before.txt state-before.json sync2.out files-after.txt state-after.json bundle2.json tunnels.jsonl; do
+            echo "::group::$f"
+            cat "$EV/$f" 2>/dev/null || echo "(missing)"
+            echo "::endgroup::"
+          done
+          echo "::group::files diff"
+          diff "$EV/files-before.txt" "$EV/files-after.txt" && echo "(no difference)"
+          echo "::endgroup::"
+          echo "::group::cloud section of setup info after sync 2 (credentials field removed)"
+          jq '.cloud | del(.credentials)' "$EV/info2.json" 2>/dev/null || echo "(missing)"
+          echo "::endgroup::"
+          echo "::group::sync 2 debug log (query strings redacted)"
+          sed -E 's/\?[^ "]*/?REDACTED/g' "$EV/sync2.debug.log" 2>/dev/null || echo "(missing)"
+          echo "::endgroup::"
+          echo "::group::proxy output"
+          cat "${CHECK_ROOT}/proxy.out" 2>/dev/null
+          echo "::endgroup::"
+
+      - name: Revoke the workload credential
+        if: always()
+        run: |
+          if [ -f "${PMG_CLOUD_CREDENTIAL_FILE:-}" ]; then
+            env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+              "$PMG" cloud workload revoke --credential "$PMG_CLOUD_CREDENTIAL_FILE"
+          fi
