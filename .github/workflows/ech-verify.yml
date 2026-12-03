@@ -1,0 +1,110 @@
+# Throwaway workflow. It checks the docs claims about browsers and Encrypted
+# ClientHello under kernel enforcement. Do not merge.
+name: ECH verify (throwaway)
+
+on:
+  push:
+    branches: [claude/ech-verify-throwaway]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ech:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PW_VERSION: 1.63.0
+      STATE: /run/pmg-ech/state.json
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Build PMG
+        run: |
+          make
+          sudo install -m 0755 bin/pmg /usr/local/bin/pmg
+          sudo mkdir -p /run/pmg-ech
+
+      - name: Install Playwright, Chromium and the Playwright image
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp .github/ech-verify/*.mjs "$RUNNER_TEMP/pw/"
+          cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "playwright@${PW_VERSION}"
+          npx playwright install --with-deps chromium
+          docker pull "mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
+
+      - name: Baseline without PMG
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          node check.mjs pre-shell shell | tee -a results.txt || true
+          node check.mjs pre-full full | tee -a results.txt || true
+
+      - name: Start PMG with kernel enforcement and the container redirect
+        run: |
+          sudo pmg proxy start --daemon --enforce --enforce-namespaces redirect \
+            --port 7777 --state "$STATE" --log-file /run/pmg-ech/proxy.log
+          sudo pmg proxy status --state "$STATE"
+
+      - name: Host browser under enforcement
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          node check.mjs enf-shell-nopolicy shell | tee -a results.txt || true
+          node check.mjs enf-full-nopolicy full | tee -a results.txt || true
+          sudo mkdir -p /etc/chromium/policies/managed
+          echo '{"EncryptedClientHelloEnabled": false}' | sudo tee /etc/chromium/policies/managed/ech-off.json
+          node check.mjs enf-full-policy full | tee -a results.txt || true
+          node check.mjs enf-shell-policy shell | tee -a results.txt || true
+          sudo rm /etc/chromium/policies/managed/ech-off.json
+          CHECK_PROXY=http://127.0.0.1:7777 node check.mjs enf-full-proxy full | tee -a results.txt || true
+
+      - name: Container browser under enforcement
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          img="mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
+          in_container() { docker run --rm -v "$PWD:/work" -w /work -e CHECK_PROXY="${2:-}" "$img" bash -c "$1"; }
+          in_container 'node check.mjs ctr-full-nopolicy full' | tee -a results.txt || true
+          in_container 'mkdir -p /etc/chromium/policies/managed && echo "{\"EncryptedClientHelloEnabled\": false}" > /etc/chromium/policies/managed/ech-off.json && node check.mjs ctr-full-policy full' | tee -a results.txt || true
+          in_container 'node check.mjs ctr-ns-proxy full' http://169.254.200.1:18443 | tee -a results.txt || true
+
+      - name: Bind to the docker bridge address (open question)
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          sudo pmg proxy stop --state "$STATE"
+          sudo pmg proxy start --daemon --enforce --enforce-namespaces redirect \
+            --host 172.17.0.1 --port 7777 --state "$STATE" --log-file /run/pmg-ech/proxy-bridge.log
+          sudo pmg proxy status --state "$STATE"
+          node check.mjs bridge-host-shell shell | tee -a results.txt || true
+          docker run --rm -v "$PWD:/work" -w /work -e CHECK_PROXY=http://172.17.0.1:7777 \
+            "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" node check.mjs bridge-ctr-proxy full | tee -a results.txt || true
+
+      - name: Daemon logs
+        if: always()
+        run: |
+          sudo pmg proxy stop --state "$STATE" --if-running || true
+          sudo grep -h -E "ech=true|no server name|redirect-only|listen" /run/pmg-ech/*.log | tail -60 || true
+
+      - name: Compare with the expected results
+        if: always()
+        working-directory: ${{ runner.temp }}/pw
+        run: node expect.mjs results.txt
