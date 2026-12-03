@@ -46,7 +46,7 @@ func (m *mockAnalyzer) Analyze(_ context.Context, pv *packagev1.PackageVersion) 
 func newTestBaseInterceptor(a analyzer.PackageVersionAnalyzer) *baseRegistryInterceptor {
 	return &baseRegistryInterceptor{
 		analyzer:         a,
-		cache:            NewInMemoryAnalysisCache(),
+		snapshot:         &analysisSnapshot{cache: NewInMemoryAnalysisCache()},
 		statsCollector:   NewAnalysisStatsCollector(),
 		confirmationChan: make(chan *ConfirmationRequest, 10),
 		circuitBreaker:   newAnalyzerCircuitBreaker("test", 0),
@@ -148,7 +148,7 @@ func TestCircuitBreaker_RecoveryAfterCooldown(t *testing.T) {
 
 	base := &baseRegistryInterceptor{
 		analyzer:         mock,
-		cache:            NewInMemoryAnalysisCache(),
+		snapshot:         &analysisSnapshot{cache: NewInMemoryAnalysisCache()},
 		statsCollector:   NewAnalysisStatsCollector(),
 		confirmationChan: make(chan *ConfirmationRequest, 10),
 		// Use a very short cooldown for testing
@@ -184,7 +184,7 @@ func TestCircuitBreaker_CacheBypassesBreaker(t *testing.T) {
 	ctx := newTestRequestContext()
 
 	// Pre-populate cache
-	base.cache.Set(packagev1.Ecosystem_ECOSYSTEM_NPM.String(), "cached-pkg", "1.0.0", &analyzer.PackageVersionAnalysisResult{
+	base.snapshot.cache.Set(packagev1.Ecosystem_ECOSYSTEM_NPM.String(), "cached-pkg", "1.0.0", &analyzer.PackageVersionAnalysisResult{
 		Action: analyzer.ActionAllow,
 	})
 

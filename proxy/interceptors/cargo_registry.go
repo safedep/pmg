@@ -44,16 +44,9 @@ func newCargoRegistryInterceptor(
 	registries registrySet,
 ) *CargoRegistryInterceptor {
 	return &CargoRegistryInterceptor{
-		baseRegistryInterceptor: baseRegistryInterceptor{
-			analyzer:         analyzer,
-			cache:            cache,
-			statsCollector:   statsCollector,
-			confirmationChan: confirmationChan,
-			circuitBreaker:   newAnalyzerCircuitBreaker("malysis-analyzer-cargo", execContext.BreakerOpenPeriod),
-			execContext:      execContext,
-		},
-		registryRequestMatcher: registryRequestMatcher{registries: registries},
-		cooldownHandler:        withCooldownPolicy(newCargoCooldownHandler(statsCollector, registries, execContext.CargoUpstreamOrigin), execContext.Policy),
+		baseRegistryInterceptor: newBaseRegistryInterceptor("malysis-analyzer-cargo", analyzer, cache, statsCollector, confirmationChan, execContext),
+		registryRequestMatcher:  registryRequestMatcher{registries: registries},
+		cooldownHandler:         withCooldownPolicy(newCargoCooldownHandler(statsCollector, registries, execContext.CargoUpstreamOrigin), execContext.Policy),
 	}
 }
 
@@ -113,5 +106,5 @@ func (i *CargoRegistryInterceptor) handleArtifact(ctx *proxy.RequestContext, mat
 		return i.handleUnanalyzed(ctx, packagev1.Ecosystem_ECOSYSTEM_CARGO, name, version, err), nil
 	}
 
-	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_CARGO, name, version, result)
+	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_CARGO, name, version, result.PackageVersionAnalysisResult)
 }
