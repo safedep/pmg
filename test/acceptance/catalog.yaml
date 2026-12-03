@@ -901,3 +901,9 @@
   tier: P0
   guarantee: "The running proxy uses the new report after another process replaces a bundle at the same revision."
   labels: [cloud, offline, proxy, block]
+- id: cloud/malysis-bundle/refresh-interval
+  title: "PMG honors the bundle refresh interval"
+  category: cloud
+  tier: P0
+  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes."
+  labels: [cloud, offline]

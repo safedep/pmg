@@ -125,7 +125,7 @@ func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, tim
 }
 
 func bundleCurrent(cfg *config.RuntimeConfig, state malysisbundle.State) bool {
-	return state.Readable && audit.BundleFetchSucceededRecently(cfg.MalysisBundleLastRunPath())
+	return state.Readable && audit.BundleFetchSucceededRecently(cfg)
 }
 
 func DescribeBundle(state malysisbundle.State) string {

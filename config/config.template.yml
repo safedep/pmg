@@ -387,7 +387,9 @@ cloud:
   policy: true
 
   # Use the local bundle to block verified malware, even when offline.
-  # PMG uses a readable bundle regardless of its age. With cloud access
-  # enabled, PMG checks for updates every hour.
-  # Retry a failed download or credential lookup after five minutes.
+  # PMG uses a readable bundle regardless of its age.
   malysis_bundle: false
+
+  # With cloud access enabled, PMG checks for bundle updates at this interval.
+  # PMG uses 15m for shorter values and retries failed checks after 5m.
+  malysis_bundle_refresh_interval: 1h
