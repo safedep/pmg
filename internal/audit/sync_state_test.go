@@ -140,3 +140,28 @@ func TestSyncLockAllowsSecondAcquisitionAfterRelease(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, second.Unlock())
 }
+
+func TestExistingBundleAttemptMarkers(t *testing.T) {
+	cfg := newAutoSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	path := cfg.MalysisBundleLastRunPath()
+	for _, tt := range []struct {
+		onDisk      string
+		retryDue    bool
+		strictReuse bool
+	}{
+		{"ok", false, true},
+		{"unavailable", false, false},
+		{"failed", true, false},
+		{"unknown", true, false},
+		{"", true, false},
+	} {
+		t.Run(tt.onDisk, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(path, []byte(tt.onDisk), 0o600))
+			lastAttempt := time.Now().Add(-10 * time.Minute)
+			require.NoError(t, os.Chtimes(path, lastAttempt, lastAttempt))
+			assert.Equal(t, tt.retryDue, BundleFetchDue(cfg))
+			assert.Equal(t, tt.strictReuse, BundleFetchSucceededRecently(path))
+		})
+	}
+}
