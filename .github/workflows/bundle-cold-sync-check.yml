@@ -25,6 +25,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Setup Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -280,6 +281,10 @@ jobs:
         if: always()
         run: |
           set -uo pipefail
+          if [ -z "${EV:-}" ]; then
+            echo "No evidence. The job stopped before it prepared the state."
+            exit 0
+          fi
           for n in 1 2; do
             if [ -f "$EV/sync$n.time" ]; then
               read -r s e < "$EV/sync$n.time"
