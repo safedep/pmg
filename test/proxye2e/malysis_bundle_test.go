@@ -170,7 +170,9 @@ func TestBundlePreservesPackageRulesAndBypasses(t *testing.T) {
 		RunCases(t, []TestCase{{Name: tc.name, Options: []Option{bundle}, Config: tc.configure, Setup: func(h *Harness) { addEvil(h, ServerError()) },
 			Exec: func(h *Harness) ExecResult { return h.Npm().Install("evil", "1.2.4") },
 			Assert: func(t *testing.T, h *Harness, r ExecResult) {
-				assert.Equal(t, tc.event == audit.EventTypeRuleBlocked, r.Blocked())
+				blocked := tc.event == audit.EventTypeRuleBlocked
+				assert.Equal(t, blocked, r.Blocked())
+				assert.Equal(t, !blocked, h.Registry.DownloadedTarball("evil", "1.2.4"))
 				assert.NotEmpty(t, h.Audit.Events(tc.event))
 				assert.Empty(t, h.Audit.Events(audit.EventTypeMalwareBlocked))
 				assert.Empty(t, h.Analyzer.Calls())
@@ -180,7 +182,12 @@ func TestBundlePreservesPackageRulesAndBypasses(t *testing.T) {
 		h.Registry.AddGoModule(GoModule{Path: toolchain, Versions: []GoVersion{{Version: version, PublishedAt: old()}}})
 	}, Exec: func(h *Harness) ExecResult { return h.Go().Install(toolchain, version) },
 		Assert: func(t *testing.T, h *Harness, r ExecResult) {
-			assert.False(t, r.Blocked())
+			require.Len(t, r.Requests, 3)
+			for _, request := range r.Requests {
+				require.NoError(t, request.Err)
+				assert.Equal(t, http.StatusOK, request.StatusCode, request.URL)
+			}
+			assert.True(t, h.Registry.DownloadedGoZip(toolchain, version))
 			assert.Empty(t, h.Analyzer.Calls())
 			assert.Empty(t, h.Audit.Events(audit.EventTypeMalwareBlocked))
 		}}})
