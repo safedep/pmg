@@ -267,7 +267,7 @@ func TestShimSchedulesOnlyDueMalysisBundle(t *testing.T) {
 	cfg.Config.Cloud.MalysisBundle = true
 	MaybeSpawnBackgroundSync(cfg)
 	require.Equal(t, 1, rec.callCount())
-	require.NoError(t, os.WriteFile(cfg.MalysisBundleLastRunPath(), []byte("ok"), 0o600))
+	require.NoError(t, WriteBundleAttempt(cfg.MalysisBundleLastRunPath(), BundleAttemptOK))
 	MaybeSpawnBackgroundSync(cfg)
 	require.Equal(t, 1, rec.callCount())
 	before := time.Now().Add(-time.Hour)

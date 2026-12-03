@@ -323,6 +323,6 @@ func TestColdBundleLockAndFetchShareDeadline(t *testing.T) {
 		assert.Equal(t, 10*time.Second, time.Since(start))
 		marker, err := os.ReadFile(cfg.MalysisBundleLastRunPath())
 		require.NoError(t, err)
-		assert.Equal(t, "failed", string(marker))
+		assert.Equal(t, audit.BundleAttemptFailed, audit.BundleAttemptStatus(marker))
 	})
 }

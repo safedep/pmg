@@ -52,26 +52,6 @@ func PolicyFetchDue(cfg *config.RuntimeConfig) bool {
 	return cfg.CloudPolicyEnabled() && SyncCooldownElapsed(cfg.CloudPolicyLastRunPath(), PolicyFetchInterval)
 }
 
-func BundleFetchDue(cfg *config.RuntimeConfig) bool {
-	if !cfg.MalysisBundleSyncEnabled() {
-		return false
-	}
-	path := cfg.MalysisBundleLastRunPath()
-	info, err := os.Stat(path)
-	if err != nil {
-		return true
-	}
-	age := time.Since(info.ModTime())
-	if age < 5*time.Minute {
-		return false
-	}
-	if age >= time.Hour {
-		return true
-	}
-	status, err := os.ReadFile(path)
-	return err != nil || (string(status) != "ok" && string(status) != "unavailable")
-}
-
 // EventSyncDue reports whether the event drain is due: auto_sync is on and
 // its pacing passed since the last attempt.
 func EventSyncDue(cfg *config.RuntimeConfig) bool {

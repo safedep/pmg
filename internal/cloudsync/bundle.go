@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/malysis/v1/malysisv1grpc"
@@ -54,18 +53,15 @@ func (s steps) syncBundle(ctx context.Context, cfg *config.RuntimeConfig, creds 
 	return store.State(), err
 }
 
-// The modification time paces background attempts, including failures. A strict
-// sync may reuse a recent successful check. It must retry a failed check so a
-// retained older reader cannot hide a required upgrade.
 func recordBundleAttempt(cfg *config.RuntimeConfig, fetchErr error) {
-	status := "failed"
+	status := audit.BundleAttemptFailed
 	switch {
 	case fetchErr == nil:
-		status = "ok"
+		status = audit.BundleAttemptOK
 	case errors.Is(fetchErr, malysisbundle.ErrNotEntitled), errors.Is(fetchErr, malysisbundle.ErrUpgradeRequired):
-		status = "unavailable"
+		status = audit.BundleAttemptUnavailable
 	}
-	if err := os.WriteFile(cfg.MalysisBundleLastRunPath(), []byte(status), 0o600); err != nil {
+	if err := audit.WriteBundleAttempt(cfg.MalysisBundleLastRunPath(), status); err != nil {
 		log.Warnf("Cannot record the SafeDep Threat Intel bundle sync attempt: %v", err)
 	}
 }
@@ -109,11 +105,7 @@ func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, tim
 }
 
 func bundleCurrent(cfg *config.RuntimeConfig, state malysisbundle.State) bool {
-	if !state.Readable || audit.BundleFetchDue(cfg) {
-		return false
-	}
-	last, err := os.ReadFile(cfg.MalysisBundleLastRunPath())
-	return err == nil && string(last) == "ok"
+	return state.Readable && audit.BundleFetchSucceededRecently(cfg.MalysisBundleLastRunPath())
 }
 
 func DescribeBundle(state malysisbundle.State) string {
