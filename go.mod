@@ -3,8 +3,8 @@ module github.com/safedep/pmg
 go 1.27.3
 
 require (
-	buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261201075659-77a3c45e1b0c.1
-	buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261201075659-77a3c45e1b0c.2
+	buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261203173149-26194e0fad2d.1
+	buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261203173149-26194e0fad2d.2
 	github.com/Masterminds/semver v1.5.0
 	github.com/cilium/ebpf v0.22.0
 	github.com/elazarl/goproxy v1.9.2
@@ -20,7 +20,7 @@ require (
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
 	github.com/posthog/posthog-go v1.30.0
 	github.com/rogpeppe/go-internal v1.14.1
-	github.com/safedep/dry v0.0.0-20261202123405-79079398d2a6
+	github.com/safedep/dry v0.0.0-20261204141052-b5dfe66c2439
 	github.com/safedep/ptyx v0.2.1-0.20260930140859-2a30ff447821
 	github.com/sony/gobreaker/v2 v2.4.0
 	github.com/spf13/cobra v1.10.2

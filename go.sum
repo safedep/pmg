@@ -1,9 +1,9 @@
 buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2 h1:NbnlmV26O7oZ1iM5tsCI+GEx+3ZSdrhvnKQ/eWSrLiY=
 buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2/go.mod h1:TCt1lluMFnctISJXvkIQ4x3ABrPuUKCWKyjKdkJNBpw=
-buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261201075659-77a3c45e1b0c.1 h1:72Wrg/TnvhrlbAIsn7YF8ATLqdTkxqKc9GL+E6tWulA=
-buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261201075659-77a3c45e1b0c.1/go.mod h1:/no4WTZ/ntj4ihz3lyv+1+p1be6C+9v+cq2HPnyRUfQ=
-buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261201075659-77a3c45e1b0c.2 h1:GHQca8ism040uPk4aObXscWORjc07IzXYoPu+aZWLmE=
-buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261201075659-77a3c45e1b0c.2/go.mod h1:LfbopTmazyAppwhYT2vdRDLDH8ZTm4QNbp9yFjGRbHs=
+buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261203173149-26194e0fad2d.1 h1:aYVHb3On0QqN3sax0VzYDJtN3lvSXz7xwcjhpvHqOFw=
+buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261203173149-26194e0fad2d.1/go.mod h1:WtcoAsDfqehYqMsWSqPmSln+iCETkCJHEag/VkcnMq8=
+buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261203173149-26194e0fad2d.2 h1:OgoUBXftXq3SFph8SxMrkiGwpeCe6hoERicoLZ/f7Bo=
+buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261203173149-26194e0fad2d.2/go.mod h1:LfbopTmazyAppwhYT2vdRDLDH8ZTm4QNbp9yFjGRbHs=
 buf.build/go/protovalidate v1.2.0 h1:DQVrUWkmGTBij+kOYv/x2LLxwcLaGKMdzShj1/6/3H0=
 buf.build/go/protovalidate v1.2.0/go.mod h1:7rYiQEhqvAipoazpVNBBH2S2f8bjG4huMVy1V2Yofn4=
 cel.dev/expr v0.25.2 h1:K6j46C81hXtZQfuX60cVWQFBJahKSE2gfRbNuvr5bFs=
@@ -174,8 +174,8 @@ github.com/rodaine/protogofakeit v0.1.1/go.mod h1:pXn/AstBYMaSfc1/RqH3N82pBuxtWg
 github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0tI/otEQ=
 github.com/rogpeppe/go-internal v1.14.1/go.mod h1:MaRKkUm5W0goXpeCfT7UZI6fk/L7L7so1lCWt35ZSgc=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
-github.com/safedep/dry v0.0.0-20261202123405-79079398d2a6 h1:nR6tt/Rx4UC4fNU5sqByi0nV0oaJYUOVpzHvg1r6Pyg=
-github.com/safedep/dry v0.0.0-20261202123405-79079398d2a6/go.mod h1:ExxASxsTxoU5A/G2XQb53DwuwjIabHfuMTuFlpKnJSY=
+github.com/safedep/dry v0.0.0-20261204141052-b5dfe66c2439 h1:lmWS9aoO0Pnl9ywuQ+6PybNC62Ab+RA1EG11ZYvTnl4=
+github.com/safedep/dry v0.0.0-20261204141052-b5dfe66c2439/go.mod h1:yH4SkretkllNlyyEOOmVZLxK/XJP8VdMnw5IjpCHpcw=
 github.com/safedep/ptyx v0.2.1-0.20260930140859-2a30ff447821 h1:3/YEQGHD9b2IgDOBOMjophl5gYDqiHJjtoFX+P8ktSk=
 github.com/safedep/ptyx v0.2.1-0.20260930140859-2a30ff447821/go.mod h1:fyt+PACz6dtEoqsnE0BPPv/lHpuBG/8zkDqeIVcyRY4=
 github.com/sagikazarmark/locafero v0.12.0 h1:/NQhBAkUb4+fH1jivKHWusDYFjMOOKU88eegjfxfHb4=
