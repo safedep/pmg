@@ -110,6 +110,17 @@ script env, because testscript logs that env for a skipped or failed script, and
 the uploaded test report. The workflow sets the job's read-only token. A local run works without
 it.
 
+### GitHub API cases
+
+A case that calls the GitHub API without a token guards on the `github-quota` condition. GitHub
+allows 60 such requests each hour from one address, and a shared CI runner address can spend them
+on other jobs. The condition asks `api.github.com/rate_limit`, which does not count against the
+quota. It is false when no request is left. A failed probe fails the script.
+
+```
+[!github-quota] skip 'the anonymous GitHub API quota of this address is spent'
+```
+
 ### Cloud-mode cases
 
 A case that needs SafeDep Cloud credentials guards on the `cloud` condition and skips when no

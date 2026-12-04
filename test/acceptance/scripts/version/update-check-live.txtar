@@ -3,6 +3,8 @@
 # marks the release notes untrusted. --check also works in CI, because the
 # user asked for it. This needs api.github.com.
 
+[!github-quota] skip 'the anonymous GitHub API quota of this address is spent'
+
 env HOME=$WORK/home
 mkdir $WORK/home
 env CI=true

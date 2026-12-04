@@ -4,8 +4,10 @@ package acceptance
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,6 +152,8 @@ func TestAcceptance(t *testing.T) {
 						return trustStoreEnabled(), nil
 					case "root":
 						return os.Geteuid() == 0, nil
+					case "github-quota":
+						return hasGitHubQuota()
 					default:
 						return false, fmt.Errorf("unknown testscript condition %q", cond)
 					}
@@ -594,6 +598,43 @@ func appArmorRestrictsUserns() bool {
 	}
 	restrict, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 	return err == nil && strings.TrimSpace(string(restrict)) == "1"
+}
+
+// hasGitHubQuota reports whether this address has anonymous GitHub API
+// requests left. A shared CI runner address can spend its 60 requests each
+// hour on other jobs, and a live update check then gets a 403. The
+// rate_limit endpoint does not count against the quota. A failed probe is an
+// error, so a network fault still fails the script.
+func hasGitHubQuota() (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/rate_limit", nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("probe the GitHub API quota: %w", err)
+	}
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			log.Warnf("acceptance: failed to close the rate limit response: %v", cerr)
+		}
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("probe the GitHub API quota: status %d", resp.StatusCode)
+	}
+	var limits struct {
+		Resources struct {
+			Core struct {
+				Remaining int `json:"remaining"`
+			} `json:"core"`
+		} `json:"resources"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&limits); err != nil {
+		return false, fmt.Errorf("decode the GitHub API quota: %w", err)
+	}
+	return limits.Resources.Core.Remaining > 0, nil
 }
 
 func hasCloudCredentials() bool {
