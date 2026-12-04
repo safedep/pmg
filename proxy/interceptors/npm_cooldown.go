@@ -129,6 +129,14 @@ func (h *npmCooldownHandler) parseMetadataTime(body []byte) (map[string]time.Tim
 // stripCooldownVersions removes versions published within the cooldown window from the
 // NPM metadata response. It strips entries from "versions", "time", and updates "dist-tags".
 // Returns the modified body, the stripped versions, and the count of versions remaining.
+//
+// The stripped versions are the versions that the strip removes from the "versions" object.
+// An unpublished version can keep its "time" entry. It is not a stripped version.
+// When "versions" is absent or does not parse, every too-new "time" entry is a stripped version.
+//
+// After a strip, remaining counts the versions that stay in the "versions" object.
+// The strip keeps a version that has no "time" entry, and the count includes it.
+// When the strip removes nothing, remaining counts only the dated versions.
 func (h *npmCooldownHandler) stripCooldownVersions(body []byte, dates map[string]time.Time, cooldownDays int, exemptVersions map[string]bool) ([]byte, []string, int) {
 	tooNew := make(map[string]bool)
 	for version, publishDate := range dates {
@@ -142,6 +150,7 @@ func (h *npmCooldownHandler) stripCooldownVersions(body []byte, dates map[string
 	}
 
 	remaining := len(dates) - len(tooNew)
+	stripped := slices.Collect(maps.Keys(tooNew))
 
 	if len(tooNew) == 0 {
 		return body, nil, remaining
@@ -165,13 +174,18 @@ func (h *npmCooldownHandler) stripCooldownVersions(body []byte, dates map[string
 		if err := json.Unmarshal(raw, &versions); err != nil {
 			log.Warnf("Cooldown: failed to unmarshal versions field: %v", err)
 		} else {
+			stripped = stripped[:0]
 			for v := range tooNew {
+				if _, served := versions[v]; served {
+					stripped = append(stripped, v)
+				}
 				delete(versions, v)
 			}
 			survivingVersions = make(map[string]bool, len(versions))
 			for v := range versions {
 				survivingVersions[v] = true
 			}
+			remaining = len(survivingVersions)
 			if updated, err := json.Marshal(versions); err != nil {
 				log.Warnf("Cooldown: failed to marshal updated versions: %v", err)
 			} else {
@@ -260,5 +274,5 @@ func (h *npmCooldownHandler) stripCooldownVersions(body []byte, dates map[string
 		return body, nil, remaining
 	}
 
-	return result, slices.Collect(maps.Keys(tooNew)), remaining
+	return result, stripped, remaining
 }

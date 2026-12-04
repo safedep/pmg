@@ -19,11 +19,14 @@ import (
 	"time"
 
 	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/malysis/v1/malysisv1grpc"
+	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	v1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/malysis/v1"
+	"github.com/oklog/ulid/v2"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudsync/bundletest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -34,16 +37,28 @@ import (
 type manifestFixture struct {
 	malysisv1grpc.UnimplementedMalwareAnalysisServiceServer
 
-	base     *v1.MaliciousPackageBundleManifest_BaseObject
+	manifest *v1.MaliciousPackageBundleManifest
 	requests chan metadata.MD
 }
 
 func (f *manifestFixture) GetMaliciousPackageBundleManifest(ctx context.Context, _ *v1.GetMaliciousPackageBundleManifestRequest) (*v1.GetMaliciousPackageBundleManifestResponse, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	f.requests <- md
-	return &v1.GetMaliciousPackageBundleManifestResponse{Manifest: &v1.MaliciousPackageBundleManifest{
-		Revision: 7, GeneratedAt: timestamppb.New(time.Unix(10000, 0)), Base: f.base,
-	}}, nil
+	return &v1.GetMaliciousPackageBundleManifestResponse{Manifest: f.manifest}, nil
+}
+
+func serveBundleManifest(t *testing.T, manifest *v1.MaliciousPackageBundleManifest) <-chan metadata.MD {
+	t.Helper()
+	fixture := &manifestFixture{manifest: manifest, requests: make(chan metadata.MD, 3)}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	malysisv1grpc.RegisterMalwareAnalysisServiceServer(server, fixture)
+	go func() { assert.NoError(t, server.Serve(lis)) }()
+	t.Cleanup(server.Stop)
+	t.Setenv("INSECURE_GRPC_CLIENT_USE_INSECURE_TRANSPORT", "true")
+	t.Setenv("SAFEDEP_CLOUD_DATA_ADDR", lis.Addr().String())
+	return fixture.requests
 }
 
 func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
@@ -64,15 +79,10 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(objects.Close)
-	fixture := &manifestFixture{requests: make(chan metadata.MD, 3), base: &v1.MaliciousPackageBundleManifest_BaseObject{Sha256: digest[:], DownloadUrl: objects.URL + "/test"}}
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := grpc.NewServer()
-	malysisv1grpc.RegisterMalwareAnalysisServiceServer(server, fixture)
-	go func() { assert.NoError(t, server.Serve(lis)) }()
-	t.Cleanup(server.Stop)
-	t.Setenv("INSECURE_GRPC_CLIENT_USE_INSECURE_TRANSPORT", "true")
-	t.Setenv("SAFEDEP_CLOUD_DATA_ADDR", lis.Addr().String())
+	requests := serveBundleManifest(t, &v1.MaliciousPackageBundleManifest{
+		Revision: 7, GeneratedAt: timestamppb.New(time.Unix(10000, 0)),
+		Base: &v1.MaliciousPackageBundleManifest_BaseObject{Sha256: digest[:], DownloadUrl: objects.URL + "/test"},
+	})
 
 	store, err := OpenBundleStore(cfg, malysisbundle.WithDownloadTransport(objects.Client().Transport))
 	require.NoError(t, err)
@@ -85,7 +95,7 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	require.NoError(t, res.BundleErr)
 	require.True(t, res.Bundle.Readable)
 	assert.EqualValues(t, 7, res.Bundle.Revision)
-	md := <-fixture.requests
+	md := <-requests
 	assert.Equal(t, []string{"sk_test"}, md.Get("authorization"))
 	assert.Equal(t, []string{"acme.safedep.io"}, md.Get("x-tenant-id"))
 	assert.EqualValues(t, 1, downloads.Load())
@@ -96,7 +106,7 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	state, err := s.requireBundle(t.Context(), cfg, time.Second)
 	require.NoError(t, err)
 	assert.True(t, state.Readable)
-	assert.Empty(t, fixture.requests)
+	assert.Empty(t, requests)
 
 	t.Run("reuse a first download that takes more than five seconds", func(t *testing.T) {
 		path := filepath.Join(cfg.MalysisBundleDir(), "state.json")
@@ -115,7 +125,7 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, state.Readable)
 			assert.EqualValues(t, 7, state.Revision)
-			assert.Empty(t, fixture.requests)
+			assert.Empty(t, requests)
 		})
 	})
 
@@ -134,7 +144,7 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 		res, err := Run(t.Context(), cfg, force)
 		require.NoError(t, err)
 		require.NoError(t, res.BundleErr)
-		md := <-fixture.requests
+		md := <-requests
 		assert.Equal(t, []string{"workload-test-token"}, md.Get("authorization"))
 		assert.Equal(t, []string{"ci.safedep.io"}, md.Get("x-tenant-id"))
 		assert.EqualValues(t, 1, downloads.Load())
@@ -175,6 +185,61 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 	require.ErrorIs(t, err, unavailable)
 	assert.False(t, state.Readable)
 	assert.False(t, audit.BundleFetchDue(cfg))
+}
+
+func TestBundleSyncFromCachedRevision(t *testing.T) {
+	cfg := newSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	at := time.Unix(10000, 0)
+	var writer malysisbundle.Writer
+	path, err := bundletest.Publish(cfg.MalysisBundleDir(), &writer, 7, at)
+	require.NoError(t, err)
+	previous, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	pkg := &packagev1.Package{Ecosystem: packagev1.Ecosystem_ECOSYSTEM_NPM, Name: "bundle-fixture"}
+	id := ulid.MustParse("01J00000000000000000000001")
+	require.NoError(t, writer.SetPackage(pkg, id))
+	var next, encoded bytes.Buffer
+	require.NoError(t, writer.Write(&next))
+	pack, err := malysisbundle.NewDeltaPack(7, sha256.Sum256(previous))
+	require.NoError(t, err)
+	require.NoError(t, pack.Append(8, at.Add(time.Hour), bytes.NewReader(previous), bytes.NewReader(next.Bytes())))
+	require.NoError(t, pack.Write(&encoded))
+
+	var downloads atomic.Int32
+	objects := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		assert.Empty(t, r.Header.Get("Authorization"))
+		if r.URL.Path != "/pack" {
+			http.NotFound(w, r)
+			return
+		}
+		_, err := w.Write(encoded.Bytes())
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(objects.Close)
+	baseSum, packSum := sha256.Sum256(next.Bytes()), sha256.Sum256(encoded.Bytes())
+	serveBundleManifest(t, &v1.MaliciousPackageBundleManifest{
+		Revision: 8, GeneratedAt: timestamppb.New(at.Add(time.Hour)),
+		Base:      &v1.MaliciousPackageBundleManifest_BaseObject{Sha256: baseSum[:], DownloadUrl: objects.URL + "/base"},
+		DeltaPack: &v1.MaliciousPackageBundleManifest_DeltaPack{FromRevision: 7, Sha256: packSum[:], DownloadUrl: objects.URL + "/pack"},
+	})
+
+	store, err := OpenBundleStore(cfg, malysisbundle.WithDownloadTransport(objects.Client().Transport))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	s := (&recorder{}).steps(t)
+	s.fetchBundle = fetchBundle
+	res, err := s.run(t.Context(), cfg, Plan{Bundle: StepDue, BundleStore: store, Timeout: 5 * time.Second})
+	require.NoError(t, err)
+	require.NoError(t, res.BundleErr)
+	require.EqualValues(t, 8, res.Bundle.Revision)
+	assert.EqualValues(t, 1, downloads.Load())
+	hit, err := store.Lookup(&packagev1.PackageVersion{Package: pkg, Version: "1.0.0"})
+	require.NoError(t, err)
+	require.True(t, hit.Found)
+	assert.Equal(t, id, hit.AnalysisID)
 }
 
 // Hold a mixed sync inside its object download, then simulate a second PMG

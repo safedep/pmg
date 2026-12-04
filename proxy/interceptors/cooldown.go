@@ -293,7 +293,7 @@ func cooldownOldestVersion(dates map[string]time.Time) (string, time.Time) {
 
 // recordCooldownStats records the outcome of a metadata strip. Two cases are
 // definite blocks: all versions stripped (remaining == 0, reported via the
-// oldest version, closest to exiting cooldown) and a stripped CLI-pinned
+// oldest stripped version, closest to exiting cooldown) and a stripped CLI-pinned
 // version. Anything else is recorded as a withheld hint: the resolver had
 // eligible versions to fall back to, but may still fail when a dependency
 // requires exactly a stripped version (a transitive exact pin), so the report
@@ -309,7 +309,13 @@ func recordCooldownStats(statsCollector *AnalysisStatsCollector, ecosystem packa
 	}
 
 	if remaining == 0 {
-		oldestVer, oldestDate := cooldownOldestVersion(dates)
+		// dates can hold a version that the registry no longer serves, such as
+		// an unpublished npm version whose "time" entry stays.
+		strippedDates := make(map[string]time.Time, len(stripped))
+		for _, v := range stripped {
+			strippedDates[v] = dates[v]
+		}
+		oldestVer, oldestDate := cooldownOldestVersion(strippedDates)
 		if oldestVer != "" {
 			_, daysAgo, daysLeft := cooldownIsWithinWindow(oldestDate, cooldownDays)
 			logCooldown(oldestVer, oldestDate, daysAgo, daysLeft)
