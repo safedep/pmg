@@ -600,17 +600,63 @@ func TestNpmCooldown_HandleMetadataRequest_PinnedVersionInCooldown_RecordsStats(
 }
 
 func TestNpmCooldown_HandleMetadataRequest_AllVersionsStripped_BlockNamesStrippedVersion(t *testing.T) {
+	tests := []struct {
+		name            string
+		unpublishedDays int
+	}{
+		{name: "unpublished version outside the cooldown window", unpublishedDays: 400},
+		{name: "unpublished version inside the cooldown window", unpublishedDays: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Now()
+			body, err := json.Marshal(map[string]any{
+				"name": "testpkg",
+				"time": map[string]string{
+					"1.0.0": now.Add(-time.Duration(tt.unpublishedDays) * 24 * time.Hour).Format(time.RFC3339),
+					"2.0.0": now.Add(-1 * 24 * time.Hour).Format(time.RFC3339),
+				},
+				"versions": map[string]any{
+					"2.0.0": map[string]any{"version": "2.0.0"},
+				},
+				"dist-tags": map[string]string{"latest": "2.0.0"},
+			})
+			require.NoError(t, err)
+
+			collector := NewAnalysisStatsCollector()
+			handler := newNpmCooldownHandler(collector)
+			ctx := makeTestRequestContext("https://registry.npmjs.org/testpkg")
+
+			resp, err := handler.HandleMetadataRequest(ctx, "testpkg", 5, "")
+			require.NoError(t, err)
+			require.NotNil(t, resp.ResponseModifier)
+
+			_, _, _, err = resp.ResponseModifier(200, http.Header{}, body)
+			require.NoError(t, err)
+
+			blocks := collector.GetCooldownBlocks()
+			require.Len(t, blocks, 1)
+			assert.Equal(t, "testpkg", blocks[0].Name)
+			assert.Equal(t, "2.0.0", blocks[0].Version)
+			assert.Equal(t, 4, blocks[0].DaysLeft)
+			assert.Empty(t, collector.GetCooldownWithheld())
+		})
+	}
+}
+
+func TestNpmCooldown_HandleMetadataRequest_OnlyUnpublishedVersionInCooldown_NoStrip(t *testing.T) {
 	now := time.Now()
 	body, err := json.Marshal(map[string]any{
 		"name": "testpkg",
 		"time": map[string]string{
-			"1.0.0": now.Add(-400 * 24 * time.Hour).Format(time.RFC3339),
-			"2.0.0": now.Add(-1 * 24 * time.Hour).Format(time.RFC3339),
+			"0.9.0": now.Add(-400 * 24 * time.Hour).Format(time.RFC3339),
+			"1.0.0": now.Add(-3 * 24 * time.Hour).Format(time.RFC3339),
 		},
 		"versions": map[string]any{
-			"2.0.0": map[string]any{"version": "2.0.0"},
+			"0.9.0": map[string]any{"version": "0.9.0"},
 		},
-		"dist-tags": map[string]string{"latest": "2.0.0"},
+		"dist-tags": map[string]string{"latest": "0.9.0"},
 	})
 	require.NoError(t, err)
 
@@ -622,14 +668,12 @@ func TestNpmCooldown_HandleMetadataRequest_AllVersionsStripped_BlockNamesStrippe
 	require.NoError(t, err)
 	require.NotNil(t, resp.ResponseModifier)
 
-	_, _, _, err = resp.ResponseModifier(200, http.Header{}, body)
+	_, headers, modified, err := resp.ResponseModifier(200, http.Header{}, body)
 	require.NoError(t, err)
 
-	blocks := collector.GetCooldownBlocks()
-	require.Len(t, blocks, 1)
-	assert.Equal(t, "testpkg", blocks[0].Name)
-	assert.Equal(t, "2.0.0", blocks[0].Version)
-	assert.Positive(t, blocks[0].DaysLeft)
+	assert.Equal(t, body, modified)
+	assert.Empty(t, headers.Get("Cache-Control"))
+	assert.Empty(t, collector.GetCooldownBlocks())
 	assert.Empty(t, collector.GetCooldownWithheld())
 }
 
