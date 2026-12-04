@@ -42,16 +42,9 @@ func newPypiRegistryInterceptor(
 	}
 	execContext.PinnedVersions = normalizedPinned
 	return &PypiRegistryInterceptor{
-		baseRegistryInterceptor: baseRegistryInterceptor{
-			analyzer:         analyzer,
-			cache:            cache,
-			statsCollector:   statsCollector,
-			confirmationChan: confirmationChan,
-			circuitBreaker:   newAnalyzerCircuitBreaker("malysis-analyzer-pypi", execContext.BreakerOpenPeriod),
-			execContext:      execContext,
-		},
-		registryRequestMatcher: registryRequestMatcher{registries: registries},
-		cooldownHandler:        withCooldownPolicy(newPypiCooldownHandler(statsCollector), execContext.Policy),
+		baseRegistryInterceptor: newBaseRegistryInterceptor("malysis-analyzer-pypi", analyzer, cache, statsCollector, confirmationChan, execContext),
+		registryRequestMatcher:  registryRequestMatcher{registries: registries},
+		cooldownHandler:         withCooldownPolicy(newPypiCooldownHandler(statsCollector), execContext.Policy),
 	}
 }
 
@@ -113,5 +106,5 @@ func (i *PypiRegistryInterceptor) handleArtifact(ctx *proxy.RequestContext, _ *r
 		return i.handleUnanalyzed(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version, err), nil
 	}
 
-	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version, result)
+	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version, result.PackageVersionAnalysisResult)
 }
