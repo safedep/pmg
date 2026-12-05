@@ -334,6 +334,61 @@ func TestInterceptorErrorInFailClosedMode(t *testing.T) {
 	}
 }
 
+type orderInterceptor struct {
+	name  string
+	calls *[]string
+}
+
+func (i orderInterceptor) Name() string                         { return i.name }
+func (i orderInterceptor) ShouldIntercept(*RequestContext) bool { return true }
+func (i orderInterceptor) ShouldMITM(*RequestContext) bool      { return false }
+func (i orderInterceptor) HandleRequest(*RequestContext) (*InterceptorResponse, error) {
+	*i.calls = append(*i.calls, i.name)
+	return &InterceptorResponse{Action: ActionAllow}, nil
+}
+
+func TestInterceptorsRunInRegistrationOrder(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+
+	var calls []string
+	cfg := DefaultProxyConfig()
+	cfg.EnableMITM = false
+	for _, name := range []string{"e", "b", "d", "a", "c"} {
+		cfg.Interceptors = append(cfg.Interceptors, orderInterceptor{name: name, calls: &calls})
+	}
+	server, err := NewProxyServer(cfg)
+	require.NoError(t, err)
+	require.NoError(t, server.Start())
+	t.Cleanup(func() { _ = server.Stop(t.Context()) })
+
+	proxyURL, err := url.Parse("http://" + server.Address())
+	require.NoError(t, err)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+
+	assertOrder := func(t *testing.T, want []string) {
+		t.Helper()
+		for range 20 {
+			calls = nil
+			resp, err := client.Get(upstream.URL)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, want, calls, "request loop")
+
+			calls = nil
+			server.(*proxyServer).shouldMITM("example.com:443", "CONNECT", Origin{})
+			require.Equal(t, want, calls, "MITM decision loop")
+		}
+	}
+
+	assertOrder(t, []string{"e", "b", "d", "a", "c"})
+
+	server.RemoveInterceptor("d")
+	require.NoError(t, server.AddInterceptor(orderInterceptor{name: "d", calls: &calls}))
+	assert.Error(t, server.AddInterceptor(orderInterceptor{name: "a", calls: &calls}))
+	assertOrder(t, []string{"e", "b", "a", "c", "d"})
+}
+
 type auditRecorder struct {
 	mu     sync.Mutex
 	events []audit.AuditEvent
