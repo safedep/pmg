@@ -1,0 +1,34 @@
+env PMG_CONFIG_DIR=$WORK/config
+env PMG_STATE_DIR=$WORK/state
+env PMG_BACKGROUND_SYNC_CHILD=1
+env PMG_CLOUD_ENABLED=true
+env PMG_CLOUD_MALYSIS_BUNDLE=true
+env SAFEDEP_API_KEY=acceptance-key
+env SAFEDEP_TENANT_ID=acceptance.safedep.io
+env SAFEDEP_CLOUD_DATA_ADDR=127.0.0.1:1
+bundle-cache $WORK/state/malysis-bundle fixture 1.0.0 01J00000000000000000000001
+
+# A 20-minute-old successful check is still fresh under the one-hour default.
+exec python marker.py 20
+exec pmg cloud sync --require-malysis-bundle --timeout 1s
+grep '^ok$' $WORK/state/malysis-bundle.lastrun
+
+# A shorter interval from the config file uses the 15-minute minimum.
+exec pmg config set cloud.malysis_bundle_refresh_interval 2m
+exec python marker.py 10
+exec pmg cloud sync --require-malysis-bundle --timeout 1s
+grep '^ok$' $WORK/state/malysis-bundle.lastrun
+exec python marker.py 20
+exec pmg cloud sync --require-malysis-bundle --timeout 1s
+grep '^failed$' $WORK/state/malysis-bundle.lastrun
+
+-- marker.py --
+import os
+from pathlib import Path
+import sys
+import time
+
+path = Path(os.environ["PMG_STATE_DIR"]) / "malysis-bundle.lastrun"
+path.write_text("ok")
+stamp = time.time() - 60 * int(sys.argv[1])
+os.utime(path, (stamp, stamp))

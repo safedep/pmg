@@ -140,3 +140,56 @@ func TestSyncLockAllowsSecondAcquisitionAfterRelease(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, second.Unlock())
 }
+
+func TestExistingBundleAttemptMarkers(t *testing.T) {
+	cfg := newAutoSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	path := cfg.MalysisBundleLastRunPath()
+	for _, tt := range []struct {
+		onDisk      string
+		retryDue    bool
+		strictReuse bool
+	}{
+		{"ok", false, true},
+		{"unavailable", false, false},
+		{"failed", true, false},
+		{"unknown", true, false},
+		{"", true, false},
+	} {
+		t.Run(tt.onDisk, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(path, []byte(tt.onDisk), 0o600))
+			lastAttempt := time.Now().Add(-10 * time.Minute)
+			require.NoError(t, os.Chtimes(path, lastAttempt, lastAttempt))
+			assert.Equal(t, tt.retryDue, BundleFetchDue(cfg))
+			assert.Equal(t, tt.strictReuse, BundleFetchSucceededRecently(cfg))
+		})
+	}
+}
+
+func TestBundleRefreshInterval(t *testing.T) {
+	cfg := newAutoSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	path := cfg.MalysisBundleLastRunPath()
+	for _, tt := range []struct {
+		name         string
+		interval     time.Duration
+		wantInterval time.Duration
+	}{
+		{"longer than default", 2 * time.Hour, 2 * time.Hour},
+		{"shorter than default", 30 * time.Minute, 30 * time.Minute},
+		{"below minimum", 10 * time.Minute, 15 * time.Minute},
+		{"zero", 0, 15 * time.Minute},
+		{"negative", -time.Hour, 15 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg.Config.Cloud.MalysisBundleRefreshInterval = tt.interval
+			require.NoError(t, WriteBundleAttempt(path, BundleAttemptOK))
+			for _, age := range []time.Duration{tt.wantInterval - time.Minute, tt.wantInterval} {
+				when := time.Now().Add(-age)
+				require.NoError(t, os.Chtimes(path, when, when))
+				assert.Equal(t, age >= tt.wantInterval, BundleFetchDue(cfg))
+				assert.Equal(t, age < tt.wantInterval, BundleFetchSucceededRecently(cfg))
+			}
+		})
+	}
+}

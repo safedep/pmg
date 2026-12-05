@@ -877,3 +877,33 @@
   tier: P0
   guarantee: "Under sandbox.network_mode enforce the proxy refuses a connection a deny_outbound rule covers, npm gets a 403, the install fails, the report names the destination and the rule, the violation is cached, explain suggests the net-connect override, and the override lets the install through. Under audit the install succeeds and the report lists what the rule would deny."
   labels: [sandbox, network, block]
+- id: cloud/malysis-bundle/require-readable
+  title: "CI can require a readable Malysis bundle"
+  category: cloud
+  tier: P0
+  guarantee: "A cold runner with the bundle enabled fails its strict sync when it cannot reach the cloud."
+  labels: [cloud, offline]
+- id: cloud/malysis-bundle/setup-info
+  title: "Setup info shows the local Threat Intel bundle"
+  category: cloud
+  tier: P0
+  guarantee: "With the bundle enabled, setup info reports its local status in text and JSON even with cloud access off."
+  labels: [cloud, offline]
+- id: cloud/malysis-bundle/offline-block
+  title: "An offline bundle hit blocks an install"
+  category: cloud
+  tier: P0
+  guarantee: "PMG blocks a package named in an old local bundle and shows the matched report when cloud sync is off."
+  labels: [cloud, offline, block]
+- id: cloud/malysis-bundle/daemon-refresh
+  title: "The proxy daemon reloads externally published verdicts"
+  category: cloud
+  tier: P0
+  guarantee: "The running proxy uses the new report after another process replaces a bundle at the same revision."
+  labels: [cloud, offline, proxy, block]
+- id: cloud/malysis-bundle/refresh-interval
+  title: "PMG honors the bundle refresh interval"
+  category: cloud
+  tier: P0
+  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes."
+  labels: [cloud, offline]

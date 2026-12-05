@@ -5,6 +5,7 @@ import (
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/analyzer"
 	pmgconfig "github.com/safedep/pmg/config"
@@ -47,8 +48,9 @@ type GoRegistryInterceptor struct {
 }
 
 type zipVerdict struct {
-	response *proxy.InterceptorResponse
-	expires  time.Time
+	generation malysisbundle.CacheToken
+	response   *proxy.InterceptorResponse
+	expires    time.Time
 }
 
 var _ proxy.Interceptor = (*GoRegistryInterceptor)(nil)
@@ -63,18 +65,11 @@ func newGoRegistryInterceptor(
 	registries registrySet,
 ) *GoRegistryInterceptor {
 	return &GoRegistryInterceptor{
-		baseRegistryInterceptor: baseRegistryInterceptor{
-			analyzer:         analyzer,
-			cache:            cache,
-			statsCollector:   statsCollector,
-			confirmationChan: confirmationChan,
-			circuitBreaker:   newAnalyzerCircuitBreaker("malysis-analyzer-go", execContext.BreakerOpenPeriod),
-			execContext:      execContext,
-		},
-		registryRequestMatcher: registryRequestMatcher{registries: registries},
-		cooldownHandler:        withCooldownPolicy(newGoCooldownHandler(statsCollector, execContext.GoProxyUpstreamOrigin), execContext.Policy),
-		now:                    time.Now,
-		zipVerdicts:            map[string]zipVerdict{},
+		baseRegistryInterceptor: newBaseRegistryInterceptor("malysis-analyzer-go", analyzer, cache, statsCollector, confirmationChan, execContext),
+		registryRequestMatcher:  registryRequestMatcher{registries: registries},
+		cooldownHandler:         withCooldownPolicy(newGoCooldownHandler(statsCollector, execContext.GoProxyUpstreamOrigin), execContext.Policy),
+		now:                     time.Now,
+		zipVerdicts:             map[string]zipVerdict{},
 	}
 }
 
@@ -130,74 +125,66 @@ func (i *GoRegistryInterceptor) handleArtifact(
 	}
 
 	key := goModuleVersionKey(name, version)
-	if resp := i.recentZipVerdict(key); resp != nil {
+	var generation malysisbundle.CacheToken
+	if i.execContext.Bundle != nil {
+		generation = i.execContext.Bundle.State().Generation
+	}
+	if resp := i.recentZipVerdict(key, generation); resp != nil {
 		log.Debugf("[%s] Reusing verdict for repeated zip request: %s", ctx.RequestID, key)
 		return resp, nil
 	}
 
-	resp, memoize, err := i.handleZipDownload(ctx, match, name, version)
-	if err != nil {
-		return resp, err
-	}
-	if memoize {
-		i.rememberZipVerdict(key, resp)
-	}
-	return resp, nil
-}
-
-// handleZipDownload runs dependency cooldown, then trusted/insecure
-// fast-allow, then malware analysis. memoize is false after an analyzer
-// error, so a retried request gets another chance to be analyzed. It is also
-// false when a package rule decided the outcome, because pmg keeps no rule
-// result.
-func (i *GoRegistryInterceptor) handleZipDownload(
-	ctx *proxy.RequestContext,
-	match *registryMatch,
-	name, version string,
-) (*proxy.InterceptorResponse, bool, error) {
 	policy := i.policy()
 	cooldown := policy.Cooldown
 	var cooldownTrusted bool
 	if cooldown.Enabled {
 		_, cooldownTrusted = policy.TrustCooldown(packagev1.Ecosystem_ECOSYSTEM_GO, name, version)
 		if resp, handled := i.cooldownHandler.CheckZipDownload(ctx, match.Endpoint.BasePath, name, version, cooldown.Days); handled {
-			return resp, true, nil
+			i.rememberZipVerdict(key, generation, resp)
+			return resp, nil
 		}
 	}
 
 	if resp, ok := i.fastAllow(ctx, packagev1.Ecosystem_ECOSYSTEM_GO, name, version); ok {
-		return resp, true, nil
+		i.rememberZipVerdict(key, generation, resp)
+		return resp, nil
 	}
 
 	result, err := i.analyzePackage(ctx, packagev1.Ecosystem_ECOSYSTEM_GO, name, version)
 	if err != nil {
-		return i.handleUnanalyzed(ctx, packagev1.Ecosystem_ECOSYSTEM_GO, name, version, err), false, nil
+		return i.handleUnanalyzed(ctx, packagev1.Ecosystem_ECOSYSTEM_GO, name, version, err), nil
 	}
 
-	resp, ruleDecided, err := i.handleVerdict(ctx, packagev1.Ecosystem_ECOSYSTEM_GO, name, version, result)
-	return resp, err == nil && !ruleDecided && !cooldownTrusted, err
+	resp, ruleDecided, err := i.handleVerdict(ctx, packagev1.Ecosystem_ECOSYSTEM_GO, name, version, result.PackageVersionAnalysisResult)
+	if err == nil && !ruleDecided && !cooldownTrusted && !result.bundleReadFailed {
+		i.rememberZipVerdict(key, result.generation, resp)
+	}
+	return resp, err
 }
 
-func (i *GoRegistryInterceptor) recentZipVerdict(key string) *proxy.InterceptorResponse {
+func (i *GoRegistryInterceptor) recentZipVerdict(key string, generation malysisbundle.CacheToken) *proxy.InterceptorResponse {
 	i.zipVerdictsMu.Lock()
 	defer i.zipVerdictsMu.Unlock()
 
 	verdict, ok := i.zipVerdicts[key]
-	if !ok || !i.now().Before(verdict.expires) {
+	if !ok || verdict.generation != generation || !i.now().Before(verdict.expires) {
 		return nil
 	}
 	return verdict.response
 }
 
-func (i *GoRegistryInterceptor) rememberZipVerdict(key string, resp *proxy.InterceptorResponse) {
+func (i *GoRegistryInterceptor) rememberZipVerdict(key string, generation malysisbundle.CacheToken, resp *proxy.InterceptorResponse) {
 	i.zipVerdictsMu.Lock()
 	defer i.zipVerdictsMu.Unlock()
 
+	if store := i.execContext.Bundle; store != nil && store.State().Generation != generation {
+		return
+	}
 	now := i.now()
 	for k, verdict := range i.zipVerdicts {
 		if !now.Before(verdict.expires) {
 			delete(i.zipVerdicts, k)
 		}
 	}
-	i.zipVerdicts[key] = zipVerdict{response: resp, expires: now.Add(zipVerdictTTL)}
+	i.zipVerdicts[key] = zipVerdict{generation: generation, response: resp, expires: now.Add(zipVerdictTTL)}
 }

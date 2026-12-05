@@ -17,6 +17,7 @@ import (
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
@@ -59,6 +60,7 @@ type Harness struct {
 }
 
 type options struct {
+	bundle         *malysisbundle.Store
 	pinnedVersions map[string]string
 	goProxyURLs    []string
 	transparent    bool
@@ -195,6 +197,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		stats,
 		confChan,
 		interceptors.InterceptorContext{
+			Bundle:                o.bundle,
 			PinnedVersions:        o.pinnedVersions,
 			GoProxyURLs:           o.goProxyURLs,
 			GoProxyUpstreamOrigin: registry.goBaseURL(),
