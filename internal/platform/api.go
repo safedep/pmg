@@ -6,6 +6,7 @@ package platform
 import (
 	"errors"
 	"os"
+	"path/filepath"
 )
 
 // Dirs are the base directories of one account, in the convention of the OS.
@@ -37,6 +38,18 @@ const UserConfigDirRoams = userConfigDirRoams
 // every user. It returns "" when the OS has no such location or the shell
 // cannot resolve it.
 func SystemConfigDir() string { return systemConfigDir() }
+
+// SharedManagedFilePaths returns the paths where MDM can write the shared
+// managed file of all SafeDep tools. The Control Tower spec names
+// /etc/safedep/cloud.yml. The file next to the managed config directory of PMG
+// covers macOS and Windows until dry/cloud/managed names their paths.
+func SharedManagedFilePaths() []string {
+	paths := extraSharedManagedFilePaths()
+	if dir := systemConfigDir(); dir != "" {
+		paths = append(paths, filepath.Join(filepath.Dir(dir), "cloud.yml"))
+	}
+	return paths
+}
 
 // SystemBinDir returns the directory of the system-wide shims. It returns ""
 // when the shell cannot resolve it.

@@ -14,6 +14,12 @@ paranoid: false
 # Disable anonymous telemetry. Default is false.
 disable_telemetry: false
 
+# Disable the check for a new PMG release. Default is false.
+# PMG asks api.github.com for the latest release at most once a day, in the
+# background, and prints one line after a package manager command when a newer
+# release exists. A managed config turns the check off.
+disable_update_check: false
+
 # Skip event logging. Default is false.
 # When skip_event_logging is false, all events will be logged to file. These events are useful for audit
 # trail and incident response on systems using PMG. Set this config to true to disable event logging.

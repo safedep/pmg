@@ -1,0 +1,19 @@
+# guarantee: pmg version --check --json asks GitHub for the latest release and
+# prints a live report. The release link comes from the tag, and the report
+# marks the release notes untrusted. --check also works in CI, because the
+# user asked for it. This needs api.github.com.
+
+[!github-quota] skip 'the anonymous GitHub API quota of this address is spent'
+
+env HOME=$WORK/home
+mkdir $WORK/home
+env CI=true
+env PMG_DISABLE_UPDATE_CHECK=
+
+exec pmg version --check --json
+stdout '"update_check": "on"'
+stdout '"source": "live"'
+stdout '"latest": "v[0-9]+\.[0-9]+\.[0-9]+'
+stdout '"release_url": "https://github.com/safedep/pmg/releases/tag/v[0-9]'
+stdout '"release_notes_trust": "untrusted"'
+! stderr .

@@ -1,0 +1,20 @@
+# guarantee: the user can turn the update check off, and CI turns it off. pmg
+# version then says why and makes no network call. This needs no network or
+# backend, so it runs in every mode.
+
+env HOME=$WORK/home
+mkdir $WORK/home
+env CI=
+env GITHUB_ACTIONS=
+
+env PMG_DISABLE_UPDATE_CHECK=true
+exec pmg version
+stdout 'Update check: turned off by disable_update_check \(PMG_DISABLE_UPDATE_CHECK\)'
+exec pmg version --json
+stdout '"update_check": "off"'
+stdout '"off_reason": "turned off by disable_update_check \(PMG_DISABLE_UPDATE_CHECK\)"'
+
+env PMG_DISABLE_UPDATE_CHECK=
+env CI=true
+exec pmg version
+stdout 'Update check: off in CI'

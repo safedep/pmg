@@ -30,8 +30,10 @@ import (
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	"github.com/safedep/pmg/internal/eventlog"
 	"github.com/safedep/pmg/internal/ui"
+	"github.com/safedep/pmg/internal/updatecheck"
 	appVersion "github.com/safedep/pmg/internal/version"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var (
@@ -160,6 +162,8 @@ func main() {
 			if debug {
 				logDebugContext()
 			}
+
+			startUpdateCheck(cmd)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -179,23 +183,28 @@ func main() {
 	// using the command line.
 	config.ApplyCobraFlags(cmd)
 
-	cmd.AddCommand(npm.NewNpmCommand())
-	cmd.AddCommand(npm.NewPnpmCommand())
-	cmd.AddCommand(npm.NewBunCommand())
-	cmd.AddCommand(npm.NewYarnCommand())
-	cmd.AddCommand(npm.NewAubeCommand())
-	cmd.AddCommand(npm.NewAubrCommand())
-	cmd.AddCommand(executors.NewNpxCommand())
-	cmd.AddCommand(executors.NewPnpxCommand())
-	cmd.AddCommand(executors.NewAubxCommand())
-	cmd.AddCommand(pypi.NewPipCommand())
-	cmd.AddCommand(pypi.NewPip3Command())
-	cmd.AddCommand(pypi.NewUvCommand())
-	cmd.AddCommand(pypi.NewPoetryCommand())
-	cmd.AddCommand(executors.NewPipxCommand())
-	cmd.AddCommand(executors.NewUvxCommand())
-	cmd.AddCommand(golangCmd.NewGoCommand())
-	cmd.AddCommand(cargoCmd.NewCargoCommand())
+	for _, pm := range []*cobra.Command{
+		npm.NewNpmCommand(),
+		npm.NewPnpmCommand(),
+		npm.NewBunCommand(),
+		npm.NewYarnCommand(),
+		npm.NewAubeCommand(),
+		npm.NewAubrCommand(),
+		executors.NewNpxCommand(),
+		executors.NewPnpxCommand(),
+		executors.NewAubxCommand(),
+		pypi.NewPipCommand(),
+		pypi.NewPip3Command(),
+		pypi.NewUvCommand(),
+		pypi.NewPoetryCommand(),
+		executors.NewPipxCommand(),
+		executors.NewUvxCommand(),
+		golangCmd.NewGoCommand(),
+		cargoCmd.NewCargoCommand(),
+	} {
+		packageManagerCommands[pm] = true
+		cmd.AddCommand(pm)
+	}
 	cmd.AddCommand(proxyCmd.NewProxyCommand())
 	cmd.AddCommand(version.NewVersionCommand())
 	cmd.AddCommand(setup.NewSetupCommand())
@@ -225,6 +234,7 @@ func main() {
 	// the background sync child starts on every exit path. The next policy
 	// fetch matters most after a block.
 	cleanup := sync.OnceFunc(func() {
+		writeUpdateNotice()
 		if err := audit.Close(); err != nil {
 			log.Warnf("failed to close audit system: %v", err)
 		}
@@ -308,4 +318,49 @@ func isProxyCommand(cmd *cobra.Command) bool {
 		}
 	}
 	return false
+}
+
+// packageManagerCommands get the update notice. Other commands print their own
+// output, and the proxy daemon has no reader.
+var packageManagerCommands = map[*cobra.Command]bool{}
+
+var updateChecker *updatecheck.Checker
+
+func isPackageManagerCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if packageManagerCommands[c] {
+			return true
+		}
+	}
+	return false
+}
+
+// updateCheckWanted is false for --silent too. A user who asks PMG to print
+// nothing does not expect it to call GitHub.
+func updateCheckWanted(cmd *cobra.Command) bool {
+	return isPackageManagerCommand(cmd) && !ui.Silent()
+}
+
+// startUpdateCheck refreshes the saved release answer in the background. The
+// command never waits for it.
+func startUpdateCheck(cmd *cobra.Command) {
+	if !updateCheckWanted(cmd) || updatecheck.Gate(config.Get(), updatecheck.OSEnv()) != "" {
+		return
+	}
+	checker, err := updatecheck.New(config.Get(), appVersion.Version)
+	if err != nil {
+		log.Warnf("update check: %v", err)
+		return
+	}
+	checker.RefreshInBackground()
+	updateChecker = checker
+}
+
+func writeUpdateNotice() {
+	if updateChecker == nil || ui.Silent() {
+		return
+	}
+	if err := updateChecker.WriteNotice(os.Stderr, term.IsTerminal(int(os.Stderr.Fd()))); err != nil {
+		log.Warnf("update check: failed to write the notice: %v", err)
+	}
 }
