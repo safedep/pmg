@@ -56,9 +56,6 @@ func runSync(cmd *cobra.Command, args []string) error {
 		defer cancel()
 	}
 
-	if requirePolicy || requireBundle {
-		audit.SuppressBackgroundSync()
-	}
 	if requirePolicy {
 		timeout := cloudsync.DefaultFetchTimeout
 		if cmd.Flags().Changed("timeout") {
