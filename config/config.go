@@ -91,6 +91,10 @@ type Config struct {
 	// DisableTelemetry allows turning off telemetry collection.
 	DisableTelemetry bool `mapstructure:"disable_telemetry"`
 
+	// DisableUpdateCheck turns off the check for a new PMG release. A managed
+	// config, or the shared managed file, turns it off too.
+	DisableUpdateCheck bool `mapstructure:"disable_update_check"`
+
 	// TrustedPackages allows for trusting a suspicious package and ignoring the suspicious behaviour for the package in future installations
 	TrustedPackages []TrustedPackage `mapstructure:"trusted_packages"`
 
@@ -784,6 +788,7 @@ func DefaultConfig() RuntimeConfig {
 		Config: Config{
 			Paranoid:              false,
 			DisableTelemetry:      false,
+			DisableUpdateCheck:    false,
 			EventLogRetentionDays: 7,
 			SkipEventLogging:      false,
 			TrustedPackages:       []TrustedPackage{},

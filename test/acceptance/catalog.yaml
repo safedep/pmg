@@ -575,6 +575,24 @@
   tier: P1
   guarantee: "pmg starts and does not panic when HOME, XDG_* and the Windows profile variables are not set."
   labels: [version, offline]
+- id: version/update-check-off
+  title: "the update check stays off when the user or CI turns it off"
+  category: version
+  tier: P2
+  guarantee: "PMG_DISABLE_UPDATE_CHECK and CI turn the update check off, and pmg version says why."
+  labels: [version, offline]
+- id: version/update-check-live
+  title: "pmg version --check prints a live release report"
+  category: version
+  tier: P2
+  guarantee: "pmg version --check --json asks GitHub now, also in CI, and prints the latest tag, a release link built from the tag and release notes marked untrusted."
+  labels: [version, network]
+- id: version/update-check-notice
+  title: "a package manager command prints the update notice"
+  category: version
+  tier: P1
+  guarantee: "While the saved answer names a newer release, a package manager command prints the plain update notice for agents on stderr, stdout stays clean, and --silent and pmg version print no notice."
+  labels: [version, offline]
 
 # --- enforce: eBPF enforcement for the persistent proxy (docs/persistent-proxy.md, "Kernel enforcement") ---
 # Scripts skip unless the host runs as root with kernel BTF and cgroup v2.
@@ -772,6 +790,12 @@
   tier: P1
   guarantee: "pmg config set --system changes the managed config that the next enforcing daemon reads, and get --system reads it back."
   labels: [config]
+- id: enforce/config/update-check-off-when-managed
+  title: "A managed config turns the update check off"
+  category: enforce
+  tier: P1
+  guarantee: "With a managed config, pmg version reports that the organization manages updates, and pmg version --check makes no call to GitHub."
+  labels: [config, version]
 - id: enforce/config/writable-managed-config-ignored
   title: "a managed config that another account can change is ignored, with a warning"
   category: enforce

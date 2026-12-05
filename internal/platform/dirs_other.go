@@ -30,3 +30,5 @@ func homeDirs(home string) Dirs {
 }
 
 func systemConfigDir() string { return "/etc/safedep/pmg" }
+
+func extraSharedManagedFilePaths() []string { return nil }

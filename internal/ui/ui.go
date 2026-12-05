@@ -55,6 +55,11 @@ func Verbose() bool {
 	return verbosityLevel == VerbosityLevelVerbose
 }
 
+// Silent reports whether --silent or the verbosity config is in effect.
+func Silent() bool {
+	return verbosityLevel == VerbosityLevelSilent
+}
+
 func ClearStatus() {
 	StopSpinner()
 	fmt.Fprint(os.Stderr, "\r")
