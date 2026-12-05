@@ -112,14 +112,14 @@ func TestWriteNotice(t *testing.T) {
 			installed: "v1.6.2",
 			install:   brew,
 			terminal:  true,
-			want: "↳ pmg: v1.7.0 is available, you have v1.6.2. Run: brew upgrade --cask safedep/tap/pmg\n" +
+			want: "\n  Update: pmg v1.7.0 is available, you have v1.6.2. Run: brew upgrade --cask safedep/tap/pmg\n" +
 				"  Release notes: https://github.com/safedep/pmg/releases/tag/v1.7.0\n",
 		},
 		{
 			name:      "terminal without an upgrade command",
 			installed: "v1.6.2",
 			terminal:  true,
-			want: "↳ pmg: v1.7.0 is available, you have v1.6.2.\n" +
+			want: "\n  Update: pmg v1.7.0 is available, you have v1.6.2.\n" +
 				"  Release notes: https://github.com/safedep/pmg/releases/tag/v1.7.0\n",
 		},
 		{

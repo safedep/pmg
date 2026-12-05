@@ -157,11 +157,11 @@ func (c *Checker) WriteNotice(w io.Writer, terminal bool) error {
 
 	var text string
 	if terminal {
-		text = fmt.Sprintf("↳ pmg: %s is available, you have %s.", latest, c.installed)
+		line := fmt.Sprintf("Update: pmg %s is available, you have %s.", latest, c.installed)
 		if c.install.Command != "" {
-			text += " Run: " + c.install.Command
+			line += " Run: " + c.install.Command
 		}
-		text = ui.Colors.Dim(text) + "\n" + ui.Colors.Dim("  Release notes: "+releaseURL)
+		text = "\n  " + ui.Colors.Dim(line) + "\n  " + ui.Colors.Dim("Release notes: "+releaseURL)
 	} else {
 		text = fmt.Sprintf("pmg: update available. Installed %s, latest %s. Release notes: %s.", c.installed, latest, releaseURL)
 		if c.install.Command != "" {
