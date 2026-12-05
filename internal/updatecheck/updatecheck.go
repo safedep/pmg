@@ -138,7 +138,7 @@ func (c *Checker) RefreshInBackground() {
 	done := c.cached.RefreshIfStale(context.Background())
 	go func() {
 		if err := <-done; err != nil {
-			log.Debugf("update check: %v", err)
+			log.Warnf("update check: %v", err)
 		}
 	}()
 }

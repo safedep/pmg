@@ -349,7 +349,7 @@ func startUpdateCheck(cmd *cobra.Command) {
 	}
 	checker, err := updatecheck.New(config.Get(), appVersion.Version)
 	if err != nil {
-		log.Debugf("update check: %v", err)
+		log.Warnf("update check: %v", err)
 		return
 	}
 	checker.RefreshInBackground()
@@ -361,6 +361,6 @@ func writeUpdateNotice() {
 		return
 	}
 	if err := updateChecker.WriteNotice(os.Stderr, term.IsTerminal(int(os.Stderr.Fd()))); err != nil {
-		log.Debugf("update check: failed to write the notice: %v", err)
+		log.Warnf("update check: failed to write the notice: %v", err)
 	}
 }
