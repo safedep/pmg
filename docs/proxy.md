@@ -39,7 +39,9 @@ It refuses TLS without a usable server name, including unsupported ECH traffic.
 Origin-form HTTP must supply `Host`.
 See [kernel enforcement](persistent-proxy.md#kernel-enforcement-linux) for deployment and original-destination recovery.
 
-Interceptors run in no fixed order.
+Interceptors run in registration order.
+`ProxyConfig.Interceptors` run in slice order, and `AddInterceptor` appends to the end.
+A block stops the interceptors that follow.
 Each interceptor must have a unique `Name`.
 HTTPS matching has two stages.
 The tunnel decision receives method `CONNECT`, host, and port.

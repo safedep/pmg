@@ -360,7 +360,11 @@ func TestInterceptorsRunInRegistrationOrder(t *testing.T) {
 	server, err := NewProxyServer(cfg)
 	require.NoError(t, err)
 	require.NoError(t, server.Start())
-	t.Cleanup(func() { _ = server.Stop(t.Context()) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		assert.NoError(t, server.Stop(ctx))
+	})
 
 	proxyURL, err := url.Parse("http://" + server.Address())
 	require.NoError(t, err)
@@ -387,6 +391,23 @@ func TestInterceptorsRunInRegistrationOrder(t *testing.T) {
 	require.NoError(t, server.AddInterceptor(orderInterceptor{name: "d", calls: &calls}))
 	assert.Error(t, server.AddInterceptor(orderInterceptor{name: "a", calls: &calls}))
 	assertOrder(t, []string{"e", "b", "a", "c", "d"})
+}
+
+func TestRemoveInterceptorUsesRegistrationName(t *testing.T) {
+	cfg := DefaultProxyConfig()
+	cfg.EnableMITM = false
+	server, err := NewProxyServer(cfg)
+	require.NoError(t, err)
+
+	var calls []string
+	original := &orderInterceptor{name: "original", calls: &calls}
+	require.NoError(t, server.AddInterceptor(original))
+	original.name = "renamed"
+	server.RemoveInterceptor("original")
+	require.NoError(t, server.AddInterceptor(orderInterceptor{name: "original", calls: &calls}))
+
+	server.(*proxyServer).shouldMITM("example.com:443", "CONNECT", Origin{})
+	assert.Equal(t, []string{"original"}, calls)
 }
 
 type auditRecorder struct {

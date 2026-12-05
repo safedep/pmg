@@ -123,7 +123,8 @@ func WithBreakerOpenPeriod(d time.Duration) Option {
 }
 
 // WithInterceptor adds i to the registry interceptors, so a case can model an
-// interceptor that fails. The proxy does not keep an order of interceptors.
+// interceptor that fails. The proxy runs interceptors in registration order,
+// so i runs before the registry interceptors.
 func WithInterceptor(i proxy.Interceptor) Option {
 	return func(o *options) { o.interceptors = append(o.interceptors, i) }
 }
