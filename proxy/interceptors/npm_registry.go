@@ -35,16 +35,9 @@ func newNpmRegistryInterceptor(
 	registries registrySet,
 ) *NpmRegistryInterceptor {
 	return &NpmRegistryInterceptor{
-		baseRegistryInterceptor: baseRegistryInterceptor{
-			analyzer:         analyzer,
-			cache:            cache,
-			statsCollector:   statsCollector,
-			confirmationChan: confirmationChan,
-			circuitBreaker:   newAnalyzerCircuitBreaker("malysis-analyzer-npm"),
-			execContext:      execContext,
-		},
-		registryRequestMatcher: registryRequestMatcher{registries: registries},
-		cooldownHandler:        withCooldownPolicy(newNpmCooldownHandler(statsCollector), execContext.Policy),
+		baseRegistryInterceptor: newBaseRegistryInterceptor("malysis-analyzer-npm", analyzer, cache, statsCollector, confirmationChan, execContext),
+		registryRequestMatcher:  registryRequestMatcher{registries: registries},
+		cooldownHandler:         withCooldownPolicy(newNpmCooldownHandler(statsCollector), execContext.Policy),
 	}
 }
 
@@ -88,9 +81,8 @@ func (i *NpmRegistryInterceptor) handleArtifact(ctx *proxy.RequestContext, _ *re
 
 	result, err := i.analyzePackage(ctx, packagev1.Ecosystem_ECOSYSTEM_NPM, name, version)
 	if err != nil {
-		log.Errorf("[%s] Failed to analyze package %s@%s: %v", ctx.RequestID, name, version, err)
-		return &proxy.InterceptorResponse{Action: proxy.ActionAllow}, nil
+		return i.handleUnanalyzed(ctx, packagev1.Ecosystem_ECOSYSTEM_NPM, name, version, err), nil
 	}
 
-	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_NPM, name, version, result)
+	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_NPM, name, version, result.PackageVersionAnalysisResult)
 }

@@ -3,8 +3,10 @@ package interceptors
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudpolicy"
@@ -15,6 +17,8 @@ import (
 // the interceptor layer. Unlike the factory's long-lived dependencies
 // (analyzer, cache, stats), this holds context specific to the current run.
 type InterceptorContext struct {
+	// Bundle is the optional Store for this execution. The caller owns it.
+	Bundle         *malysisbundle.Store
 	PinnedVersions map[string]string
 
 	// GoProxyURLs are the module proxies from the GOPROXY of a `pmg go` run,
@@ -36,6 +40,14 @@ type InterceptorContext struct {
 	// can swap in a new policy with no restart. nil means the policy of the
 	// process, cloudpolicy.Global.
 	Policy cloudpolicy.Source
+
+	// BreakerOpenPeriod overrides the open period of the circuit breaker. Zero
+	// keeps the default of the mode.
+	BreakerOpenPeriod time.Duration
+
+	// OnNoVerdictBlocked is called for each package that paranoid mode blocks
+	// without a malware verdict.
+	OnNoVerdictBlocked func(pkg *packagev1.PackageVersion, err error)
 }
 
 // currentPolicy returns the policy of src, or the policy of the process when

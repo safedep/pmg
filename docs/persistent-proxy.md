@@ -109,11 +109,12 @@ pmg proxy status   # report whether a proxy runs, and which network policy it ap
 ```
 
 `pmg proxy <command> --help` lists the flags. `--daemon` works on Unix only.
-On Windows use the foreground `pmg proxy start`, and stop it with Ctrl+C in
-that terminal. `pmg proxy stop` and `status` do not work on Windows.
-There, `pmg proxy stop` deletes the state file of a running proxy. Then it
-fails, and the proxy continues to run. `pmg proxy env` and `pmg proxy stop` then cannot
-find it.
+On Windows use the foreground `pmg proxy start`. Stop it with Ctrl+C in that
+terminal, or with `pmg proxy stop` from another terminal. `pmg proxy stop`
+signals the proxy through a named event that only its Windows session can
+see, so run it in the same session as the proxy. From another session, such
+as a Remote Desktop session, it fails and keeps the state file. The proxy
+continues to run.
 
 To run more than one proxy on a host, give each its own `--state` path.
 Also give each its own `PMG_CONFIG_DIR`, or run `pmg setup cert install` so
@@ -134,7 +135,9 @@ Optional fields can be absent:
 {"stopped":true,"pid":1234,"blocked_count":0,"state_verified":true,"run_id":"example","observed":2}
 ```
 
-The report can also contain `network`, `cloud_sync` and `violation`.
+The report can also contain `blocked`, `network`, `cloud_sync` and `violation`.
+`blocked` lists each blocked package with its `reason`, for example
+`malware`, `policy_rule` or `no_verdict`.
 `pmg proxy status` exits `0` when a proxy runs, when none runs, and when it
 cannot read the state. Read its output, not its exit code.
 
@@ -146,7 +149,21 @@ with the same state path. Root uses root's cache directory unless
 `PMG_STATE_DIR` or `PMG_CACHE_DIR` changes it. For diagnostics, run `pmg --debug proxy start`
 in the foreground, or `pmg --debug --log pmg-debug.log proxy start --daemon`.
 The [event log](proxy-mode.md#troubleshooting) of that user records each
-blocked package.
+blocked package. The daemon also writes a line to `proxy.log` for each
+package that has no malware verdict because the analysis failed. In default
+mode it allows the package. In paranoid mode it blocks the package with HTTP
+`503`, and `pmg proxy stop` lists the package with the reason
+`no malware verdict`. It writes at most 20 such lines each minute. See
+[When the malware analysis fails](proxy-mode.md#when-the-malware-analysis-fails).
+
+The daemon keeps one connection to the malware analysis service. A NAT or
+a firewall can drop that connection when it is idle. The community client
+sends a keepalive ping every 30 seconds, so the daemon finds a dead
+connection in at most 40 seconds. When a query gets no answer in 3
+seconds, the daemon also sends it on a new connection. The authenticated
+client (with SafeDep Cloud credentials) sends the query on a new
+connection, but it does not send keepalive pings yet, because
+`cloud.NewDataPlaneClient` in the dry library takes no dial options.
 
 The daemon reads all configuration at start. It applies the shared
 [trust](trusted-packages.md), paranoid and [cooldown](dependency-cooldown.md)
@@ -472,12 +489,13 @@ in time. With `--if-running`, it exits `0` when no proxy runs.
 `--fail-on-violation` makes stop a gate:
 
 - It exits non-zero when any package was blocked, or when the network
-  policy refused a connection under `enforce`.
+  policy refused a connection under `enforce`. A package that paranoid mode
+  blocked with no malware verdict counts.
 - It fails when the state file is missing or unreadable after shutdown. The check does not
   prove that the daemon wrote its final counts. A daemon killed during
   shutdown, before its final write, can report 0 blocked.
 
-The package manager's own non-zero exit, from the `403` on a blocked
+The package manager's own non-zero exit, from the `403` or `503` on a blocked
 download, is a separate signal. `--fail-on-violation` is the proxy's own
 verdict, whatever the package manager reported.
 
@@ -899,6 +917,120 @@ RUN --mount=type=secret,id=pmg-ca,target=/run/pmg-ca.pem,mode=0444 \
     NODE_EXTRA_CA_CERTS=/run/pmg-ca.pem npm ci
 ```
 
+#### Trust in the containers of a runner image
+
+When dockerd runs in the runner container, PMG can give its CA to every
+container of that dockerd. To turn this on, set `PMG_CONTAINER_TRUST=1` on
+the runner container. When the variable is not set, this is off.
+
+`pmg-entrypoint.sh` then starts PMG with `--enforce-namespaces redirect` and
+links `/usr/local/sbin/runc` to `pmg-runc`. dockerd starts every container
+through `pmg-runc`, including `docker exec` and the `RUN` steps of
+`docker build`. `pmg-runc` mounts the PMG CA read-only in `/dev/pmg-ca` and
+sets `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `PIP_CERT`
+and `UV_NATIVE_TLS`. The container keeps the CAs of its image. A variable
+that the container sets keeps its value.
+
+`pmg-entrypoint.sh` stops with an error in these cases:
+
+- `DOCKER_HOST` is set, because dockerd then runs in another container.
+- The real `runc` is in `/usr/local/sbin`, or it comes before
+  `/usr/local/sbin` on `PATH`.
+
+Do not set the variable when dockerd runs in a sidecar container. A sidecar
+that shares its socket with no `DOCKER_HOST` is not found by this check.
+
+When `pmg-runc` cannot add the CA, the container starts without it. An
+install in that container then fails on the certificate, and
+`/var/log/pmg-runc.log` gives the reason.
+
+These containers get no PMG check, or fail on the certificate:
+
+- A `--network host` container gets no PMG check.
+- A container with `-v /dev:/dev`, or a container of a nested dockerd, gets
+  no CA.
+- Java, wget with GnuTLS and Bun 1.2 do not read these variables.
+
+With the redirect on, PMG adds `169.254.200.1` to `lo`. If the runner
+connects to a proxy on `172.17.0.1`, allow that address in the access list
+of the proxy.
+
+### Browsers and Encrypted ClientHello
+
+Chromium-based browsers, such as Chrome, put an Encrypted ClientHello (ECH)
+extension in every TLS connection. A site that publishes an ECH key in its
+DNS `HTTPS` record gets real ECH. The visible server name is then the public
+name of the ECH provider, not the name of the site. Any other site gets ECH
+GREASE. That is an ECH extension with random content, which keeps servers
+tolerant of the extension. The server name stays in plaintext. The proxy
+cannot tell GREASE from real ECH, so it drops both. The daemon log has a line
+that ends with `no server name to decide on (ech=true)`.
+
+A Chromium browser on the transparent path then fails on every HTTPS site
+with `ERR_CONNECTION_CLOSED`. When the browser uses DNS over HTTPS, the
+lookup fails the same way. The browser then reports `ERR_NAME_NOT_RESOLVED`.
+`curl`, `openssl` and the package managers do not send ECH, and they work.
+
+Each of the next two changes keeps the browser under enforcement.
+
+#### Turn off ECH with a browser policy
+
+The managed policy `EncryptedClientHelloEnabled` turns off real ECH and
+GREASE. The switch `--disable-features=EncryptedClientHello` does not. Write
+the policy before the browser starts. The directory depends on the build:
+
+| Build | Policy directory |
+|-------|------------------|
+| Playwright `chromium` (Chrome for Testing) | `/etc/opt/chrome_for_testing/policies/managed` |
+| Google Chrome | `/etc/opt/chrome/policies/managed` |
+
+The Chrome for Testing build ignores the Google Chrome directory and
+`/etc/chromium/policies/managed`. For Playwright, run as root:
+
+```shell
+mkdir -p /etc/opt/chrome_for_testing/policies/managed
+echo '{"EncryptedClientHelloEnabled": false}' \
+  > /etc/opt/chrome_for_testing/policies/managed/ech-off.json
+```
+
+In a GitHub Actions `container:` job, a step can write the file, because the
+job container usually runs as root. The policy goes in the container that
+runs the browser. On a host runner, write the file with `sudo tee`.
+
+The policy has no effect on the headless shell. Playwright uses the headless
+shell by default in headless mode. Run the tests with the full build:
+
+```js
+// playwright.config.ts
+use: { channel: 'chromium' }
+```
+
+#### Use the proxy as the HTTP proxy of the browser
+
+The browser then sends a `CONNECT` request with the host name. The proxy
+decides on that name and does not read the ClientHello. The proxy passes a
+site that is not a registry through with its real certificate, so the browser
+needs no PMG CA. Fix the port with `proxy.server.listen_port` or `--port`,
+then give the browser that address:
+
+```js
+chromium.launch({ proxy: { server: 'http://127.0.0.1:7777' } })
+```
+
+A browser in a container cannot use the redirect listener at `169.254.200.1`
+as its proxy, because that listener refuses a direct connection. Use the
+policy there.
+
+#### Exempt the browser
+
+`exempt_executables` with the browser path also stops the failure, but the
+browser then connects without the proxy. The exemption covers host processes
+only, so it does not help a browser in a container.
+
+The policy, the explicit proxy and the redirect listener results come from
+tests with Playwright 1.63 and Chrome for Testing 153 on an Ubuntu GitHub
+Actions runner, for a browser on the host and in a Docker container.
+
 ### Test it before you deploy
 
 Run these on a Linux machine with Docker. If a daemon runs, stop it first.
@@ -959,10 +1091,13 @@ reaches the registry directly.
   start an exempt program with `LD_PRELOAD` and run its own code in it.
 - `sudo` bypasses `eligible_users`. See above.
 - The proxy decides by name. It drops a redirected TLS connection without
-  SNI or with Encrypted ClientHello. A client that connects by IP sends no
-  SNI, so the proxy drops its TLS connection. A plain HTTP request without a
-  `Host` header gets a 400. A plain HTTP request with an IP `Host` passes
-  unless the network policy refuses it, for example with `deny_ip_literals: true`.
+  SNI or with Encrypted ClientHello. Chromium-based browsers send an ECH
+  extension in every connection. See [Browsers and Encrypted
+  ClientHello](#browsers-and-encrypted-clienthello). A client that connects
+  by IP sends no SNI, so the proxy drops its TLS connection. A plain HTTP
+  request without a `Host` header gets a 400. A plain HTTP request with an
+  IP `Host` passes unless
+  the network policy refuses it, for example with `deny_ip_literals: true`.
   The proxy analyzes it only when `proxy.registries` names that IP. A
   registry that clients reach by IP over TLS needs a name. A `skip_destinations`
   entry keeps a host process away from the proxy, but not a container.
@@ -973,8 +1108,8 @@ reaches the registry directly.
 
 ## Limitations
 
-- `--daemon` works on Unix only. The foreground mode works on Windows, but
-  `pmg proxy stop` and `status` do not. See [Commands](#commands).
+- `--daemon` works on Unix only. On Windows, `pmg proxy stop` reaches only a
+  foreground proxy in the same Windows session. See [Commands](#commands).
 - There is no interactive prompt. A flagged package is always blocked. That
   is intended for CI.
 - One proxy per state file. On Unix, a second foreground start on the same

@@ -1,10 +1,12 @@
 package interceptors
 
 import (
+	"slices"
 	"sort"
 	"sync"
 	"time"
 
+	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/internal/models"
 	"github.com/safedep/pmg/proxy"
@@ -18,6 +20,10 @@ type AnalysisStats struct {
 	BlockedCount         int
 	UserCancelledCount   int
 	CooldownBlockedCount int
+
+	// NoVerdictBlockedCount is the part of BlockedCount that paranoid mode
+	// blocked with no verdict.
+	NoVerdictBlockedCount int
 }
 
 // AnalysisStatsCollector tracks analysis statistics during proxy execution.
@@ -35,7 +41,17 @@ type AnalysisStatsCollector struct {
 	// left. Metadata for one package can be fetched several times during an
 	// install, so recording must deduplicate rather than append.
 	cooldownWithheld map[string]map[string]int
+
+	unanalyzed     []*packagev1.PackageVersion
+	unanalyzedSeen map[string]bool
+
+	noVerdictBlocks []*proxy.BlockContext
+	noVerdictSeen   map[string]bool
 }
+
+// maxUnanalyzedPackages caps the list, because an outage in a long-running
+// daemon can fail every download.
+const maxUnanalyzedPackages = 1000
 
 // NewAnalysisStatsCollector creates a new stats collector
 func NewAnalysisStatsCollector() *AnalysisStatsCollector {
@@ -226,4 +242,94 @@ func (c *AnalysisStatsCollector) GetCooldownWithheld() []models.CooldownWithheld
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
+}
+
+// RecordNoVerdictBlocked records a package that PMG blocked because the
+// analysis failed. It keeps each version once, because npm and pip retry a 503.
+func (c *AnalysisStatsCollector) RecordNoVerdictBlocked(block *proxy.BlockContext) {
+	key := blockKey(block)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.noVerdictSeen[key] {
+		return
+	}
+	if c.noVerdictSeen == nil {
+		c.noVerdictSeen = make(map[string]bool)
+	}
+	c.noVerdictSeen[key] = true
+	c.stats.BlockedCount++
+	c.stats.NoVerdictBlockedCount++
+	if len(c.noVerdictBlocks) < maxUnanalyzedPackages {
+		c.noVerdictBlocks = append(c.noVerdictBlocks, block)
+	}
+}
+
+// ClearNoVerdictBlock removes the block of a package that a later download analyzed.
+func (c *AnalysisStatsCollector) ClearNoVerdictBlock(ecosystem packagev1.Ecosystem, name, version string) {
+	key := packageKey(ecosystem, name, version)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if !c.noVerdictSeen[key] {
+		return
+	}
+	delete(c.noVerdictSeen, key)
+	c.stats.BlockedCount--
+	c.stats.NoVerdictBlockedCount--
+	c.noVerdictBlocks = slices.DeleteFunc(c.noVerdictBlocks, func(b *proxy.BlockContext) bool { return blockKey(b) == key })
+}
+
+// HasNoVerdictBlock reports whether the package is still blocked with no verdict.
+func (c *AnalysisStatsCollector) HasNoVerdictBlock(block *proxy.BlockContext) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return c.noVerdictSeen[blockKey(block)]
+}
+
+// GetNoVerdictBlocks returns the kept no-verdict blocks and the count of the rest.
+func (c *AnalysisStatsCollector) GetNoVerdictBlocks() ([]*proxy.BlockContext, int) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return slices.Clone(c.noVerdictBlocks), len(c.noVerdictSeen) - len(c.noVerdictBlocks)
+}
+
+func packageKey(ecosystem packagev1.Ecosystem, name, version string) string {
+	return ecosystem.String() + "|" + name + "|" + version
+}
+
+func blockKey(block *proxy.BlockContext) string {
+	return packageKey(block.Ecosystem, block.PackageName, block.PackageVersion)
+}
+
+// RecordUnanalyzed keeps each version once, because a package manager can
+// retry a download. Past the cap it keeps only the key, to count it.
+func (c *AnalysisStatsCollector) RecordUnanalyzed(pkg *packagev1.PackageVersion) {
+	key := packageKey(pkg.GetPackage().GetEcosystem(), pkg.GetPackage().GetName(), pkg.GetVersion())
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.unanalyzedSeen[key] {
+		return
+	}
+	if c.unanalyzedSeen == nil {
+		c.unanalyzedSeen = make(map[string]bool)
+	}
+	c.unanalyzedSeen[key] = true
+	if len(c.unanalyzed) < maxUnanalyzedPackages {
+		c.unanalyzed = append(c.unanalyzed, pkg)
+	}
+}
+
+// GetUnanalyzedPackages returns the kept packages and how many more failed.
+func (c *AnalysisStatsCollector) GetUnanalyzedPackages() ([]*packagev1.PackageVersion, int) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return slices.Clone(c.unanalyzed), len(c.unanalyzedSeen) - len(c.unanalyzed)
 }

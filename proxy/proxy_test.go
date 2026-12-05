@@ -1,13 +1,20 @@
 package proxy
 
 import (
+	"context"
 	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +34,83 @@ func TestNewProxyServerSecuresUpstreamTLSConfig(t *testing.T) {
 	assert.NotNil(t, internalProxy.proxy.Tr.TLSClientConfig)
 	assert.False(t, internalProxy.proxy.Tr.TLSClientConfig.InsecureSkipVerify, "upstream TLS verification must stay enabled")
 	assert.GreaterOrEqual(t, internalProxy.proxy.Tr.TLSClientConfig.MinVersion, uint16(tls.VersionTLS12), "minimum TLS version should be 1.2+")
+}
+
+func TestUpstreamTLSHandshakeTimeoutFromConfig(t *testing.T) {
+	tests := []struct {
+		name string
+		set  time.Duration
+		want time.Duration
+	}{
+		{"configured value", 7 * time.Second, 7 * time.Second},
+		{"zero uses default", 0, defaultUpstreamTLSHandshakeTimeout},
+		{"negative uses default", -time.Second, defaultUpstreamTLSHandshakeTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := DefaultProxyConfig()
+			cfg.EnableMITM = false
+			cfg.TLSHandshakeTimeout = tt.set
+			server, err := NewProxyServer(cfg)
+			require.NoError(t, err)
+			ps, ok := server.(*proxyServer)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, ps.proxy.Tr.TLSHandshakeTimeout)
+		})
+	}
+}
+
+func TestUpstreamHandshakeTimeoutIsReportedOnce(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, ln.Close()) }()
+
+	accepted := make(chan net.Conn, 10)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+
+	cfg := DefaultProxyConfig()
+	cfg.EnableMITM = false
+	cfg.UpstreamDialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, ln.Addr().String())
+	}
+	var reported []string
+	cfg.OnUpstreamFailure = func(line string) { reported = append(reported, line) }
+	server, err := NewProxyServer(cfg)
+	require.NoError(t, err)
+	ps, ok := server.(*proxyServer)
+	require.True(t, ok)
+	ps.proxy.Tr.TLSHandshakeTimeout = 100 * time.Millisecond
+	ps.proxy.Tr.Proxy = nil
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://pypi.org/simple/six/", nil)
+	require.NoError(t, err)
+
+	_, err = ps.upstreamRoundTrip(req)
+	require.Error(t, err)
+	assert.True(t, isTimeout(err), "error %v must be a timeout", err)
+	select {
+	case conn := <-accepted:
+		require.NoError(t, conn.Close())
+	case <-time.After(time.Second):
+		require.Fail(t, "the proxy did not connect upstream")
+	}
+	select {
+	case conn := <-accepted:
+		require.NoError(t, conn.Close())
+		assert.Fail(t, "a handshake timeout must not be retried")
+	case <-time.After(200 * time.Millisecond):
+	}
+	require.Len(t, reported, 1)
+	assert.Contains(t, reported[0], "upstream GET pypi.org failed after")
+	assert.Contains(t, reported[0], "TLS handshake timeout")
 }
 
 func TestNewProxyServerUpstreamTransportEnablesHTTP2(t *testing.T) {
@@ -189,4 +273,83 @@ func TestResponseProtoNormalisedToHTTP11(t *testing.T) {
 
 	assert.Equal(t, 1, resp.ProtoMajor, "response ProtoMajor should be 1 (HTTP/1.1)")
 	assert.Equal(t, 1, resp.ProtoMinor, "response ProtoMinor should be 1 (HTTP/1.1)")
+}
+
+type failingInterceptor struct{}
+
+func (failingInterceptor) Name() string                         { return "failing" }
+func (failingInterceptor) ShouldIntercept(*RequestContext) bool { return true }
+func (failingInterceptor) HandleRequest(*RequestContext) (*InterceptorResponse, error) {
+	return nil, errors.New("parse failed")
+}
+
+func TestInterceptorErrorInFailClosedMode(t *testing.T) {
+	for _, tc := range []struct {
+		failClosed bool
+		wantStatus int
+		wantReason BlockReason
+	}{
+		{failClosed: false, wantStatus: http.StatusOK},
+		{failClosed: true, wantStatus: http.StatusServiceUnavailable, wantReason: BlockReasonNoVerdict},
+	} {
+		t.Run(fmt.Sprintf("failClosed=%t", tc.failClosed), func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("ok"))
+			}))
+			defer upstream.Close()
+
+			events := &auditRecorder{}
+			t.Cleanup(audit.UseSinksForTest(events))
+
+			reasons := make(chan BlockReason, 1)
+			cfg := DefaultProxyConfig()
+			cfg.EnableMITM = false
+			cfg.Interceptors = []Interceptor{failingInterceptor{}}
+			cfg.FailClosed = tc.failClosed
+			cfg.OnBlock = func(reason BlockReason, _ *BlockContext) { reasons <- reason }
+			server, err := NewProxyServer(cfg)
+			require.NoError(t, err)
+			require.NoError(t, server.Start())
+			t.Cleanup(func() { _ = server.Stop(t.Context()) })
+
+			proxyURL, err := url.Parse("http://" + server.Address())
+			require.NoError(t, err)
+			client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+			resp, err := client.Get(upstream.URL + "/pkg")
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+
+			assert.Equal(t, tc.wantStatus, resp.StatusCode)
+			if tc.failClosed {
+				assert.Equal(t, tc.wantReason, <-reasons)
+				recorded := events.all()
+				require.Len(t, recorded, 1)
+				assert.Equal(t, audit.EventTypeNoVerdictBlocked, recorded[0].Type)
+				assert.ErrorContains(t, recorded[0].Error, "failing")
+			} else {
+				assert.Empty(t, reasons)
+				assert.Empty(t, events.all())
+			}
+		})
+	}
+}
+
+type auditRecorder struct {
+	mu     sync.Mutex
+	events []audit.AuditEvent
+}
+
+func (r *auditRecorder) Handle(_ context.Context, event audit.AuditEvent) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+	return nil
+}
+
+func (r *auditRecorder) Close() error { return nil }
+
+func (r *auditRecorder) all() []audit.AuditEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.events)
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
+	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/fsutil"
 	"github.com/safedep/pmg/internal/netenforce"
@@ -45,6 +46,7 @@ const (
 	checkSystemBinary       = "system-binary"
 	checkProxyEnforce       = "proxy-enforce"
 	checkManagedConfig      = "managed-config"
+	checkMalysisBundle      = "malysis-bundle"
 
 	aliasesInstalledMessage = "Shell aliases installed"
 
@@ -79,12 +81,13 @@ func (e *doctorFailError) ExitCode() int { return 1 }
 func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	cfg := config.Get()
 
-	coreResults := runCoreChecks(cfg)
+	bundle := readMalysisBundleInfo(cfg)
+	coreResults := runCoreChecks(cfg, bundle)
 	protectionResults := runProtectionChecks(coreResults)
 	allResults := append(coreResults, protectionResults...)
 
 	if jsonOut {
-		if err := writeStatusJSON(out, buildDoctorReport(cfg, allResults)); err != nil {
+		if err := writeStatusJSON(out, buildDoctorReport(cfg, allResults, bundle)); err != nil {
 			return err
 		}
 	} else {
@@ -98,7 +101,7 @@ func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	return nil
 }
 
-func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
+func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []doctor.CheckResult {
 	checks := []doctor.Check{
 		{
 			Name:     checkConfigFile,
@@ -250,6 +253,30 @@ func runCoreChecks(cfg *config.RuntimeConfig) []doctor.CheckResult {
 	// report a false problem.
 	if !pmgplatform.Supports(pmgplatform.ShellAliases) {
 		checks = slices.DeleteFunc(checks, func(c doctor.Check) bool { return c.Name == checkShellAliases })
+	}
+
+	if cfg.Config.Cloud.Enabled {
+		checks = append(checks, doctor.Check{
+			Name:     checkCloudCredentials,
+			Category: categoryCloud,
+			Run: func() doctor.CheckResult {
+				status, err := cloudauth.ResolveStatus(time.Now())
+				return cloudCredentialsResult(status, err)
+			},
+		})
+	}
+
+	if bundle != nil {
+		checks = append(checks, doctor.Check{Name: checkMalysisBundle, Category: categoryCloud, Run: func() doctor.CheckResult {
+			if bundle.Readable {
+				return doctor.CheckResult{Status: doctor.StatusPass, Message: bundle.summary()}
+			}
+			fix := "Run pmg cloud sync"
+			if !cfg.Config.Cloud.Enabled {
+				fix = "Enable cloud.enabled, then run pmg cloud sync"
+			}
+			return doctor.CheckResult{Status: doctor.StatusWarn, Message: bundle.problem, Fix: fix}
+		}})
 	}
 
 	if cfg.IsManaged() || cfg.ManagedConfigError() != nil {
@@ -578,6 +605,8 @@ var checkDisplayNames = map[string]string{
 	checkManagedConfig:      "Managed config",
 	checkProxyEnforce:       "Proxy enforcement",
 	checkCloudPolicy:        "Cloud policy",
+	checkMalysisBundle:      "Threat Intel bundle",
+	checkCloudCredentials:   "Cloud credentials",
 }
 
 var checkFixes = map[string]string{

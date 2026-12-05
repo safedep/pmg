@@ -10,11 +10,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
@@ -50,10 +53,14 @@ type Harness struct {
 	decisionMu sync.Mutex
 	decisions  []proxy.NetworkDecision
 
+	blockMu sync.Mutex
+	blocks  []Block
+
 	caPool *x509.CertPool
 }
 
 type options struct {
+	bundle         *malysisbundle.Store
 	pinnedVersions map[string]string
 	goProxyURLs    []string
 	transparent    bool
@@ -63,6 +70,14 @@ type options struct {
 	networkEnforce bool
 	noInterceptors bool
 	policy         cloudpolicy.Source
+	breakerOpen    time.Duration
+	upstreamConn   func(net.Conn) net.Conn
+	interceptors   []proxy.Interceptor
+}
+
+// WithUpstreamConn wraps every upstream connection, to model a network path.
+func WithUpstreamConn(wrap func(net.Conn) net.Conn) Option {
+	return func(o *options) { o.upstreamConn = wrap }
 }
 
 type Option func(*options)
@@ -99,6 +114,18 @@ func WithRedirectOnlyListener(ip string) Option {
 // them the policy of the process.
 func WithPolicy(src cloudpolicy.Source) Option {
 	return func(o *options) { o.policy = src }
+}
+
+// WithBreakerOpenPeriod shortens the open period of the analyzer circuit
+// breaker, so a case can reach the half-open state fast.
+func WithBreakerOpenPeriod(d time.Duration) Option {
+	return func(o *options) { o.breakerOpen = d }
+}
+
+// WithInterceptor adds i to the registry interceptors, so a case can model an
+// interceptor that fails. The proxy does not keep an order of interceptors.
+func WithInterceptor(i proxy.Interceptor) Option {
+	return func(o *options) { o.interceptors = append(o.interceptors, i) }
 }
 
 // WithoutInterceptors builds the exec proxy. See flows.NetworkProxy.
@@ -154,8 +181,11 @@ func New(t *testing.T, opts ...Option) *Harness {
 	confirm := newConfirmController()
 	stats := interceptors.NewAnalysisStatsCollector()
 
+	// The retry runs with 1 ms waits, so a case with a transient failure stays fast.
 	malysisAnalyzer, err := analyzer.NewMalysisQueryAnalyzerWithClient(
-		&stubAnalyzerClient{rec: rec}, analyzer.MalysisQueryAnalyzerConfig{}, true)
+		&stubAnalyzerClient{rec: rec}, analyzer.MalysisQueryAnalyzerConfig{
+			RetryWait: func(time.Duration) time.Duration { return time.Millisecond },
+		}, true)
 	require.NoError(t, err)
 
 	confChan := make(chan *interceptors.ConfirmationRequest, 10)
@@ -167,6 +197,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		stats,
 		confChan,
 		interceptors.InterceptorContext{
+			Bundle:                o.bundle,
 			PinnedVersions:        o.pinnedVersions,
 			GoProxyURLs:           o.goProxyURLs,
 			GoProxyUpstreamOrigin: registry.goBaseURL(),
@@ -174,6 +205,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 			// the plain-HTTP mock index instead of the real registries.
 			CargoUpstreamOrigin: registry.cargoBaseURL(),
 			Policy:              o.policy,
+			BreakerOpenPeriod:   o.breakerOpen,
 		},
 		config.Get().Config.Proxy.Registries,
 	)
@@ -200,7 +232,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		confChan: confChan,
 	}
 
-	h.proxy = buildProxy(t, certMgr, registry, interceptorList, h.recordDial, h.recordDecision, o)
+	h.proxy = buildProxy(t, certMgr, registry, interceptorList, h.recordDial, h.recordDecision, h.recordBlock, o)
 
 	caPool := x509.NewCertPool()
 	caPool.AddCert(caCert.X509Cert)
@@ -220,12 +252,14 @@ func New(t *testing.T, opts ...Option) *Harness {
 	return h
 }
 
-func buildProxy(t *testing.T, certMgr certmanager.CertificateManager, registry *Registry, interceptorList []proxy.Interceptor, recordDial func(string), recordDecision func(proxy.NetworkDecision), o options) proxy.ProxyServer {
+func buildProxy(t *testing.T, certMgr certmanager.CertificateManager, registry *Registry, interceptorList []proxy.Interceptor,
+	recordDial func(string), recordDecision func(proxy.NetworkDecision), recordBlock func(proxy.BlockReason, *proxy.BlockContext),
+	o options) proxy.ProxyServer {
 	t.Helper()
 
 	cfg := proxy.DefaultProxyConfig()
 	cfg.CertManager = certMgr
-	cfg.Interceptors = interceptorList
+	cfg.Interceptors = slices.Concat(o.interceptors, interceptorList)
 	if o.noInterceptors {
 		cfg.CertManager = nil
 		cfg.Interceptors = nil
@@ -236,6 +270,8 @@ func buildProxy(t *testing.T, certMgr certmanager.CertificateManager, registry *
 	cfg.NetworkPolicy = o.network
 	cfg.NetworkEnforce = o.networkEnforce
 	cfg.OnNetworkDecision = recordDecision
+	cfg.OnBlock = recordBlock
+	cfg.FailClosed = config.Get().FailClosed()
 	if o.redirectOnlyIP != "" {
 		cfg.AdditionalListenAddrs = []string{net.JoinHostPort(o.redirectOnlyIP, "0")}
 		cfg.RedirectOnlyAddrs = []string{o.redirectOnlyIP}
@@ -254,7 +290,11 @@ func buildProxy(t *testing.T, certMgr certmanager.CertificateManager, registry *
 		if _, port, err := net.SplitHostPort(addr); err == nil && port == "80" || addr == registry.plainAddr() {
 			target = registry.plainAddr()
 		}
-		return (&net.Dialer{}).DialContext(ctx, network, target)
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, target)
+		if err != nil || o.upstreamConn == nil {
+			return conn, err
+		}
+		return o.upstreamConn(conn), nil
 	}
 	// Test-only: the mock's self-signed cert cannot match the real registry SNIs
 	// the proxy presents upstream, so verification is skipped for this in-process
@@ -292,6 +332,11 @@ func (h *Harness) CooldownBlocks() []models.CooldownBlock { return h.stats.GetCo
 
 func (h *Harness) RuleBlocks() []*proxy.BlockContext { return h.stats.GetRuleBlocks() }
 
+func (h *Harness) Unanalyzed() []*packagev1.PackageVersion {
+	packages, _ := h.stats.GetUnanalyzedPackages()
+	return packages
+}
+
 func (h *Harness) CooldownWithheld() []models.CooldownWithheld {
 	return h.stats.GetCooldownWithheld()
 }
@@ -319,6 +364,25 @@ func (h *Harness) Destinations() []proxy.NetworkDecision {
 	h.decisionMu.Lock()
 	defer h.decisionMu.Unlock()
 	return append([]proxy.NetworkDecision(nil), h.decisions...)
+}
+
+// Block is one block that the proxy sent, with its reason.
+type Block struct {
+	Reason  proxy.BlockReason
+	Context *proxy.BlockContext
+}
+
+func (h *Harness) recordBlock(reason proxy.BlockReason, blockCtx *proxy.BlockContext) {
+	h.blockMu.Lock()
+	defer h.blockMu.Unlock()
+	h.blocks = append(h.blocks, Block{Reason: reason, Context: blockCtx})
+}
+
+// Blocks returns every block that the proxy sent, in order.
+func (h *Harness) Blocks() []Block {
+	h.blockMu.Lock()
+	defer h.blockMu.Unlock()
+	return append([]Block(nil), h.blocks...)
 }
 
 func (h *Harness) recordDial(addr string) {
@@ -440,8 +504,10 @@ func readOutcome(resp *http.Response, out RequestOutcome) RequestOutcome {
 	}
 
 	out.StatusCode = resp.StatusCode
-	out.Blocked = resp.StatusCode == http.StatusForbidden
 	out.Body = string(body)
+	// An upstream 503 is not a block, so a 503 counts only with the PMG message.
+	out.Blocked = resp.StatusCode == http.StatusForbidden ||
+		resp.StatusCode == http.StatusServiceUnavailable && strings.Contains(out.Body, ui.NoVerdictRetry)
 	out.Headers = resp.Header.Clone()
 	return out
 }

@@ -3,7 +3,10 @@ package analyzer
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
+	"strings"
+	"time"
 
 	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/malysis/v1/malysisv1grpc"
 	malysisv1pb "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/malysis/v1"
@@ -15,17 +18,28 @@ import (
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/analytics"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
 	communityMalysisHost = "community-api.safedep.io"
 	communityMalysisPort = "443"
+
+	malysisMaxAttempts = 3
+	malysisRetryMargin = 100 * time.Millisecond
+
+	// grpc-go reports an HTTP 429 from a proxy as Unavailable with this message.
+	grpcHTTP429 = "status code received from server: 429"
 )
 
 type MalysisQueryAnalyzerConfig struct {
 	// Cache, when non-nil, enables a persistent read-through verdict cache
 	// applied as a decorator by newMalysisAnalyzer. nil = no caching.
 	Cache MalysisCache
+
+	// RetryWait maps the base wait of a retry to the real wait. Nil adds jitter.
+	RetryWait func(base time.Duration) time.Duration
 }
 
 type malysisQueryAnalyzer struct {
@@ -44,13 +58,15 @@ var _ PackageVersionAnalyzer = &malysisQueryAnalyzer{}
 // NewMalysisQueryAnalyzer creates an unauthenticated analyzer that queries the
 // SafeDep community malware analysis service.
 func NewMalysisQueryAnalyzer(config MalysisQueryAnalyzerConfig) (*malysisQueryAnalyzer, error) {
-	client, err := drygrpc.GrpcClient("pmg-malysis-query",
-		communityMalysisHost, communityMalysisPort, "", http.Header{}, []grpc.DialOption{})
+	conn, err := newReconnectingConn(func() (closableConn, error) {
+		return drygrpc.GrpcClient("pmg-malysis-query",
+			communityMalysisHost, communityMalysisPort, "", http.Header{}, []grpc.DialOption{malysisKeepalive})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gRPC client: %w", err)
 	}
 
-	return NewMalysisQueryAnalyzerWithClient(malysisv1grpc.NewMalwareAnalysisServiceClient(client), config, false)
+	return NewMalysisQueryAnalyzerWithClient(malysisv1grpc.NewMalwareAnalysisServiceClient(conn), config, false)
 }
 
 // NewMalysisQueryAnalyzerWithClient builds an analyzer over a caller-supplied
@@ -78,13 +94,18 @@ func NewMalysisQueryAnalyzerWithClient(client malysisv1grpc.MalwareAnalysisServi
 // malicious package exclusions returned in the response.
 func NewMalysisAuthenticatedQueryAnalyzer(config MalysisQueryAnalyzerConfig,
 	creds *cloud.Credentials) (*malysisQueryAnalyzer, error) {
-	cloudClient, err := cloud.NewDataPlaneClient("pmg-malysis-query", creds)
+	conn, err := newReconnectingConn(func() (closableConn, error) {
+		cloudClient, err := cloud.NewDataPlaneClient("pmg-malysis-query", creds)
+		if err != nil {
+			return nil, err
+		}
+		return cloudClient.Connection(), nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create authenticated gRPC client: %w", err)
 	}
 
-	return NewMalysisQueryAnalyzerWithClient(
-		malysisv1grpc.NewMalwareAnalysisServiceClient(cloudClient.Connection()), config, true)
+	return NewMalysisQueryAnalyzerWithClient(malysisv1grpc.NewMalwareAnalysisServiceClient(conn), config, true)
 }
 
 func (a *malysisQueryAnalyzer) Name() string {
@@ -94,7 +115,7 @@ func (a *malysisQueryAnalyzer) Name() string {
 func (a *malysisQueryAnalyzer) Analyze(ctx context.Context,
 	packageVersion *packagev1.PackageVersion) (*PackageVersionAnalysisResult, error) {
 
-	res, err := a.client.QueryPackageAnalysis(ctx, &malysisv1.QueryPackageAnalysisRequest{
+	res, err := a.query(ctx, &malysisv1.QueryPackageAnalysisRequest{
 		Target: &malysisv1pb.PackageAnalysisTarget{
 			PackageVersion: packageVersion,
 		},
@@ -132,9 +153,7 @@ func (a *malysisQueryAnalyzer) Analyze(ctx context.Context,
 	// A confirmed malicious package is blocked here, unless a tenant exclusion
 	// downgrades it to allow in applyExclusion below.
 	if res.GetVerificationRecord().GetIsMalware() {
-		analysisResult.IsMalware = true
-		analysisResult.IsVerified = true
-		analysisResult.Action = ActionBlock
+		analysisResult.markVerifiedMalware()
 	}
 
 	// Honor tenant-specific exclusion as an opt-in trust signal. This is only
@@ -144,6 +163,71 @@ func (a *malysisQueryAnalyzer) Analyze(ctx context.Context,
 	a.applyExclusion(analysisResult, res)
 
 	return analysisResult, nil
+}
+
+// query retries only in paranoid mode. Default mode allows the package on a
+// failure, so a retry would only add load to an outage.
+func (a *malysisQueryAnalyzer) query(ctx context.Context,
+	req *malysisv1.QueryPackageAnalysisRequest) (*malysisv1.QueryPackageAnalysisResponse, error) {
+	if !config.Get().FailClosed() {
+		return a.client.QueryPackageAnalysis(ctx, req)
+	}
+
+	jitter := a.Config.RetryWait
+	if jitter == nil {
+		jitter = malysisJitter
+	}
+
+	attemptCtx := ctx
+	for attempt := 1; ; attempt++ {
+		res, err := a.client.QueryPackageAnalysis(attemptCtx, req)
+		if err == nil || attempt == malysisMaxAttempts {
+			return res, err
+		}
+
+		base, ok := malysisRetryBase(err, attempt)
+		if !ok {
+			return nil, err
+		}
+		wait := jitter(base)
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait+malysisRetryMargin {
+			return nil, err
+		}
+
+		log.Debugf("Malysis query failed with %s, retrying in %s", status.Code(err), wait)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+		attemptCtx = withoutHedge(ctx)
+	}
+}
+
+// malysisRetryBase gives the wait before the next attempt, or false for an
+// error that a retry cannot fix, such as Internal from a backend bug.
+func malysisRetryBase(err error, attempt int) (time.Duration, bool) {
+	s := status.Convert(err)
+	var base time.Duration
+	switch {
+	case s.Code() == codes.ResourceExhausted,
+		s.Code() == codes.Unavailable && strings.Contains(s.Message(), grpcHTTP429):
+		base = time.Second
+	case s.Code() == codes.Unavailable:
+		base = 200 * time.Millisecond
+	default:
+		return 0, false
+	}
+	for range attempt - 1 {
+		base *= 3
+	}
+	return base, true
+}
+
+func malysisJitter(base time.Duration) time.Duration {
+	return base/2 + rand.N(base)
 }
 
 // dropExclusionUnderCloudPolicy removes the tenant exclusion from the reply
@@ -192,6 +276,19 @@ func (a *malysisQueryAnalyzer) applyExclusion(result *PackageVersionAnalysisResu
 	result.ExclusionID = exclusion.GetExclusionId()
 	result.ExclusionReason = exclusion.GetReason()
 	result.Action = ActionAllow
+}
+
+// NewVerifiedMalwareResult builds a local verdict for the requested package.
+func NewVerifiedMalwareResult(pv *packagev1.PackageVersion, analysisID string) *PackageVersionAnalysisResult {
+	r := &PackageVersionAnalysisResult{PackageVersion: pv, AnalysisID: analysisID, ReferenceURL: malysisReportUrl(analysisID)}
+	r.markVerifiedMalware()
+	return r
+}
+
+func (r *PackageVersionAnalysisResult) markVerifiedMalware() {
+	r.IsMalware = true
+	r.IsVerified = true
+	r.Action = ActionBlock
 }
 
 func malysisReportUrl(analysisId string) string {

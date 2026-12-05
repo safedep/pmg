@@ -145,6 +145,11 @@ func (h *pypiCooldownHandler) parsePEP691Files(body []byte) (map[string]time.Tim
 // stripCooldownFiles removes all file entries for versions within the cooldown window
 // from a PEP 691 JSON body. Returns the modified body, the stripped versions, and the
 // count of versions remaining.
+//
+// remaining counts the versions that the surviving file entries name, not the
+// dated versions, so a strip that leaves installable files is never reported as
+// a definite block. upload-time is optional in the Simple API, and
+// parsePEP691Files treats a file without one as eligible.
 func (h *pypiCooldownHandler) stripCooldownFiles(body []byte, dates map[string]time.Time, cooldownDays int, exemptVersions map[string]bool) ([]byte, []string, int) {
 	tooNew := make(map[string]bool)
 	for version, uploadDate := range dates {
@@ -162,6 +167,8 @@ func (h *pypiCooldownHandler) stripCooldownFiles(body []byte, dates map[string]t
 	if len(tooNew) == 0 {
 		return body, nil, remaining
 	}
+
+	survivors := map[string]bool{}
 
 	var resp map[string]json.RawMessage
 	if err := json.Unmarshal(body, &resp); err != nil {
@@ -188,6 +195,7 @@ func (h *pypiCooldownHandler) stripCooldownFiles(body []byte, dates map[string]t
 		if err := json.Unmarshal(rawFile, &f); err != nil {
 			// Keep files we cannot parse to avoid accidentally dropping valid entries
 			filtered = append(filtered, rawFile)
+			survivors[string(rawFile)] = true
 			continue
 		}
 
@@ -195,13 +203,18 @@ func (h *pypiCooldownHandler) stripCooldownFiles(body []byte, dates map[string]t
 		if err != nil {
 			// unparseable filename — keep it (fail-open)
 			filtered = append(filtered, rawFile)
+			survivors[f.Filename] = true
 			continue
 		}
 		if tooNew[pkgInfo.GetVersion()] {
 			continue // strip
 		}
 		filtered = append(filtered, rawFile)
+		survivors[pkgInfo.GetVersion()] = true
 	}
+	// A kept file that PMG cannot name counts as its own survivor, because pip
+	// can still install from it.
+	remaining = len(survivors)
 
 	updatedFiles, err := json.Marshal(filtered)
 	if err != nil {

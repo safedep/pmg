@@ -1,0 +1,29 @@
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env SAFEDEP_API_KEY=acceptance-key
+env SAFEDEP_TENANT_ID=acceptance.safedep.io
+env SAFEDEP_CLOUD_DATA_ADDR=127.0.0.1:1
+env PMG_CLOUD_ENABLED=true
+mkdir $WORK/home
+
+# The switch defaults off. A cold runner can use the old setup with no fetch.
+exec pmg cloud sync --require-malysis-bundle --timeout 1s
+! exists $WORK/config/malysis-bundle.lastrun
+
+env PMG_CLOUD_MALYSIS_BUNDLE=true
+! exec pmg cloud sync --require-malysis-bundle --timeout 1s
+stderr 'no readable SafeDep Threat Intel bundle'
+exists $WORK/config/malysis-bundle.lastrun
+
+# The doctor check reports how to fetch the missing bundle in each cloud mode.
+exec pmg setup info --json
+stdout '"message": "No readable SafeDep Threat Intel bundle",\s+"fix": "Run pmg cloud sync"'
+env PMG_CLOUD_ENABLED=false
+exec pmg setup info --json
+stdout '"message": "No readable SafeDep Threat Intel bundle",\s+"fix": "Enable cloud.enabled, then run pmg cloud sync"'
+
+-- config/config.yml --
+cloud:
+  policy: false
+  auto_sync:
+    enabled: false

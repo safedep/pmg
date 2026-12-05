@@ -2,6 +2,7 @@ package setup
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/analytics"
+	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/proxyserver"
 	"github.com/safedep/pmg/internal/shim"
@@ -117,7 +119,36 @@ type cloudInfo struct {
 
 	// Policy is the cloud policy that pmg applies. The object is optional, so
 	// the schema version stays.
-	Policy *cloudPolicyInfo `json:"policy,omitempty"`
+	Policy        *cloudPolicyInfo   `json:"policy,omitempty"`
+	MalysisBundle *malysisBundleInfo `json:"malysis_bundle,omitempty"`
+}
+
+type malysisBundleInfo struct {
+	Readable    bool      `json:"readable"`
+	Revision    uint64    `json:"revision,omitempty"`
+	GeneratedAt time.Time `json:"generated_at,omitzero"`
+	problem     string
+}
+
+func readMalysisBundleInfo(cfg *config.RuntimeConfig) *malysisBundleInfo {
+	if !cfg.Config.Cloud.MalysisBundle {
+		return nil
+	}
+	state, err := cloudsync.BundleState(cfg)
+	if err != nil {
+		return &malysisBundleInfo{problem: err.Error()}
+	}
+	if !state.Readable {
+		return &malysisBundleInfo{problem: cloudsync.DescribeBundle(state)}
+	}
+	return &malysisBundleInfo{Readable: true, Revision: state.Revision, GeneratedAt: state.GeneratedAt.UTC()}
+}
+
+func (b *malysisBundleInfo) summary() string {
+	if !b.Readable {
+		return "No readable local bundle"
+	}
+	return fmt.Sprintf("Rev %d · generated %s", b.Revision, b.GeneratedAt.Format(time.RFC3339))
 }
 
 type statusReport struct {
@@ -146,7 +177,7 @@ type doctorReport struct {
 	Summary doctorSummary `json:"summary"`
 }
 
-func buildStatusReport(cfg *config.RuntimeConfig, checks []doctor.CheckResult) statusReport {
+func buildStatusReport(cfg *config.RuntimeConfig, checks []doctor.CheckResult, bundle *malysisBundleInfo) statusReport {
 	h, protected := deriveStatus(checks, cfg.InsecureInstallation)
 
 	return statusReport{
@@ -159,20 +190,21 @@ func buildStatusReport(cfg *config.RuntimeConfig, checks []doctor.CheckResult) s
 		Security:      collectSecurityInfo(cfg),
 		Shell:         collectShellIntegration(checks),
 		Layers:        collectLayers(cfg),
-		Cloud:         collectCloudInfo(cfg),
+		Cloud:         collectCloudInfo(cfg, bundle),
 		Checks:        toStatusChecks(checks),
 	}
 }
 
 func collectInfoReport(cfg *config.RuntimeConfig) statusReport {
-	return buildStatusReport(cfg, runCoreChecks(cfg))
+	bundle := readMalysisBundleInfo(cfg)
+	return buildStatusReport(cfg, runCoreChecks(cfg, bundle), bundle)
 }
 
-func buildDoctorReport(cfg *config.RuntimeConfig, results []doctor.CheckResult) doctorReport {
+func buildDoctorReport(cfg *config.RuntimeConfig, results []doctor.CheckResult, bundle *malysisBundleInfo) doctorReport {
 	passed, off, warnings, failed := countStatuses(results)
 
 	return doctorReport{
-		statusReport: buildStatusReport(cfg, results),
+		statusReport: buildStatusReport(cfg, results, bundle),
 		Summary:      doctorSummary{Passed: passed, Off: off, Warnings: warnings, Failed: failed},
 	}
 }
@@ -311,19 +343,23 @@ func collectSecurityInfo(cfg *config.RuntimeConfig) securityInfo {
 	}
 }
 
-func collectCloudInfo(cfg *config.RuntimeConfig) *cloudInfo {
+func collectCloudInfo(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) *cloudInfo {
 	if !cfg.Config.Cloud.Enabled {
+		if bundle != nil {
+			return &cloudInfo{MalysisBundle: bundle}
+		}
 		return nil
 	}
 
 	return &cloudInfo{
-		Enabled:     true,
-		SyncDB:      cfg.CloudSyncDBPath(),
-		EndpointID:  cfg.Config.Cloud.EndpointID,
-		Credentials: describeCloudCredentials(),
-		AutoSync:    describeAutoSync(cfg.Config.Cloud.AutoSync),
-		LastSync:    describeLastSync(cfg.CloudSyncLastRunPath()),
-		Policy:      collectCloudPolicyInfo(cloudPolicyStatus(cfg)),
+		Enabled:       true,
+		SyncDB:        cfg.CloudSyncDBPath(),
+		EndpointID:    cfg.Config.Cloud.EndpointID,
+		Credentials:   describeCloudCredentials(),
+		AutoSync:      describeAutoSync(cfg.Config.Cloud.AutoSync),
+		LastSync:      describeLastSync(cfg.CloudSyncLastRunPath()),
+		Policy:        collectCloudPolicyInfo(cloudPolicyStatus(cfg)),
+		MalysisBundle: bundle,
 	}
 }
 

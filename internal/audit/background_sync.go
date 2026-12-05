@@ -57,10 +57,10 @@ func EventSyncDue(cfg *config.RuntimeConfig) bool {
 
 // MaybeSpawnBackgroundSync forks a detached `pmg cloud sync-background` child
 // when this process sent an audit event or called RequestBackgroundSync,
-// cloud.enabled is on and one of two paces passed: the event pacing of
-// auto_sync, or the policy pacing of cloud.policy. The policy fetch runs also
-// when auto_sync is off. A child holds the sync lock that the next pmg cloud
-// sync needs, so a command without events starts none.
+// cloud.enabled is on, and an event, policy or bundle sync is due. The policy
+// and bundle fetches run also when auto_sync is off. A child holds the sync
+// lock that the next pmg cloud sync needs, so a command without events starts
+// none.
 // The call returns as soon as `cmd.Start()` finishes (~milliseconds), so it
 // must only be called after audit.Close() has released the parent's SQLite
 // handle on the WAL.
@@ -87,7 +87,7 @@ func MaybeSpawnBackgroundSync(cfg *config.RuntimeConfig) {
 		return
 	}
 
-	if !EventSyncDue(cfg) && !PolicyFetchDue(cfg) {
+	if !EventSyncDue(cfg) && !PolicyFetchDue(cfg) && !BundleFetchDue(cfg) {
 		log.Debugf("No background sync step is due; skipping spawn")
 		return
 	}

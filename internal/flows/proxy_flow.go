@@ -13,6 +13,7 @@ import (
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
+	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/safedep/pmg/internal/localstore"
 	"github.com/safedep/pmg/internal/runerror"
 	"github.com/safedep/pmg/internal/runner"
@@ -213,6 +214,8 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 		}
 	}
 
+	bundle := cloudsync.OpenLocalBundle(cfg)
+	defer cloudsync.CloseLocalBundle(bundle)
 	interceptorList, err := buildProxyFlowInterceptors(
 		malysisAnalyzer,
 		cache,
@@ -221,6 +224,7 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 		ecosystem,
 		cfg,
 		interceptors.InterceptorContext{
+			Bundle:         bundle,
 			PinnedVersions: pinnedVersions,
 			GoProxyURLs:    routing.GoProxyURLs,
 			Policy:         cloudpolicy.Global(),
@@ -334,6 +338,7 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 	reportData.RuleBlockedPackages = statsCollector.GetRuleBlocks()
 	reportData.CooldownBlockedPackages = statsCollector.GetCooldownBlocks()
 	reportData.CooldownWithheldPackages = statsCollector.GetCooldownWithheld()
+	reportData.NoVerdictBlockedPackages, reportData.NoVerdictMore = statsCollector.GetNoVerdictBlocks()
 	outcome := network.finish()
 	reportData.NetworkPolicy = outcome.Report
 	reportData.NetworkRunID = outcome.RunID
@@ -417,6 +422,7 @@ func (f *proxyFlow) createAndStartProxyServer(
 	onNetworkDecision func(proxy.NetworkDecision),
 ) (proxy.ProxyServer, string, error) {
 	proxyConfig := proxy.DefaultProxyConfig()
+	proxyConfig.FailClosed = config.Get().FailClosed()
 	proxyConfig.CertManager = certMgr
 	proxyConfig.Interceptors = interceptorsList
 	presenter := ui.ProxyPresenter{Advisory: config.AdvisoryMessage}

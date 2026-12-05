@@ -718,3 +718,65 @@ func TestPyPICooldown_FileDownloadBypassesCooldown(t *testing.T) {
 	assert.NotEqual(t, proxy.ActionModifyResponse, resp.Action)
 	assert.NotEqual(t, "application/vnd.pypi.simple.v1+json", ctx.Headers.Get("Accept"))
 }
+
+func TestPyPICooldown_UndatedVersionSurvivesStripAndIsNotBlocked(t *testing.T) {
+	now := time.Now()
+	body, err := json.Marshal(map[string]any{
+		"meta": map[string]string{"api-version": "1.1"},
+		"name": "testpkg",
+		"files": []map[string]any{
+			{
+				"filename":    "testpkg-2.0.0.tar.gz",
+				"url":         "https://files.pythonhosted.org/packages/testpkg-2.0.0.tar.gz",
+				"upload-time": now.Add(-1 * 24 * time.Hour).UTC().Format(time.RFC3339Nano),
+				"hashes":      map[string]string{"sha256": "abc"},
+			},
+			{
+				// upload-time is optional in the Simple API. A server that
+				// does not record it omits the key, and parsePEP691Files
+				// treats the version as eligible.
+				"filename": "testpkg-1.0.0.tar.gz",
+				"url":      "https://files.pythonhosted.org/packages/testpkg-1.0.0.tar.gz",
+				"hashes":   map[string]string{"sha256": "def"},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	collector := NewAnalysisStatsCollector()
+	handler := newPypiCooldownHandler(collector)
+	ctx := makeTestRequestContext("https://pypi.org/simple/testpkg/")
+	ctx.Headers.Set("Accept", pypiSimpleAPIContentType)
+
+	resp, err := handler.HandleMetadataRequest(ctx, "testpkg", 5, "")
+	require.NoError(t, err)
+	require.NotNil(t, resp.ResponseModifier)
+
+	_, _, newBody, err := resp.ResponseModifier(200, http.Header{}, body)
+	require.NoError(t, err)
+
+	var result struct {
+		Files []struct {
+			Filename string `json:"filename"`
+		} `json:"files"`
+	}
+	require.NoError(t, json.Unmarshal(newBody, &result))
+	filenames := make([]string, 0, len(result.Files))
+	for _, f := range result.Files {
+		filenames = append(filenames, f.Filename)
+	}
+	// The undated file stays, so pip can still install 1.0.0.
+	require.Equal(t, []string{"testpkg-1.0.0.tar.gz"}, filenames)
+
+	// The strip left an installable file, so this is a withheld hint and not
+	// a definite block.
+	assert.Empty(t, collector.GetCooldownBlocks())
+	assert.Equal(t, 0, collector.GetStats().BlockedCount)
+	assert.Equal(t, 0, collector.GetStats().CooldownBlockedCount)
+
+	withheld := collector.GetCooldownWithheld()
+	require.Len(t, withheld, 1)
+	assert.Equal(t, "testpkg", withheld[0].Name)
+	require.Len(t, withheld[0].Versions, 1)
+	assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
+}

@@ -42,16 +42,9 @@ func newPypiRegistryInterceptor(
 	}
 	execContext.PinnedVersions = normalizedPinned
 	return &PypiRegistryInterceptor{
-		baseRegistryInterceptor: baseRegistryInterceptor{
-			analyzer:         analyzer,
-			cache:            cache,
-			statsCollector:   statsCollector,
-			confirmationChan: confirmationChan,
-			circuitBreaker:   newAnalyzerCircuitBreaker("malysis-analyzer-pypi"),
-			execContext:      execContext,
-		},
-		registryRequestMatcher: registryRequestMatcher{registries: registries},
-		cooldownHandler:        withCooldownPolicy(newPypiCooldownHandler(statsCollector), execContext.Policy),
+		baseRegistryInterceptor: newBaseRegistryInterceptor("malysis-analyzer-pypi", analyzer, cache, statsCollector, confirmationChan, execContext),
+		registryRequestMatcher:  registryRequestMatcher{registries: registries},
+		cooldownHandler:         withCooldownPolicy(newPypiCooldownHandler(statsCollector), execContext.Policy),
 	}
 }
 
@@ -110,9 +103,8 @@ func (i *PypiRegistryInterceptor) handleArtifact(ctx *proxy.RequestContext, _ *r
 
 	result, err := i.analyzePackage(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version)
 	if err != nil {
-		log.Errorf("[%s] Failed to analyze package %s@%s: %v", ctx.RequestID, name, version, err)
-		return &proxy.InterceptorResponse{Action: proxy.ActionAllow}, nil
+		return i.handleUnanalyzed(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version, err), nil
 	}
 
-	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version, result)
+	return i.handleAnalysisResult(ctx, packagev1.Ecosystem_ECOSYSTEM_PYPI, name, version, result.PackageVersionAnalysisResult)
 }

@@ -4,7 +4,8 @@ The PMG GitHub Action installs PMG on a Linux GitHub Actions runner and
 starts the PMG proxy for the job. Package manager commands such as `npm
 install`, `pip install`, or `poetry add` go through the proxy. The proxy
 blocks malicious packages before they run. Analysis errors do not block
-the download. See [analysis failure modes](proxy-mode.md#how-pmg-identifies-a-package).
+the download, unless `paranoid` is `true`. See
+[When the malware analysis fails](proxy-mode.md#when-the-malware-analysis-fails).
 
 ```yaml
 - uses: safedep/pmg@v2
@@ -115,7 +116,7 @@ Use exactly lowercase `true` for `cache`, `sandbox`, and `skip-event-logging`. T
 | `api-key` | SafeDep Cloud API key. Set it with `tenant-id`. Use a secret to hold the value. The action then fetches the cloud policy, and the step fails when no cloud policy applies. | unset (cloud sync disabled) |
 | `tenant-id` | SafeDep Cloud tenant ID. Without `api-key` it selects [OIDC mode](#use-github-oidc-instead-of-an-api-key). | unset |
 | `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set |
-| `paranoid` | `PMG_PARANOID` | `false` |
+| `paranoid` | `PMG_PARANOID`. Blocks suspicious packages, and blocks a package with HTTP 503 when PMG cannot get a malware verdict | `false` |
 | `cooldown-enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` | `true` |
 | `cooldown-days` | `PMG_DEPENDENCY_COOLDOWN_DAYS` | `2` |
 | `proxy-mode` | Removed. Proxy interception cannot be disabled. The values `false`, `0`, and `f`, in any letter case, stop the action. Other values cause a warning and are ignored. | unset |
@@ -144,8 +145,6 @@ The install cache verifies only the cached tarball.
 On a cache hit, it runs the extracted binary without checking or extracting it again.
 Protect that directory on a shared self-hosted runner.
 GitHub-hosted runner tool caches do not persist between jobs.
-Do not set `PMG_CONFIG_DIR` together with `config-file`.
-The staging script uses `${XDG_CONFIG_HOME:-$HOME/.config}/safedep/pmg` regardless of that variable.
 
 ## Outputs
 
@@ -183,7 +182,7 @@ The action fetches the policy before the next step runs, so the first install of
 The fetch takes 25 seconds at most.
 When no cloud policy applies after the fetch, the action step fails.
 When your SafeDep plan does not include the cloud policy, the step prints a warning and does not fail.
-On a self-hosted runner that keeps its policy cache, a failed fetch prints a warning, and the last policy applies.
+Under kernel enforcement on a self-hosted runner, root keeps its policy cache. A failed fetch then prints a warning, and the last policy applies.
 A PMG `version` without `pmg cloud sync --require-policy` does not fail the step.
 The action then runs the full sync and prints a warning only when that sync fails.
 That sync waits up to 30 seconds for the sync lock and then runs for up to 10 seconds.
@@ -227,6 +226,9 @@ steps:
 
 When the job sets `api-key` too, the action uses the API key.
 So both inputs work while you move a workflow from the API key to OIDC.
+An `api-key` that is set from an empty secret selects OIDC mode.
+For example, a reusable workflow gets no secret without `secrets: inherit`.
+To run a job without SafeDep Cloud, remove `tenant-id`.
 
 In OIDC mode the action step:
 
@@ -254,6 +256,7 @@ When the proxy still runs at the end of the job, the post step fails.
 On a persistent self-hosted runner, a proxy that stays alive would serve later jobs under the credential of this job.
 A cancel can stop the action step after the proxy starts and before the action saves the proxy state.
 The post step then cannot find that proxy, and the proxy keeps running, but the post step still revokes the credential.
+When SafeDep Cloud is unavailable, does not answer or reports an internal error, pmg tries the revoke one more time.
 When the revoke fails, the post step prints a warning, and the credential stays valid until it expires.
 
 These cases change the result of the action step:
@@ -261,9 +264,8 @@ These cases change the result of the action step:
 | Case | Result |
 |---|---|
 | The job has no `id-token: write` | The step fails, and the message names `permissions: id-token: write`. |
-| A `pull_request`, `pull_request_review` or `pull_request_review_comment` run from a fork | GitHub gives the run no ID token. The step prints a warning, and PMG runs without SafeDep Cloud. |
-| SafeDep Cloud refuses the exchange, for example no rule matches or the tenant is over its limit | The job summary shows the reason, and PMG runs with its local config. A tenant admin can list denied exchanges with `safedep workload exchange list --denied`. |
-| Any case above where PMG runs without SafeDep Cloud | The action sets `PMG_CLOUD_ENABLED=false` for the proxy and the later steps, also when the runner config or an earlier step turned cloud on. |
+| A `pull_request`, `pull_request_review` or `pull_request_review_comment` run from a fork | GitHub gives the run no ID token. The step prints a warning, and PMG runs without SafeDep Cloud. The action sets `PMG_CLOUD_ENABLED=false` for the proxy and the later steps, also when the runner config or an earlier step turned cloud on. |
+| SafeDep Cloud refuses the exchange, for example no rule matches, the ID token expired or the tenant is over its limit | The step fails, as with a bad API key. The message and the job summary name the tenant and the reason. A tenant admin can list denied exchanges with `safedep workload exchange list --denied`. |
 | SafeDep Cloud is unavailable | pmg tries the exchange one more time with a new ID token. A second failure fails the step. |
 | The `version` input names a PMG release without `pmg cloud workload exchange` | The step fails. A run from a fork warns first, as above. |
 
@@ -286,7 +288,7 @@ trusted_packages:
     config-file: .github/pmg.yml
 ```
 
-The action copies the file to `${XDG_CONFIG_HOME:-$HOME/.config}/safedep/pmg/config.yml`.
+The action copies the file to `$PMG_CONFIG_DIR/config.yml`.
 Server mode does not run `pmg setup install`.
 Under kernel enforcement, the root daemon gets a copy in `$PMG_PROXY_CONFIG_DIR`.
 In server mode, PMG applies the missing template keys in memory.
@@ -308,9 +310,11 @@ At the end of the job, the post step of the action:
    the job sets `api-key` or uses OIDC mode.
 2. Proposes a network profile from the destinations the job reached. See
    [Build the profile from a run](#build-the-profile-from-a-run).
-3. Writes the job summary. The summary shows the verdict, each denied
-   connection, each destination and the proposed profile. Tables stop at 100 rows.
-   The run gets one annotation with the blocked package count.
+3. Writes the job summary. The summary shows the verdict, each blocked
+   package with the reason, each denied connection, each destination and the
+   proposed profile. Tables stop at 100 rows.
+   The run gets one annotation with the blocked package count, and one with
+   the count of packages that paranoid mode blocked with no malware verdict.
    It gets up to 10 individual denial annotations and a remaining count.
    Audit-mode matches appear as warnings.
 4. Fails the job when PMG blocked a package or denied a connection. Set
@@ -404,6 +408,10 @@ describes how enforcement works.
 
 Set `timeout-minutes` on every enforced job. See
 [Runner traffic](#runner-traffic).
+
+A Chromium browser, such as a Playwright test, fails on every HTTPS site
+under enforcement. Turn off its Encrypted ClientHello with a browser policy.
+See [Browsers and Encrypted ClientHello](./persistent-proxy.md#browsers-and-encrypted-clienthello).
 
 Under enforcement the action sets the trust variables that
 [persistent-proxy.md](./persistent-proxy.md#trust) lists. With
@@ -643,13 +651,26 @@ A hung daemon keeps its programs, so the runner cannot reach GitHub and
 stays offline until an operator restarts the daemon. `Restart=on-failure`
 does not restart a hung daemon.
 
-On a persistent runner, the action leaves staged configuration and installed shims.
+On the runner host, the action sets `PMG_CONFIG_DIR` to `$RUNNER_TEMP/pmg/config` and `PMG_STATE_DIR` to `$RUNNER_TEMP/pmg/state`.
+Each runner agent has its own `RUNNER_TEMP`, and the runner empties it after each job.
+Two jobs on one host then do not share the config, the proxy state or the cloud sync queue.
+A proxy or a queue that a crashed job leaves does not affect the next job.
+The action keeps a directory that the workflow sets.
+When the job sets `config-file`, the action uses its own config directory, so the staged file does not change the config of later jobs.
+Under kernel enforcement, the root daemon gets a copy of `config.yml` from `PMG_CONFIG_DIR`, and uses the directories of root.
+The action keeps the proxy state for each job with PMG v0.35.0 or later. An older `version` keeps it in the shared cache directory.
+The `config.yml` and the sandbox profiles, presets and overlays in `~/.config/safedep/pmg` do not apply.
+If the job does not set `config-file` and the action finds these files, it prints a warning.
+Use `config-file` or the [managed config](config.md#globally-managed-configuration).
+The cache directory stays shared.
+
+On a persistent runner, the action leaves installed shims.
 Sandbox preparation also attempts host changes that the post step does not restore.
-Use ephemeral runners or reset configuration and host state for each job.
-Concurrent jobs that share a user can collide on the default proxy state.
-A second enforced daemon on the same cgroup fails to start.
+Use ephemeral runners or reset host state for each job.
+Kernel enforcement allows one enforcing daemon on each host.
+When another job on the host enforces, a step with `enforce: true` fails.
 Other eligible host processes route through the first daemon.
-Run one enforced job at a time on a host. See
+Run one runner agent on each host, or set `enforce: false`. See
 [Kernel enforcement](./persistent-proxy.md#kernel-enforcement-linux).
 
 The enforcing daemon receives no upstream proxy variables from this action.
