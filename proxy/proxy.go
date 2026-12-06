@@ -76,8 +76,9 @@ type ProxyConfig struct {
 	// TLS configuration
 	CertManager certmanager.CertificateManager
 
-	// Interceptors run in this order for each request. A block stops the
-	// interceptors that follow.
+	// Interceptors run in this order for each request. In request handling, a
+	// block stops the interceptors that follow. The CONNECT decision ignores
+	// the response of HandleRequest, so it never stops on a block.
 	Interceptors []Interceptor
 
 	// BlockMessageRenderer composes the response body for blocked requests
