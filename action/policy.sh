@@ -39,7 +39,7 @@ case "$help" in
     printf '%s\n' "$out"
     case "$out" in
       *"does not include the SafeDep Threat Intel bundle"*)
-        printf '%s\n' "::warning::The SafeDep Cloud plan of this tenant does not include the SafeDep Threat Intel bundle. PMG has no local malware verdicts in this job."
+        printf '%s\n' "::warning::The SafeDep Cloud plan of this tenant does not include the SafeDep Threat Intel bundle. PMG cannot get a new bundle in this job."
         ;;
     esac
     [ "$rc" -eq 0 ] || exit "$rc"
