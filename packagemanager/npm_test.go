@@ -265,6 +265,51 @@ func TestNpmParseCommand(t *testing.T) {
 	}
 }
 
+func TestNpmParseCommandAlias(t *testing.T) {
+	cases := []struct {
+		spec     string
+		name     string
+		version  string
+		explicit bool
+	}{
+		{spec: "foo@npm:lodash", name: "lodash"},
+		{spec: "foo@npm:lodash@4.17.21", name: "lodash", version: "4.17.21", explicit: true},
+		{spec: "foo@npm:lodash@^4.17.21", name: "lodash", version: "4.17.21", explicit: true},
+		{spec: "foo@npm:@types/node", name: "@types/node"},
+		{spec: "foo@npm:@types/node@1.2.3", name: "@types/node", version: "1.2.3", explicit: true},
+		{spec: "@scope/foo@npm:lodash@4.17.21", name: "lodash", version: "4.17.21", explicit: true},
+		{spec: "@scope/foo@npm:@types/node@1.2.3", name: "@types/node", version: "1.2.3", explicit: true},
+	}
+
+	pm, err := NewNpmPackageManager(DefaultNpmPackageManagerConfig())
+	require.NoError(t, err)
+
+	executor, err := NewNpmPackageExecutor(DefaultNpxPackageExecutorConfig())
+	require.NoError(t, err)
+
+	for _, tc := range cases {
+		for _, command := range [][]string{{"npm", "install", tc.spec}, {"npx", "--package", tc.spec, "run"}} {
+			t.Run(strings.Join(command, " "), func(t *testing.T) {
+				var parsed *ParsedCommand
+				var err error
+				if command[0] == "npm" {
+					parsed, err = pm.ParseCommand(command)
+				} else {
+					parsed, err = executor.ParseCommand(command)
+				}
+
+				require.NoError(t, err)
+				require.NotEmpty(t, parsed.InstallTargets)
+
+				target := parsed.InstallTargets[0]
+				assert.Equal(t, tc.name, target.PackageVersion.GetPackage().GetName())
+				assert.Equal(t, tc.version, target.PackageVersion.GetVersion())
+				assert.Equal(t, tc.explicit, target.IsExplicitVersion)
+			})
+		}
+	}
+}
+
 func TestYarnParseCommand(t *testing.T) {
 	cases := []struct {
 		name    string

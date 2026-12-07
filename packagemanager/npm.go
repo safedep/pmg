@@ -485,6 +485,13 @@ func npmParsePackageInfo(input string) (packageName, version string, err error) 
 	}
 
 	input = strings.TrimSpace(input)
+
+	// An alias (e.g. foo@npm:lodash@4.17.21) installs the package after "npm:",
+	// so that package is the target.
+	if _, target, isAlias := strings.Cut(input, "@npm:"); isAlias && target != "" {
+		return npmParsePackageInfo(target)
+	}
+
 	if strings.HasPrefix(input, "@") {
 		// Scoped package (e.g. @types/node or @types/node@1.0.0)
 		lastAtIndex := strings.LastIndex(input, "@")
