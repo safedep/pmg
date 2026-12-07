@@ -189,21 +189,23 @@ func TestMatchDeniedCreate(t *testing.T) {
 	}
 
 	tests := []struct {
-		name string
-		path string
-		want bool
+		name       string
+		path       string
+		wantDenied bool
+		wantExists bool
 	}{
-		{"existing project root above an exception", project, false},
-		{"existing parent of an exception", web, false},
-		{"missing parent of an exception", filepath.Join(project, "missing", "dir"), true},
-		{"existing denied directory", hooks, false},
-		{"missing path under a denied directory", filepath.Join(hooks, "pre-commit"), true},
-		{"unrelated path", filepath.Join(project, "node_modules"), false},
+		{"existing project root above an exception", project, true, true},
+		{"existing parent of an exception", web, true, true},
+		{"missing parent of an exception", filepath.Join(project, "missing", "dir"), true, false},
+		{"existing denied directory", hooks, true, true},
+		{"missing path under a denied directory", filepath.Join(hooks, "pre-commit"), true, false},
+		{"unrelated path", filepath.Join(project, "node_modules"), false, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, denied := matchDeniedCreate(tc.path, deny)
-			assert.Equal(t, tc.want, denied)
+			_, denied, exists := matchDeniedCreate(tc.path, deny)
+			assert.Equal(t, tc.wantDenied, denied)
+			assert.Equal(t, tc.wantExists, exists)
 		})
 	}
 }

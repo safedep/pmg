@@ -315,19 +315,19 @@ func matchDeniedWriteTarget(path string, includeAncestors bool, denyPaths []deny
 	return denyPathEntry{}, false
 }
 
-// matchDeniedCreate returns the entry that forbids creating path. A create
-// on a path that exists fails with EEXIST and changes nothing, so the kernel
-// answers it. npm creates each parent of the project with a recursive mkdir,
-// and a parent of a credential exception must not fail with EACCES.
-func matchDeniedCreate(path string, denyPaths []denyPathEntry) (denyPathEntry, bool) {
-	entry, denied := matchDeniedWriteTarget(path, false, denyPaths)
+// matchDeniedCreate returns the entry that forbids creating path. exists
+// reports that the denied path is present. The supervisor then answers
+// EEXIST and the kernel never runs the create, so a removal outside the
+// sandbox cannot turn it into a real create. npm creates each parent of the
+// project with a recursive mkdir, and a parent of a credential exception
+// must not fail with EACCES.
+func matchDeniedCreate(path string, denyPaths []denyPathEntry) (entry denyPathEntry, denied, exists bool) {
+	entry, denied = matchDeniedWriteTarget(path, false, denyPaths)
 	if !denied {
-		return entry, false
+		return entry, false, false
 	}
-	if _, err := os.Lstat(path); err == nil {
-		return denyPathEntry{}, false
-	}
-	return entry, true
+	_, err := os.Lstat(path)
+	return entry, true, err == nil
 }
 
 // matchDeniedMoveSource returns the entry that forbids moving or linking
@@ -464,6 +464,7 @@ func (s *seccompSupervisor) handlePathOp(notif *seccompNotification, phase *secc
 		entry  denyPathEntry
 		target = src
 		denied bool
+		exists bool
 	)
 	switch op.kind {
 	case pathOpOpen:
@@ -473,7 +474,7 @@ func (s *seccompSupervisor) handlePathOp(notif *seccompNotification, phase *secc
 	case pathOpRemove:
 		entry, denied = matchDeniedWriteTarget(src, false, phase.denyPaths)
 	case pathOpCreate:
-		entry, denied = matchDeniedCreate(src, phase.denyPaths)
+		entry, denied, exists = matchDeniedCreate(src, phase.denyPaths)
 	case pathOpSymlink:
 		// A symlink at an ancestor of a protected path redirects the subtree.
 		entry, denied = matchDeniedWriteTarget(src, true, phase.denyPaths)
@@ -500,6 +501,11 @@ func (s *seccompSupervisor) handlePathOp(notif *seccompNotification, phase *secc
 	if !denied {
 		traceSeccompDecision("allow %s pid=%d path=%s", op.name, notif.PID, src)
 		s.continueSyscall(notif.ID)
+		return
+	}
+	if exists {
+		traceSeccompDecision("exists %s pid=%d path=%s", op.name, notif.PID, src)
+		s.failExists(notif.ID)
 		return
 	}
 

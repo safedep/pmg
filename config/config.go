@@ -2,6 +2,7 @@ package config
 
 import (
 	"cmp"
+	"strings"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -660,9 +661,17 @@ func (r *RuntimeConfig) IgnoredConfigError() error {
 }
 
 // ConfigWarning returns the text that tells the user why PMG ignores the
-// active config file, managed or per-user, or "" when PMG loaded it.
+// managed config, the per-user config or both, or "" when PMG loaded them.
+// PMG ignores both when it does not trust the managed config and the
+// per-user config does not load.
 func (r *RuntimeConfig) ConfigWarning() string {
-	return configErrorWarning(cmp.Or(r.managedConfigErr, r.ignoredConfigErr))
+	var warnings []string
+	for _, err := range []error{r.managedConfigErr, r.ignoredConfigErr} {
+		if warning := configErrorWarning(err); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	return strings.Join(warnings, "\n")
 }
 
 func configErrorWarning(err error) string {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -473,6 +474,10 @@ func TestIgnoredConfigFile(t *testing.T) {
 	require.Error(t, Get().IgnoredConfigError())
 	assert.Contains(t, Get().ConfigWarning(), "Cannot load the config file")
 	assert.Nil(t, Get().ManagedConfigError())
+
+	Get().managedConfigErr = errors.New("untrusted managed config")
+	assert.Contains(t, Get().ConfigWarning(), "untrusted managed config")
+	assert.Contains(t, Get().ConfigWarning(), "Cannot load the config file")
 
 	require.NoError(t, os.WriteFile(path, []byte("paranoid: true\n"), 0o644))
 	initConfig()
