@@ -68,6 +68,7 @@ func TestProxyFlow_InterceptorError(t *testing.T) {
 				assert.Contains(t, r.Body, "PMG could not check this request")
 				assert.False(t, h.Registry.Requested("registry.npmjs.org", tarballPath))
 				assert.Equal(t, []Block{{Reason: proxy.BlockReasonNoVerdict}}, h.Blocks())
+				assert.Empty(t, h.Analyzer.Calls(), "the failing interceptor is first and stops the request")
 				require.Len(t, events, 1)
 				assert.Nil(t, events[0].PackageVersion)
 				assert.ErrorContains(t, events[0].Error, "interceptor failing: rule store unavailable")

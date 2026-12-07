@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"os"
+	"sync"
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/policy/match"
 	"github.com/safedep/pmg/analyzer"
@@ -17,6 +22,7 @@ import (
 	"github.com/safedep/pmg/proxy"
 	gobreaker "github.com/sony/gobreaker/v2"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -25,18 +31,25 @@ import (
 // It contains ecosystem-agnostic methods that can be reused by specific registry implementations
 type baseRegistryInterceptor struct {
 	analyzer         analyzer.PackageVersionAnalyzer
-	cache            AnalysisCache
 	statsCollector   *AnalysisStatsCollector
 	confirmationChan chan *ConfirmationRequest
 	circuitBreaker   *gobreaker.CircuitBreaker[*analyzer.PackageVersionAnalysisResult]
 	execContext      InterceptorContext
 
-	// inflight collapses concurrent analyses of the same package version into a
-	// single upstream call. During a large install the same transitive
-	// dependency is frequently requested across several connections at once.
-	// Without de-duplication each would issue its own gRPC call to the external
-	// analysis service, amplifying load and latency (head-of-line blocking).
-	inflight singleflight.Group
+	snapshotMu sync.Mutex
+	snapshot   *analysisSnapshot
+}
+
+func newBaseRegistryInterceptor(name string, a analyzer.PackageVersionAnalyzer, cache AnalysisCache,
+	stats *AnalysisStatsCollector, confirmations chan *ConfirmationRequest, ctx InterceptorContext) baseRegistryInterceptor {
+	return baseRegistryInterceptor{
+		analyzer:         a,
+		snapshot:         &analysisSnapshot{cache: cache},
+		statsCollector:   stats,
+		confirmationChan: confirmations,
+		circuitBreaker:   newAnalyzerCircuitBreaker(name, ctx.BreakerOpenPeriod),
+		execContext:      ctx,
+	}
 }
 
 const (
@@ -68,9 +81,10 @@ func newAnalyzerCircuitBreaker(name string, openPeriod time.Duration) *gobreaker
 
 func newAnalyzerCircuitBreakerWithTimeout(name string, cooldown time.Duration) *gobreaker.CircuitBreaker[*analyzer.PackageVersionAnalysisResult] {
 	return gobreaker.NewCircuitBreaker[*analyzer.PackageVersionAnalysisResult](gobreaker.Settings{
-		Name:        name,
-		MaxRequests: 1,
-		Timeout:     cooldown,
+		Name:         name,
+		MaxRequests:  1,
+		Timeout:      cooldown,
+		IsSuccessful: analyzerTransportOK,
 		ReadyToTrip: func(counts gobreaker.Counts) bool {
 			return counts.ConsecutiveFailures >= 3
 		},
@@ -78,6 +92,30 @@ func newAnalyzerCircuitBreakerWithTimeout(name string, cooldown time.Duration) *
 			log.Infof("Circuit breaker %s: %s -> %s", name, from, to)
 		},
 	})
+}
+
+// An RPC error can show that the service answered even when it gave no verdict.
+func analyzerTransportOK(err error) bool {
+	if s, ok := status.FromError(err); ok {
+		switch s.Code() {
+		case codes.Unavailable, codes.DeadlineExceeded:
+			return false
+		case codes.Canceled:
+			return !errors.Is(err, grpc.ErrClientConnClosing) //nolint:staticcheck // gRPC also uses Canceled when the connection closes.
+		default:
+			return true
+		}
+	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) {
+		return false
+	}
+	var opErr *net.OpError
+	return !errors.As(err, &opErr)
 }
 
 func (b *baseRegistryInterceptor) policy() *cloudpolicy.Policy {
@@ -200,6 +238,36 @@ func (b *baseRegistryInterceptor) fastAllow(
 	return nil, false
 }
 
+// Each active bundle owns one set of RPC answers and in-flight requests.
+// Requests that finish after a swap can only write to their original set.
+type analysisSnapshot struct {
+	generation malysisbundle.CacheToken
+	cache      AnalysisCache
+	inflight   singleflight.Group
+}
+
+func (b *baseRegistryInterceptor) snapshotFor(generation malysisbundle.CacheToken) *analysisSnapshot {
+	if b.execContext.Bundle == nil {
+		return b.snapshot
+	}
+	b.snapshotMu.Lock()
+	defer b.snapshotMu.Unlock()
+	if b.snapshot.generation == generation {
+		return b.snapshot
+	}
+	next := &analysisSnapshot{generation: generation, cache: NewInMemoryAnalysisCache()}
+	if b.execContext.Bundle.State().Generation == generation {
+		b.snapshot = next
+	}
+	return next
+}
+
+type packageAnalysis struct {
+	*analyzer.PackageVersionAnalysisResult
+	generation       malysisbundle.CacheToken
+	bundleReadFailed bool
+}
+
 // analyzePackage analyzes a package using the configured analyzer with caching
 // This method is ecosystem-agnostic and can be used by any registry interceptor
 func (b *baseRegistryInterceptor) analyzePackage(
@@ -207,7 +275,7 @@ func (b *baseRegistryInterceptor) analyzePackage(
 	ecosystem packagev1.Ecosystem,
 	packageName string,
 	packageVersion string,
-) (*analyzer.PackageVersionAnalysisResult, error) {
+) (packageAnalysis, error) {
 	pkgVersion := &packagev1.PackageVersion{
 		Package: &packagev1.Package{
 			Ecosystem: ecosystem,
@@ -216,18 +284,40 @@ func (b *baseRegistryInterceptor) analyzePackage(
 		Version: packageVersion,
 	}
 
-	if cached, ok := b.cache.Get(ecosystem.String(), packageName, packageVersion); ok {
+	var decision packageAnalysis
+	if store := b.execContext.Bundle; store != nil {
+		lookup, err := store.Lookup(pkgVersion)
+		decision.generation = lookup.Generation
+		switch {
+		case err != nil && (lookup.Readable || !errors.Is(err, malysisbundle.ErrNoFile)):
+			log.Warnf("Cannot read the Threat Intel bundle for %s@%s: %v", packageName, packageVersion, err)
+			decision.bundleReadFailed = true
+		case lookup.Found:
+			decision.PackageVersionAnalysisResult = analyzer.NewVerifiedMalwareResult(pkgVersion, lookup.AnalysisID.String())
+			return decision, nil
+		}
+	}
+	snapshot := b.snapshotFor(decision.generation)
+	result, err := b.queryPackage(ctx, pkgVersion, snapshot)
+	decision.PackageVersionAnalysisResult = result
+	return decision, err
+}
+
+func (b *baseRegistryInterceptor) queryPackage(ctx *proxy.RequestContext, pkgVersion *packagev1.PackageVersion, snapshot *analysisSnapshot) (*analyzer.PackageVersionAnalysisResult, error) {
+	ecosystem := pkgVersion.GetPackage().GetEcosystem().String()
+	packageName, packageVersion := pkgVersion.GetPackage().GetName(), pkgVersion.GetVersion()
+	if cached, ok := snapshot.cache.Get(ecosystem, packageName, packageVersion); ok {
 		log.Debugf("[%s] Using cached analysis result for %s@%s", ctx.RequestID, packageName, packageVersion)
 		return cached, nil
 	}
 
 	log.Debugf("[%s] Analyzing package %s@%s", ctx.RequestID, packageName, packageVersion)
 
-	key := ecosystem.String() + ":" + packageName + ":" + packageVersion
-	resultAny, err, _ := b.inflight.Do(key, func() (interface{}, error) {
+	key := ecosystem + ":" + packageName + ":" + packageVersion
+	resultAny, err, _ := snapshot.inflight.Do(key, func() (interface{}, error) {
 		// Re-check the cache: a previous in-flight analysis for this key may
 		// have populated it after our own cache miss above.
-		if cached, ok := b.cache.Get(ecosystem.String(), packageName, packageVersion); ok {
+		if cached, ok := snapshot.cache.Get(ecosystem, packageName, packageVersion); ok {
 			return cached, nil
 		}
 
@@ -255,7 +345,10 @@ func (b *baseRegistryInterceptor) analyzePackage(
 			return nil, err
 		}
 
-		b.cache.Set(ecosystem.String(), packageName, packageVersion, result)
+		if result == nil {
+			return nil, errors.New("analyzer returned no result")
+		}
+		snapshot.cache.Set(ecosystem, packageName, packageVersion, result)
 		return result, nil
 	})
 	if err != nil {

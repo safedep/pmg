@@ -71,6 +71,20 @@ checksum:
   extra_files:
     - glob: dist/pmg_Windows_x86_64.msi
 
+# A keyless Sigstore signature of checksums.txt from the identity of the
+# release workflow. checksums.txt lists each archive and the MSI, so the bundle
+# covers them all. goreleaser signs before it creates the release, and it
+# uploads the bundle while the release is a draft. An immutable release
+# accepts no asset after it is published. cosign 3 writes only the bundle. It
+# ignores --output-signature and --output-certificate, and it fails when
+# --bundle is not set.
+signs:
+  - id: checksum
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--yes", "--bundle=${signature}", "${artifact}"]
+
 universal_binaries:
   - replace: true
 

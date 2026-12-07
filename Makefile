@@ -22,7 +22,7 @@ endif
 
 BIN := $(BIN_DIR)/pmg$(BINARY_EXT)
 GITCOMMIT := $(shell git rev-parse HEAD)
-VERSION := "$(shell git describe --tags --abbrev=0)-$(shell git rev-parse --short HEAD)"
+VERSION := "$(shell git describe --tags --abbrev=0)+$(shell git rev-parse --short HEAD)"
 
 GO_CFLAGS=-X 'github.com/safedep/pmg/internal/version.Commit=$(GITCOMMIT)' -X 'github.com/safedep/pmg/internal/version.Version=$(VERSION)'
 GO_LDFLAGS=-ldflags "-w $(GO_CFLAGS)"

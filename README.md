@@ -431,3 +431,10 @@ PMG collects anonymous usage data. To disable, either:
 
 - Set `disable_telemetry: true` in your PMG config file, or
 - Export `PMG_DISABLE_TELEMETRY=true`.
+
+## Update Check
+
+PMG checks for a new release from time to time, unless it runs in managed mode. To disable, either:
+
+- Set `disable_update_check: true` in your PMG config file, or
+- Export `PMG_DISABLE_UPDATE_CHECK=true`.

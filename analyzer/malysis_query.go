@@ -153,9 +153,7 @@ func (a *malysisQueryAnalyzer) Analyze(ctx context.Context,
 	// A confirmed malicious package is blocked here, unless a tenant exclusion
 	// downgrades it to allow in applyExclusion below.
 	if res.GetVerificationRecord().GetIsMalware() {
-		analysisResult.IsMalware = true
-		analysisResult.IsVerified = true
-		analysisResult.Action = ActionBlock
+		analysisResult.markVerifiedMalware()
 	}
 
 	// Honor tenant-specific exclusion as an opt-in trust signal. This is only
@@ -278,6 +276,19 @@ func (a *malysisQueryAnalyzer) applyExclusion(result *PackageVersionAnalysisResu
 	result.ExclusionID = exclusion.GetExclusionId()
 	result.ExclusionReason = exclusion.GetReason()
 	result.Action = ActionAllow
+}
+
+// NewVerifiedMalwareResult builds a local verdict for the requested package.
+func NewVerifiedMalwareResult(pv *packagev1.PackageVersion, analysisID string) *PackageVersionAnalysisResult {
+	r := &PackageVersionAnalysisResult{PackageVersion: pv, AnalysisID: analysisID, ReferenceURL: malysisReportUrl(analysisID)}
+	r.markVerifiedMalware()
+	return r
+}
+
+func (r *PackageVersionAnalysisResult) markVerifiedMalware() {
+	r.IsMalware = true
+	r.IsVerified = true
+	r.Action = ActionBlock
 }
 
 func malysisReportUrl(analysisId string) string {

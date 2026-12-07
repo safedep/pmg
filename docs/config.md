@@ -45,7 +45,7 @@ This can disable configured sandbox or paranoid protection.
 The fallback is not the config template.
 It trusts no package and has no sandbox policies.
 It also ignores most `PMG_*` overrides.
-`PMG_INSECURE_INSTALLATION` and `PMG_DISABLE_TELEMETRY` still apply.
+`PMG_INSECURE_INSTALLATION`, `PMG_DISABLE_TELEMETRY` and `PMG_DISABLE_UPDATE_CHECK` still apply.
 [Lockdown](#lockdown) blocks `PMG_INSECURE_INSTALLATION` in all cases.
 `pmg config get` prints each key that the file sets. This includes a misspelled key.
 After an edit, run it with the key name from the config template and check the value.
@@ -187,6 +187,7 @@ A decode failure can trigger the whole-file fallback described above.
 | `sandbox.enabled`             | `PMG_SANDBOX_ENABLED`             |
 | `dependency_cooldown.enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` |
 | `cloud.enabled`               | `PMG_CLOUD_ENABLED`               |
+| `disable_update_check`        | `PMG_DISABLE_UPDATE_CHECK`        |
 
 A variable for a list key replaces the whole list. The `--enforce-*` flags of `pmg proxy start`
 add to a list instead. See [persistent-proxy.md](persistent-proxy.md#policy-from-the-command-line).

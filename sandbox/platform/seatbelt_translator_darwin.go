@@ -157,34 +157,43 @@ func globDoubleStarAutoAllowParentDirIfNeeded(sb *strings.Builder, pattern strin
 }
 
 func writeSeatbeltDenyRule(sb *strings.Builder, operation, matcher, value, message string) {
-	sb.WriteString("(deny ")
-	sb.WriteString(operation)
-	sb.WriteString("* (")
-	sb.WriteString(matcher)
+	filter := fmt.Sprintf(`(%s "%s")`, matcher, value)
 	if matcher == "regex" {
-		sb.WriteString(" #\"")
-	} else {
-		sb.WriteString(" \"")
+		filter = fmt.Sprintf(`(regex #"%s")`, value)
 	}
-	sb.WriteString(value)
-	sb.WriteString("\") (with message \"")
-	sb.WriteString(message)
-	sb.WriteString("\"))\n")
+	writeSeatbeltFilteredDeny(sb, operation+"*", filter, message)
 }
 
-// seatbeltPinRules returns file-write-unlink denies for the paths that hold
-// a deny target. Seatbelt checks a rename against its source and its
-// destination only, so a denied file moves along with its parent, and a
-// prepared tree can be renamed into the parent's place. Every directory
-// above a target is pinned with a literal deny, and a target is pinned as a
-// subpath so a read-denied file cannot be moved to a name the deny does not
-// cover. Only a path at or below an allow_write base can be renamed at all,
-// so only those are pinned, which keeps the rules free of machine-specific
-// directories above the project. A "**/" pattern matches by name at any
-// depth, so a move cannot take a file out from under it, and it needs no
-// pin. The rules name directories only, so a package manager that renames
-// files inside node_modules is not affected.
-func seatbeltPinRules(denyPaths, writeBases []string, logTag string) []string {
+func writeSeatbeltFilteredDeny(sb *strings.Builder, operation, filter, message string) {
+	sb.WriteString(fmt.Sprintf("(deny %s %s (with message %q))\n", operation, filter, message))
+}
+
+func (t *seatbeltPolicyTranslator) writeMandatoryGlobDeny(sb *strings.Builder, operation, pattern string, allows []string) ([]string, error) {
+	regex := util.GlobToRegex(pattern)
+	exceptions, err := credentialGlobExceptions(pattern, allows)
+	if err != nil {
+		return nil, err
+	}
+	filter := fmt.Sprintf(`(regex #"%s")`, regex)
+	if len(exceptions) > 0 {
+		// A separate write override can suppress the matching mandatory write deny.
+		writeSeatbeltFilteredDeny(sb, "file-write-unlink", filter, seatbeltLogMessage(t.logTag, "file-write-unlink", pattern))
+		filters := []string{filter}
+		for _, path := range exceptions {
+			filters = append(filters, fmt.Sprintf(`(require-not (literal %q))`, path))
+		}
+		filter = "(require-all " + strings.Join(filters, " ") + ")"
+	}
+	writeSeatbeltFilteredDeny(sb, operation+"*", filter, seatbeltLogMessage(t.logTag, operation, pattern))
+	return exceptions, nil
+}
+
+// Seatbelt checks a rename at its two endpoints. Pin ordinary deny targets
+// inside writable bases and each directory that holds them. A "**/" deny
+// follows the name at any depth, but a literal exception depends on its
+// entire path. Protect its ancestors even when a glob or an alias grants
+// write access. A create deny also reserves a missing ancestor.
+func seatbeltPinRules(denyPaths, exceptions, writeBases []string, logTag string) []string {
 	rules := []string{}
 	seen := make(map[string]bool)
 	writable := func(path string) bool {
@@ -195,11 +204,8 @@ func seatbeltPinRules(denyPaths, writeBases []string, logTag string) []string {
 		}
 		return false
 	}
-	add := func(clause, target string) {
-		if !writable(target) {
-			return
-		}
-		rule := fmt.Sprintf("(deny file-write-unlink (%s) (with message \"%s\"))", clause, seatbeltLogMessage(logTag, "file-write-unlink", target))
+	add := func(operation, clause, target string) {
+		rule := fmt.Sprintf("(deny %s (%s) (with message %q))", operation, clause, seatbeltLogMessage(logTag, operation, target))
 		if seen[rule] {
 			return
 		}
@@ -207,27 +213,40 @@ func seatbeltPinRules(denyPaths, writeBases []string, logTag string) []string {
 		rules = append(rules, rule)
 	}
 
+	pinAncestors := func(path string, reserve bool) {
+		for _, dir := range getAncestorDirectories(path) {
+			literal := fmt.Sprintf(`literal %q`, dir)
+			if reserve || writable(dir) {
+				add("file-write-unlink", literal, dir)
+			}
+			if reserve {
+				add("file-write-create", literal, dir)
+			}
+		}
+	}
+
 	for _, pattern := range denyPaths {
 		if strings.HasPrefix(pattern, "**/") {
 			continue
 		}
 		base := extractBaseDir(pattern)
-		if !filepath.IsAbs(base) {
+		if !filepath.IsAbs(base) || !writable(base) {
 			continue
 		}
 
 		switch {
 		case !util.ContainsGlob(pattern):
-			add(fmt.Sprintf("subpath \"%s\"", pattern), pattern)
+			add("file-write-unlink", fmt.Sprintf("subpath \"%s\"", pattern), pattern)
 		case strings.HasSuffix(pattern, "/**"):
-			add(fmt.Sprintf("subpath \"%s\"", base), base)
+			add("file-write-unlink", fmt.Sprintf("subpath \"%s\"", base), base)
 		default:
-			add(fmt.Sprintf("regex #\"%s\"", util.GlobToRegex(pattern)), base)
-			add(fmt.Sprintf("literal \"%s\"", base), base)
+			add("file-write-unlink", fmt.Sprintf("regex #\"%s\"", util.GlobToRegex(pattern)), base)
+			add("file-write-unlink", fmt.Sprintf("literal \"%s\"", base), base)
 		}
-		for _, dir := range getAncestorDirectories(base) {
-			add(fmt.Sprintf("literal \"%s\"", dir), dir)
-		}
+		pinAncestors(base, false)
+	}
+	for _, path := range exceptions {
+		pinAncestors(path, true)
 	}
 
 	return rules
@@ -589,6 +608,7 @@ func (t *seatbeltPolicyTranslator) translateFilesystem(policy *sandbox.SandboxPo
 
 	sb.WriteString("\n")
 
+	var exceptions []string
 	if t.enableDangerousFileBlocking {
 		sb.WriteString(";; Mandatory security denies (credentials, git hooks, etc.)\n")
 		mandatoryResult, err := mandatoryDenies(policy)
@@ -603,8 +623,11 @@ func (t *seatbeltPolicyTranslator) translateFilesystem(policy *sandbox.SandboxPo
 			}
 
 			if util.ContainsGlob(expanded) {
-				regexPattern := util.GlobToRegex(expanded)
-				writeSeatbeltDenyRule(sb, "file-write", "regex", regexPattern, seatbeltLogMessage(t.logTag, "file-write", expanded))
+				paths, err := t.writeMandatoryGlobDeny(sb, "file-write", expanded, mandatoryResult.expandedAllowWrite)
+				if err != nil {
+					return err
+				}
+				exceptions = append(exceptions, paths...)
 			} else {
 				writeSeatbeltDenyRule(sb, "file-write", "subpath", expanded, seatbeltLogMessage(t.logTag, "file-write", expanded))
 			}
@@ -618,8 +641,11 @@ func (t *seatbeltPolicyTranslator) translateFilesystem(policy *sandbox.SandboxPo
 			}
 
 			if util.ContainsGlob(expanded) {
-				regexPattern := util.GlobToRegex(expanded)
-				writeSeatbeltDenyRule(sb, "file-read", "regex", regexPattern, seatbeltLogMessage(t.logTag, "file-read", expanded))
+				paths, err := t.writeMandatoryGlobDeny(sb, "file-read", expanded, mandatoryResult.expandedAllowRead)
+				if err != nil {
+					return err
+				}
+				exceptions = append(exceptions, paths...)
 			} else {
 				writeSeatbeltDenyRule(sb, "file-read", "subpath", expanded, seatbeltLogMessage(t.logTag, "file-read", expanded))
 			}
@@ -630,8 +656,8 @@ func (t *seatbeltPolicyTranslator) translateFilesystem(policy *sandbox.SandboxPo
 	}
 
 	pinned := append(append([]string{}, expandedDenyRead...), expandedDenyWrite...)
-	if pins := seatbeltPinRules(pinned, writeBases, t.logTag); len(pins) > 0 {
-		sb.WriteString(";; Pin the paths that hold a deny target against a move\n")
+	if pins := seatbeltPinRules(pinned, exceptions, writeBases, t.logTag); len(pins) > 0 {
+		sb.WriteString(";; Pin the paths that hold a deny target or a credential exception\n")
 		for _, rule := range pins {
 			sb.WriteString(rule + "\n")
 		}

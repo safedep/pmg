@@ -76,7 +76,9 @@ type ProxyConfig struct {
 	// TLS configuration
 	CertManager certmanager.CertificateManager
 
-	// Interceptors
+	// Interceptors run in this order for each request. In request handling, a
+	// block stops the interceptors that follow. The CONNECT decision ignores
+	// the response of HandleRequest, so it never stops on a block.
 	Interceptors []Interceptor
 
 	// BlockMessageRenderer composes the response body for blocked requests
@@ -198,8 +200,15 @@ type proxyServer struct {
 	additionalListeners []net.Listener
 	ownAddrs            []netip.AddrPort
 	redirectOnly        map[netip.Addr]struct{}
-	interceptors        map[string]Interceptor
+	interceptors        []registeredInterceptor
 	mu                  sync.RWMutex
+}
+
+// registeredInterceptor keeps the name that Name returned at registration,
+// because a later call to Name can return a different value.
+type registeredInterceptor struct {
+	name        string
+	interceptor Interceptor
 }
 
 var errDialSelf = errors.New("the proxy refuses to connect to its own listener")
@@ -300,8 +309,7 @@ func NewProxyServer(config *ProxyConfig) (ProxyServer, error) {
 	}
 
 	ps := &proxyServer{
-		config:       config,
-		interceptors: make(map[string]Interceptor),
+		config: config,
 	}
 
 	proxy := goproxy.NewProxyHttpServer()
@@ -523,12 +531,13 @@ func (ps *proxyServer) AddInterceptor(interceptor Interceptor) error {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	if _, ok := ps.interceptors[interceptor.Name()]; ok {
-		return fmt.Errorf("interceptor %s already registered", interceptor.Name())
+	name := interceptor.Name()
+	if slices.ContainsFunc(ps.interceptors, func(r registeredInterceptor) bool { return r.name == name }) {
+		return fmt.Errorf("interceptor %s already registered", name)
 	}
 
-	ps.interceptors[interceptor.Name()] = interceptor
-	log.Debugf("Registered interceptor: %s", interceptor.Name())
+	ps.interceptors = append(ps.interceptors, registeredInterceptor{name: name, interceptor: interceptor})
+	log.Debugf("Registered interceptor: %s", name)
 
 	return nil
 }
@@ -537,7 +546,7 @@ func (ps *proxyServer) RemoveInterceptor(name string) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	delete(ps.interceptors, name)
+	ps.interceptors = slices.DeleteFunc(ps.interceptors, func(r registeredInterceptor) bool { return r.name == name })
 	log.Debugf("Removed interceptor: %s", name)
 }
 
@@ -588,7 +597,8 @@ func (ps *proxyServer) shouldMITM(host, via string, orig Origin) bool {
 	defer ps.mu.RUnlock()
 
 	shouldMITM := false
-	for _, interceptor := range ps.interceptors {
+	for _, registered := range ps.interceptors {
+		interceptor := registered.interceptor
 		if !interceptor.ShouldIntercept(reqCtx) {
 			continue
 		}
@@ -715,7 +725,8 @@ func (ps *proxyServer) registerHandlers() {
 		ps.mu.RLock()
 		defer ps.mu.RUnlock()
 
-		for _, interceptor := range ps.interceptors {
+		for _, registered := range ps.interceptors {
+			interceptor := registered.interceptor
 			if !interceptor.ShouldIntercept(reqCtx) {
 				continue
 			}

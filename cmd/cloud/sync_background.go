@@ -33,15 +33,19 @@ func runSyncBackground(cmd *cobra.Command, args []string) error {
 	}
 
 	res, err := cloudsync.Run(cmd.Context(), cfg, cloudsync.Plan{
-		Policy:  cloudsync.StepDue,
-		Events:  cloudsync.StepDue,
-		Timeout: cfg.Config.Cloud.AutoSync.Timeout,
+		Policy:        cloudsync.StepDue,
+		Bundle:        cloudsync.StepDue,
+		BundleTimeout: cloudsync.DefaultBundleTimeout,
+		Events:        cloudsync.StepDue,
+		Timeout:       cfg.Config.Cloud.AutoSync.Timeout,
 	})
+	if res != nil && res.BundleErr != nil {
+		log.Warnf("Auto-sync: SafeDep Threat Intel bundle sync failed: %v", res.BundleErr)
+	}
 	if err != nil {
 		log.Warnf("Auto-sync: %v", err)
 		return nil
 	}
-
 	if res.EventsErr != nil {
 		log.Warnf("Auto-sync: sync failed after %d events: %v", res.Synced, res.EventsErr)
 	} else if res.EventsRan {

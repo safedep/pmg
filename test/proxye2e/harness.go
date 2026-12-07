@@ -17,6 +17,7 @@ import (
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
@@ -59,6 +60,7 @@ type Harness struct {
 }
 
 type options struct {
+	bundle         *malysisbundle.Store
 	pinnedVersions map[string]string
 	goProxyURLs    []string
 	transparent    bool
@@ -121,7 +123,8 @@ func WithBreakerOpenPeriod(d time.Duration) Option {
 }
 
 // WithInterceptor adds i to the registry interceptors, so a case can model an
-// interceptor that fails. The proxy does not keep an order of interceptors.
+// interceptor that fails. The proxy runs interceptors in registration order,
+// so i runs before the registry interceptors.
 func WithInterceptor(i proxy.Interceptor) Option {
 	return func(o *options) { o.interceptors = append(o.interceptors, i) }
 }
@@ -195,6 +198,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		stats,
 		confChan,
 		interceptors.InterceptorContext{
+			Bundle:                o.bundle,
 			PinnedVersions:        o.pinnedVersions,
 			GoProxyURLs:           o.goProxyURLs,
 			GoProxyUpstreamOrigin: registry.goBaseURL(),

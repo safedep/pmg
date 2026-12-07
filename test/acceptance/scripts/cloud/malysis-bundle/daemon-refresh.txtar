@@ -1,0 +1,38 @@
+[windows] skip 'pmg proxy start --daemon is not supported on Windows'
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env PMG_STATE_DIR=$WORK/state
+env PMG_CLOUD_ENABLED=false
+env PMG_CLOUD_MALYSIS_BUNDLE=true
+env PMG_BACKGROUND_SYNC_CHILD=1
+env NO_COLOR=1
+mkdir $WORK/home
+bundle-cache $WORK/state/malysis-bundle pmg-bundle-fixture 1.0.0 01J00000000000000000000001
+bundle-cache $WORK/repair pmg-bundle-fixture 1.0.0 01J00000000000000000000002
+exec sh check.sh
+
+-- check.sh --
+set -eu
+state="$PWD/proxy.json"
+pmg proxy start --daemon --port 0 --state "$state"
+trap 'pmg proxy stop --state "$state"' EXIT
+eval "$(pmg proxy env --export --state "$state")"
+
+report() {
+  code=$(curl --silent --show-error --max-time 10 --noproxy '' --cacert "$SSL_CERT_FILE" \
+    --output block.txt --write-out '%{http_code}' \
+    https://registry.npmjs.org/pmg-bundle-fixture/-/pmg-bundle-fixture-1.0.0.tgz)
+  test "$code" = 403 && grep -q "community/malysis/$1" block.txt
+}
+
+report 01J00000000000000000000001
+dir="$PMG_STATE_DIR/malysis-bundle"
+mv repair/state.json "$dir/state.tmp"
+cp repair/* "$dir/"
+mv "$dir/state.tmp" "$dir/state.json"
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  if report 01J00000000000000000000002; then exit 0; fi
+  sleep 1
+done
+cat block.txt >&2
+exit 1

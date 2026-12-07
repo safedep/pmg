@@ -18,6 +18,7 @@ import (
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/config"
@@ -29,6 +30,7 @@ import (
 	"github.com/safedep/pmg/internal/flows"
 	"github.com/safedep/pmg/internal/localstore"
 	"github.com/safedep/pmg/internal/netenforce"
+	"github.com/safedep/pmg/internal/platform"
 	pmgproxy "github.com/safedep/pmg/proxy"
 	"github.com/safedep/pmg/proxy/certmanager"
 	"github.com/safedep/pmg/proxy/interceptors"
@@ -200,6 +202,9 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 		return fmt.Errorf("create certificate manager: %w", err)
 	}
 
+	bundle := openDaemonBundle(cfg)
+	defer cloudsync.CloseLocalBundle(bundle)
+
 	localDB := localstore.NewManager(cfg)
 	defer func() {
 		if cerr := localDB.Close(); cerr != nil {
@@ -221,7 +226,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	failureLog := newAnalysisFailureLog(os.Stderr)
 	interceptorList, err := buildInterceptors(
 		malysisAnalyzer, cache, statsCollector, confirmationChan, cfg.Config.Proxy.Registries, ecosystems,
-		failureLog.Record,
+		interceptors.InterceptorContext{Policy: cloudpolicy.Global(), Bundle: bundle, OnNoVerdictBlocked: failureLog.Record},
 	)
 	if err != nil {
 		return err
@@ -318,6 +323,18 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 		state.Enforce.Warnings = append(state.Enforce.Warnings, namespaces.warnings()...)
 	}
 
+	stopReqCh, closeStopReq, err := platform.ListenStopRequest()
+	if err != nil {
+		if enforceHandle != nil {
+			if cerr := enforceHandle.Close(); cerr != nil {
+				log.Warnf("failed to detach enforcement after stop listener failure: %v", cerr)
+			}
+		}
+		stopServer()
+		return fmt.Errorf("create proxy stop listener: %w", err)
+	}
+	defer closeStopReq()
+
 	if err := writeState(statePath, state); err != nil {
 		if enforceHandle != nil {
 			if cerr := enforceHandle.Close(); cerr != nil {
@@ -335,11 +352,15 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 
 	// Periodically flush events to the cloud while serving so the shutdown flush
 	// stays small. See startCloudSyncLoop for the stop-function contract.
-	stopSyncLoop := startCloudSyncLoop(cfg, cloudpolicy.Global())
+	stopSyncLoop := startCloudSyncLoop(cfg, cloudpolicy.Global(), bundle, cloudSyncInterval, cloudsync.Run)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
+	defer signal.Stop(sigCh)
+	select {
+	case <-sigCh:
+	case <-stopReqCh:
+	}
 
 	// Drain in-flight requests before closing the confirmation channel, so no
 	// request handler can send on a closed channel (panic) during shutdown.
@@ -447,14 +468,14 @@ func buildInterceptors(
 	confirmationChan chan *interceptors.ConfirmationRequest,
 	registries []config.ProxyRegistryConfig,
 	ecosystems []packagev1.Ecosystem,
-	onNoVerdictBlocked func(*packagev1.PackageVersion, error),
+	execContext interceptors.InterceptorContext,
 ) ([]pmgproxy.Interceptor, error) {
 	factory, err := interceptors.NewInterceptorFactory(
 		malysisAnalyzer,
 		cache,
 		statsCollector,
 		confirmationChan,
-		interceptors.InterceptorContext{Policy: cloudpolicy.Global(), OnNoVerdictBlocked: onNoVerdictBlocked},
+		execContext,
 		registries,
 	)
 	if err != nil {
@@ -543,53 +564,43 @@ func cloudFlush(cfg *config.RuntimeConfig, periodicSynced int) *CloudSyncResult 
 	return out
 }
 
-// startCloudSyncLoop periodically fetches the cloud policy and drains pending
-// audit events to SafeDep Cloud while the daemon runs. It returns a stop
-// function that halts the ticker, waits for any in-flight tick to finish,
-// and returns the running total of events delivered. The stop function must
-// be called before the daemon's final flush so the two never hold the sync
-// lock at once.
-//
-// The event drain honors auto_sync. The policy fetch runs when cloud.policy
-// is on, also with auto_sync off, at the policy pacing. After a fetch that
-// commits a new policy, the daemon swaps in the new policy, so a new rule or
-// min_age applies with no restart. A no-op when neither runs.
-func startCloudSyncLoop(cfg *config.RuntimeConfig, policy *cloudpolicy.Runtime) func() int {
-	events := cloudsync.StepOff
-	if cfg.Config.Cloud.AutoSync.Enabled {
-		events = cloudsync.StepForce
-	}
-	if !cfg.Config.Cloud.Enabled || (events == cloudsync.StepOff && !cfg.CloudPolicyEnabled()) {
-		return func() int { return 0 }
-	}
+func openDaemonBundle(cfg *config.RuntimeConfig) *malysisbundle.Store {
+	return cloudsync.OpenLocalBundle(cfg, malysisbundle.WithReaderRefreshInterval(5*time.Second))
+}
 
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	var total int // written only by the goroutine; read after <-done (happens-before)
-
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(cloudSyncInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				res, err := cloudsync.Run(context.Background(), cfg, cloudsync.Plan{
-					Policy:      cloudsync.StepDue,
-					Events:      events,
-					LockTimeout: cloudSyncTickLockWait,
-					Timeout:     cloudSyncTickTimeout,
-					AfterPolicy: func() { reloadIfCacheMoved(cfg, policy, os.Stderr) },
-				})
-				reloadIfCacheMoved(cfg, policy, os.Stderr)
+// The bundle worker can spend minutes downloading an object. Policy checks
+// and event delivery continue on their own ticker during that time.
+func startCloudSyncLoop(cfg *config.RuntimeConfig, policy *cloudpolicy.Runtime, bundle *malysisbundle.Store,
+	interval time.Duration, syncCloud func(context.Context, *config.RuntimeConfig, cloudsync.Plan) (*cloudsync.Result, error),
+) func() int {
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	var total int // Only the policy/event worker writes this, and stop waits for it.
+	start := func(plan cloudsync.Plan) {
+		workers.Go(func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+				res, err := syncCloud(ctx, cfg, plan)
+				if plan.AfterPolicy != nil {
+					plan.AfterPolicy()
+				}
+				if errors.Is(err, audit.ErrSyncInProgress) {
+					log.Debugf("periodic cloud sync skipped: another sync in progress")
+					continue
+				}
 				if err != nil {
-					if errors.Is(err, audit.ErrSyncInProgress) {
-						log.Debugf("periodic cloud sync skipped: another sync in progress")
-					} else {
-						log.Warnf("periodic cloud sync failed: %v", err)
+					log.Warnf("periodic cloud sync failed: %v", err)
+					continue
+				}
+				if plan.Bundle != cloudsync.StepOff {
+					if res.BundleErr != nil {
+						log.Warnf("Periodic SafeDep Threat Intel bundle sync failed: %v", res.BundleErr)
 					}
 					continue
 				}
@@ -602,12 +613,29 @@ func startCloudSyncLoop(cfg *config.RuntimeConfig, policy *cloudpolicy.Runtime) 
 					log.Infof("Periodic cloud sync: flushed %d events", res.Synced)
 				}
 			}
-		}
-	}()
+		})
+	}
 
+	if cfg.Config.Cloud.Enabled && (cfg.Config.Cloud.AutoSync.Enabled || cfg.CloudPolicyEnabled()) {
+		events := cloudsync.StepOff
+		if cfg.Config.Cloud.AutoSync.Enabled {
+			events = cloudsync.StepForce
+		}
+		start(cloudsync.Plan{
+			Policy: cloudsync.StepDue, Events: events,
+			LockTimeout: cloudSyncTickLockWait, Timeout: cloudSyncTickTimeout,
+			AfterPolicy: func() { reloadIfCacheMoved(cfg, policy, os.Stderr) },
+		})
+	}
+	if cfg.MalysisBundleSyncEnabled() {
+		start(cloudsync.Plan{
+			Bundle: cloudsync.StepDue, BundleStore: bundle,
+			LockTimeout: cloudSyncTickLockWait, Timeout: cloudsync.DefaultBundleTimeout,
+		})
+	}
 	return func() int {
-		close(stop)
-		<-done
+		cancel()
+		workers.Wait()
 		return total
 	}
 }

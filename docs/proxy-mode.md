@@ -208,7 +208,8 @@ npm and pip retry a 503, so a short outage slows an install before it fails.
 
 Use `pmg --debug npm install` to inspect the errors.
 
-After 3 failed analyses in a row, a circuit breaker stops the queries for 30 seconds, or 10 seconds in paranoid mode.
+After 3 consecutive connection failures, timeouts, or `UNAVAILABLE` responses, a circuit breaker stops the queries for 30 seconds, or 10 seconds in paranoid mode.
+Other RPC responses reset this count, including a rejected query. PMG still applies the current mode to that package.
 In paranoid mode, the analyses that arrive meanwhile wait for one test query, so a short failure does not block a large install.
 
 `PMG_INSECURE_INSTALLATION=true` bypasses malware analysis and unresolved-identity blocking.

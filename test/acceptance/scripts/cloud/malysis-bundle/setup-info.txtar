@@ -1,0 +1,23 @@
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env PMG_CLOUD_ENABLED=false
+env PMG_CLOUD_MALYSIS_BUNDLE=false
+env PMG_BACKGROUND_SYNC_CHILD=1
+env NO_COLOR=1
+mkdir $WORK/home
+
+exec pmg setup info
+! stdout 'Threat Intel bundle'
+exec pmg setup info --json
+! stdout '"malysis_bundle":'
+
+# Show the local bundle even when cloud access is off.
+env PMG_CLOUD_MALYSIS_BUNDLE=true
+exec pmg setup info
+stdout 'Threat Intel bundle\s*:\s*No readable local bundle'
+exec pmg setup info --json
+stdout '"cloud":\s*\{\s*"enabled": false,\s*"malysis_bundle":\s*\{\s*"readable": false\s*\}'
+
+-- config/config.yml --
+cloud:
+  enabled: false

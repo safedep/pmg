@@ -13,6 +13,7 @@ import (
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
+	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/safedep/pmg/internal/localstore"
 	"github.com/safedep/pmg/internal/runerror"
 	"github.com/safedep/pmg/internal/runner"
@@ -213,6 +214,8 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 		}
 	}
 
+	bundle := cloudsync.OpenLocalBundle(cfg)
+	defer cloudsync.CloseLocalBundle(bundle)
 	interceptorList, err := buildProxyFlowInterceptors(
 		malysisAnalyzer,
 		cache,
@@ -221,6 +224,7 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 		ecosystem,
 		cfg,
 		interceptors.InterceptorContext{
+			Bundle:         bundle,
 			PinnedVersions: pinnedVersions,
 			GoProxyURLs:    routing.GoProxyURLs,
 			Policy:         cloudpolicy.Global(),

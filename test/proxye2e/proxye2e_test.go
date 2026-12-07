@@ -15,6 +15,8 @@ import (
 	"github.com/safedep/pmg/proxy/interceptors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func recent() time.Time { return time.Now().Add(-24 * time.Hour) }
@@ -219,6 +221,33 @@ func TestProxyFlow_Npm(t *testing.T) {
 				assert.Len(t, withheld[0].Versions, 1)
 				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 				assert.Positive(t, withheld[0].Versions[0].DaysLeft)
+			},
+		},
+		{
+			Name:   "cooldown records a withheld hint when an undated version survives",
+			Config: cooldownEnabled(7),
+			Setup: func(h *Harness) {
+				h.Registry.AddNpm(NpmPackage{Name: "left-pad", DistTagLatest: "2.0.0", Versions: []NpmVersion{
+					{Version: "1.0.0", NoTime: true},
+					{Version: "2.0.0", PublishedAt: recent()},
+				}})
+				h.Analyzer.SetNpm("left-pad", "1.0.0", Clean())
+			},
+			Exec: func(h *Harness) ExecResult { return h.Npm().Install("left-pad", "1.0.0") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.False(t, res.Blocked())
+				assert.True(t, h.Registry.DownloadedTarball("left-pad", "1.0.0"))
+
+				meta := h.Npm().FetchMetadata("left-pad")
+				assert.False(t, meta.HasVersion("2.0.0"), "the strip removes the in-window version")
+				assert.True(t, meta.HasVersion("1.0.0"), "the strip keeps the undated version")
+				assert.Empty(t, h.CooldownBlocks(), "the undated version stays installable")
+
+				withheld := h.CooldownWithheld()
+				require.Len(t, withheld, 1)
+				assert.Equal(t, "left-pad", withheld[0].Name)
+				require.Len(t, withheld[0].Versions, 1)
+				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 			},
 		},
 		{
@@ -508,6 +537,54 @@ func TestProxyFlow_AnalyzerErrorFailsOpenInEveryEcosystem(t *testing.T) {
 }
 
 func paranoid(rc *config.RuntimeConfig) { rc.Config.Paranoid = true }
+
+func TestProxyFlow_AnalyzerBreaker(t *testing.T) {
+	const version = "1.0.0"
+	for _, tc := range []struct {
+		name            string
+		config          func(*config.RuntimeConfig)
+		code            codes.Code
+		wantErrorStatus int
+		wantNextStatus  int
+		wantNextCalls   int
+	}{
+		{"default after rejection", nil, codes.InvalidArgument, http.StatusOK, http.StatusForbidden, 1},
+		{"paranoid after rejection", paranoid, codes.InvalidArgument, http.StatusServiceUnavailable, http.StatusForbidden, 1},
+		{"default after timeout", nil, codes.DeadlineExceeded, http.StatusOK, http.StatusOK, 0},
+		{"paranoid after timeout", paranoid, codes.DeadlineExceeded, http.StatusServiceUnavailable, http.StatusServiceUnavailable, 0},
+	} {
+		RunCases(t, []TestCase{{
+			Name:   tc.name,
+			Config: tc.config,
+			Setup: func(h *Harness) {
+				for _, name := range []string{"first", "next"} {
+					h.Registry.AddNpm(NpmPackage{Name: name, Versions: []NpmVersion{{Version: version, PublishedAt: old()}}})
+				}
+				h.Analyzer.SetNpm("first", version, Verdict{err: status.Error(tc.code, "query failed")})
+				h.Analyzer.SetNpm("next", version, VerifiedMalware())
+			},
+			Exec: func(h *Harness) ExecResult {
+				var res ExecResult
+				for range 3 {
+					res.add(h.Npm().Download("first", version))
+				}
+				res.add(h.Npm().Download("next", version))
+				return res
+			},
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				require.Len(t, res.Requests, 4)
+				for _, r := range res.Requests[:3] {
+					require.NoError(t, r.Err)
+					assert.Equal(t, tc.wantErrorStatus, r.StatusCode)
+				}
+				require.NoError(t, res.Requests[3].Err)
+				assert.Equal(t, tc.wantNextStatus, res.Requests[3].StatusCode)
+				assert.Equal(t, 3, h.Analyzer.AnalyzedCount("first", version))
+				assert.Equal(t, tc.wantNextCalls, h.Analyzer.AnalyzedCount("next", version))
+			},
+		}})
+	}
+}
 
 func TestProxyFlow_ParanoidBlocksWithoutAVerdict(t *testing.T) {
 	ecosystems := []struct {
@@ -1050,6 +1127,32 @@ func TestProxyFlow_Pypi(t *testing.T) {
 				assert.Len(t, withheld[0].Versions, 1)
 				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 				assert.Positive(t, withheld[0].Versions[0].DaysLeft)
+			},
+		},
+		{
+			Name:   "cooldown records a withheld hint when an undated file survives",
+			Config: cooldownEnabled(7),
+			Setup: func(h *Harness) {
+				h.Registry.AddPypi(PypiPackage{Name: "requests", Versions: []PypiVersion{
+					{Version: "1.0.0", NoUploadTime: true},
+					{Version: "2.0.0", PublishedAt: recent()},
+				}})
+				h.Analyzer.SetPypi("requests", "1.0.0", Clean())
+			},
+			Exec: func(h *Harness) ExecResult { return h.Pypi().Install("requests", "1.0.0") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.False(t, res.Blocked())
+
+				simple := h.Pypi().FetchSimple("requests")
+				assert.False(t, simple.HasVersion("requests", "2.0.0"), "the strip removes the in-window file")
+				assert.True(t, simple.HasVersion("requests", "1.0.0"), "the strip keeps the undated file")
+				assert.Empty(t, h.CooldownBlocks(), "the undated file stays installable")
+
+				withheld := h.CooldownWithheld()
+				require.Len(t, withheld, 1)
+				assert.Equal(t, "requests", withheld[0].Name)
+				require.Len(t, withheld[0].Versions, 1)
+				assert.Equal(t, "2.0.0", withheld[0].Versions[0].Version)
 			},
 		},
 	})

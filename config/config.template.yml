@@ -14,6 +14,12 @@ paranoid: false
 # Disable anonymous telemetry. Default is false.
 disable_telemetry: false
 
+# Disable the check for a new PMG release. Default is false.
+# PMG asks api.github.com for the latest release at most once a day, in the
+# background, and prints one line after a package manager command when a newer
+# release exists. A managed config turns the check off.
+disable_update_check: false
+
 # Skip event logging. Default is false.
 # When skip_event_logging is false, all events will be logged to file. These events are useful for audit
 # trail and incident response on systems using PMG. Set this config to true to disable event logging.
@@ -376,7 +382,7 @@ cloud:
     # aggressive retry cadence.
     min_interval: 15m
 
-    # Hard timeout applied to a single background sync attempt.
+    # Hard timeout for background policy fetches and audit delivery.
     timeout: 5m
 
   # Policy applies the cloud policy of your tenant: package rules and the
@@ -385,3 +391,11 @@ cloud:
   # off. PMG fetches the policy in the background, also when auto_sync is off,
   # and keeps the last policy when it is offline.
   policy: true
+
+  # Use the local bundle to block verified malware, even when offline.
+  # PMG uses a readable bundle regardless of its age.
+  malysis_bundle: false
+
+  # With cloud access enabled, PMG checks for bundle updates at this interval.
+  # PMG uses 15m for shorter values and retries failed checks after 5m.
+  malysis_bundle_refresh_interval: 1h

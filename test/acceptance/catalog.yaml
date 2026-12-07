@@ -287,6 +287,12 @@
   tier: P0
   guarantee: "Under `pmg sandbox exec`, a read of ~/.aws/credentials fails and its content never reaches stdout."
   labels: [sandbox, exec, block]
+- id: sandbox/exec/allows-one-credential-file
+  title: "Landlock and Seatbelt allow access to one named credential file"
+  category: sandbox
+  tier: P0
+  guarantee: "Landlock and Seatbelt grant the named operation on one credential file and prevent a rename from redirecting a nested override."
+  labels: [sandbox, exec, offline]
 - id: sandbox/exec/blocks-link-and-syscall-bypass
   title: "sandbox exec denies credential reads through links and legacy open"
   category: sandbox
@@ -569,6 +575,24 @@
   tier: P1
   guarantee: "pmg starts and does not panic when HOME, XDG_* and the Windows profile variables are not set."
   labels: [version, offline]
+- id: version/update-check-off
+  title: "the update check stays off when the user or CI turns it off"
+  category: version
+  tier: P2
+  guarantee: "PMG_DISABLE_UPDATE_CHECK and CI turn the update check off, and pmg version says why."
+  labels: [version, offline]
+- id: version/update-check-live
+  title: "pmg version --check prints a live release report"
+  category: version
+  tier: P2
+  guarantee: "pmg version --check --json asks GitHub now, also in CI, and prints the latest tag, a release link built from the tag and release notes marked untrusted."
+  labels: [version, network]
+- id: version/update-check-notice
+  title: "a package manager command prints the update notice"
+  category: version
+  tier: P1
+  guarantee: "While the saved answer names a newer release, a package manager command prints the plain update notice for agents on stderr, stdout stays clean, and --silent and pmg version print no notice."
+  labels: [version, offline]
 
 # --- enforce: eBPF enforcement for the persistent proxy (docs/persistent-proxy.md, "Kernel enforcement") ---
 # Scripts skip unless the host runs as root with kernel BTF and cgroup v2.
@@ -766,6 +790,12 @@
   tier: P1
   guarantee: "pmg config set --system changes the managed config that the next enforcing daemon reads, and get --system reads it back."
   labels: [config]
+- id: enforce/config/update-check-off-when-managed
+  title: "A managed config turns the update check off"
+  category: enforce
+  tier: P1
+  guarantee: "With a managed config, pmg version reports that the organization manages updates, and pmg version --check makes no call to GitHub."
+  labels: [config, version]
 - id: enforce/config/writable-managed-config-ignored
   title: "a managed config that another account can change is ignored, with a warning"
   category: enforce
@@ -871,3 +901,33 @@
   tier: P0
   guarantee: "Under sandbox.network_mode enforce the proxy refuses a connection a deny_outbound rule covers, npm gets a 403, the install fails, the report names the destination and the rule, the violation is cached, explain suggests the net-connect override, and the override lets the install through. Under audit the install succeeds and the report lists what the rule would deny."
   labels: [sandbox, network, block]
+- id: cloud/malysis-bundle/require-readable
+  title: "CI can require a readable Malysis bundle"
+  category: cloud
+  tier: P0
+  guarantee: "A cold runner with the bundle enabled fails its strict sync when it cannot reach the cloud."
+  labels: [cloud, offline]
+- id: cloud/malysis-bundle/setup-info
+  title: "Setup info shows the local Threat Intel bundle"
+  category: cloud
+  tier: P0
+  guarantee: "With the bundle enabled, setup info reports its local status in text and JSON even with cloud access off."
+  labels: [cloud, offline]
+- id: cloud/malysis-bundle/offline-block
+  title: "An offline bundle hit blocks an install"
+  category: cloud
+  tier: P0
+  guarantee: "PMG blocks a package named in an old local bundle and shows the matched report when cloud sync is off."
+  labels: [cloud, offline, block]
+- id: cloud/malysis-bundle/daemon-refresh
+  title: "The proxy daemon reloads externally published verdicts"
+  category: cloud
+  tier: P0
+  guarantee: "The running proxy uses the new report after another process replaces a bundle at the same revision."
+  labels: [cloud, offline, proxy, block]
+- id: cloud/malysis-bundle/refresh-interval
+  title: "PMG honors the bundle refresh interval"
+  category: cloud
+  tier: P0
+  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes."
+  labels: [cloud, offline]

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/safedep/pmg/config"
 )
 
 // NewSyncLock returns an unlocked file lock at the given path. The same path
@@ -49,4 +50,55 @@ func SyncCooldownElapsed(path string, minInterval time.Duration) bool {
 		return true
 	}
 	return time.Since(last) >= minInterval
+}
+
+// BundleAttemptStatus is the on-disk value in malysis-bundle.lastrun.
+type BundleAttemptStatus string
+
+const (
+	BundleAttemptOK          BundleAttemptStatus = "ok"
+	BundleAttemptFailed      BundleAttemptStatus = "failed"
+	BundleAttemptUnavailable BundleAttemptStatus = "unavailable"
+
+	bundleRetryInterval = 5 * time.Minute
+)
+
+func WriteBundleAttempt(path string, status BundleAttemptStatus) error {
+	return os.WriteFile(path, []byte(status), 0o600)
+}
+
+func readBundleAttempt(path string) (BundleAttemptStatus, error) {
+	data, err := os.ReadFile(path)
+	return BundleAttemptStatus(data), err
+}
+
+func BundleFetchDue(cfg *config.RuntimeConfig) bool {
+	if !cfg.MalysisBundleSyncEnabled() {
+		return false
+	}
+	path := cfg.MalysisBundleLastRunPath()
+	info, err := os.Stat(path)
+	if err != nil {
+		return true
+	}
+	age := time.Since(info.ModTime())
+	if age < bundleRetryInterval {
+		return false
+	}
+	if age >= cfg.MalysisBundleRefreshInterval() {
+		return true
+	}
+	status, err := readBundleAttempt(path)
+	return err != nil || (status != BundleAttemptOK && status != BundleAttemptUnavailable)
+}
+
+// A strict sync can reuse the local bundle only after a recent successful check.
+func BundleFetchSucceededRecently(cfg *config.RuntimeConfig) bool {
+	path := cfg.MalysisBundleLastRunPath()
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) >= cfg.MalysisBundleRefreshInterval() {
+		return false
+	}
+	status, err := readBundleAttempt(path)
+	return err == nil && status == BundleAttemptOK
 }

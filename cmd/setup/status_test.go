@@ -2,9 +2,14 @@ package setup
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/stretchr/testify/assert"
@@ -151,7 +156,7 @@ func TestBuildDoctorReport(t *testing.T) {
 			{Name: checkCA, Status: doctor.StatusWarn, Message: "expiring"},
 		}
 
-		report := buildDoctorReport(cfg, results)
+		report := buildDoctorReport(cfg, results, nil)
 		assert.Equal(t, statusSchemaVersion, report.SchemaVersion)
 		assert.Equal(t, healthDegraded, report.Health)
 		assert.True(t, report.Protected)
@@ -175,7 +180,7 @@ func TestBuildDoctorReport(t *testing.T) {
 			{Name: "protection-npm", Category: categoryProtection, Status: doctor.StatusFail, Message: "installed"},
 		}
 
-		report := buildDoctorReport(cfg, results)
+		report := buildDoctorReport(cfg, results, nil)
 		assert.Equal(t, healthUnprotected, report.Health)
 		assert.False(t, report.Protected)
 	})
@@ -186,7 +191,7 @@ func TestBuildDoctorReport(t *testing.T) {
 			{Name: checkShimInPath, Status: doctor.StatusPass, ImpliesInterception: true},
 		}
 
-		report := buildDoctorReport(insecure, results)
+		report := buildDoctorReport(insecure, results, nil)
 		assert.Equal(t, healthUnprotected, report.Health)
 		assert.False(t, report.Protected)
 		assert.False(t, report.Layers.ThreatIntel)
@@ -307,7 +312,7 @@ func TestCollectSandboxPolicies(t *testing.T) {
 
 func TestCollectCloudInfo(t *testing.T) {
 	t.Run("disabled cloud is omitted", func(t *testing.T) {
-		assert.Nil(t, collectCloudInfo(&config.RuntimeConfig{}))
+		assert.Nil(t, collectCloudInfo(&config.RuntimeConfig{}, nil))
 	})
 
 	t.Run("enabled cloud carries endpoint and sync details", func(t *testing.T) {
@@ -321,7 +326,7 @@ func TestCollectCloudInfo(t *testing.T) {
 			},
 		}
 
-		info := collectCloudInfo(cfg)
+		info := collectCloudInfo(cfg, nil)
 		require.NotNil(t, info)
 		assert.True(t, info.Enabled)
 		assert.Equal(t, "endpoint-1", info.EndpointID)
@@ -329,6 +334,34 @@ func TestCollectCloudInfo(t *testing.T) {
 		assert.Equal(t, "disabled", info.AutoSync)
 		assert.NotEmpty(t, info.LastSync)
 	})
+}
+
+func TestSetupInfoReadsPublishedBundle(t *testing.T) {
+	t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+	config.Reload()
+	t.Cleanup(config.Reload)
+	cfg := config.Get()
+	cfg.Config.Cloud.Enabled = false
+	cfg.Config.Cloud.MalysisBundle = true
+
+	var base bytes.Buffer
+	var writer malysisbundle.Writer
+	require.NoError(t, writer.Write(&base))
+	dir := cfg.MalysisBundleDir()
+	digest := fmt.Sprintf("%x", sha256.Sum256(base.Bytes()))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, digest), base.Bytes(), 0o600))
+	state := fmt.Sprintf(`{"version":1,"revision":42,"generated_at":"2026-12-03T13:30:00.123456789+05:30","sha256":"%s"}`, digest)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600))
+
+	report := collectInfoReport(cfg)
+	require.NotNil(t, report.Cloud)
+	bundle := report.Cloud.MalysisBundle
+	require.NotNil(t, bundle)
+	assert.Equal(t, "Rev 42 · generated 2026-12-03T08:00:00Z", bundle.summary())
+	data, err := json.Marshal(report.Cloud)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"enabled":false,"malysis_bundle":{"readable":true,"revision":42,"generated_at":"2026-12-03T08:00:00.123456789Z"}}`, string(data))
 }
 
 func TestStatusReportJSONParity(t *testing.T) {
@@ -348,7 +381,7 @@ func TestStatusReportJSONParity(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	require.NoError(t, writeStatusJSON(&buf, buildStatusReport(cfg, results)))
+	require.NoError(t, writeStatusJSON(&buf, buildStatusReport(cfg, results, nil)))
 
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &decoded))

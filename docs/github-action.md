@@ -409,6 +409,10 @@ describes how enforcement works.
 Set `timeout-minutes` on every enforced job. See
 [Runner traffic](#runner-traffic).
 
+A Chromium browser, such as a Playwright test, fails on every HTTPS site
+under enforcement. Turn off its Encrypted ClientHello with a browser policy.
+See [Browsers and Encrypted ClientHello](./persistent-proxy.md#browsers-and-encrypted-clienthello).
+
 Under enforcement the action sets the trust variables that
 [persistent-proxy.md](./persistent-proxy.md#trust) lists. With
 `NODE_USE_SYSTEM_CA=1`, Node 22.19+ in the 22 line and Node 24.6+ read the system trust store.

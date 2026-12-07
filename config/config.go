@@ -91,6 +91,10 @@ type Config struct {
 	// DisableTelemetry allows turning off telemetry collection.
 	DisableTelemetry bool `mapstructure:"disable_telemetry"`
 
+	// DisableUpdateCheck turns off the check for a new PMG release. A managed
+	// config, or the shared managed file, turns it off too.
+	DisableUpdateCheck bool `mapstructure:"disable_update_check"`
+
 	// TrustedPackages allows for trusting a suspicious package and ignoring the suspicious behaviour for the package in future installations
 	TrustedPackages []TrustedPackage `mapstructure:"trusted_packages"`
 
@@ -172,12 +176,16 @@ type CloudConfig struct {
 	// Enabled is true. It defaults to true, so Enabled is the one opt-in for
 	// the cloud. Set it to false to turn the policy off.
 	Policy bool `mapstructure:"policy"`
+
+	MalysisBundle                bool          `mapstructure:"malysis_bundle"`
+	MalysisBundleRefreshInterval time.Duration `mapstructure:"malysis_bundle_refresh_interval"`
 }
 
 // CloudAutoSyncConfig controls opportunistic background sync of the cloud
 // audit WAL. When Enabled, PMG spawns a detached `pmg cloud sync-background`
 // child at the end of each invocation, gated by a per-host cooldown so the
-// sync does not fire on every command.
+// sync does not fire on every command. Timeout bounds the policy fetch and
+// audit delivery in that child. Bundle downloads have their own deadline.
 type CloudAutoSyncConfig struct {
 	Enabled     bool          `mapstructure:"enabled"`
 	MinInterval time.Duration `mapstructure:"min_interval"`
@@ -523,6 +531,27 @@ func (r *RuntimeConfig) CloudPolicyLastRunPath() string {
 	return filepath.Join(r.StateDir(), "cloud-policy.lastrun")
 }
 
+// MalysisBundleDir holds the verified file and DRY's publication state.
+func (r *RuntimeConfig) MalysisBundleDir() string {
+	return filepath.Join(r.StateDir(), "malysis-bundle")
+}
+
+func (r *RuntimeConfig) MalysisBundleLockPath() string {
+	return filepath.Join(r.StateDir(), "malysis-bundle.lock")
+}
+
+func (r *RuntimeConfig) MalysisBundleLastRunPath() string {
+	return filepath.Join(r.StateDir(), "malysis-bundle.lastrun")
+}
+
+func (r *RuntimeConfig) MalysisBundleSyncEnabled() bool {
+	return r.Config.Cloud.Enabled && r.Config.Cloud.MalysisBundle
+}
+
+func (r *RuntimeConfig) MalysisBundleRefreshInterval() time.Duration {
+	return max(r.Config.Cloud.MalysisBundleRefreshInterval, 15*time.Minute)
+}
+
 // CloudPolicyEnabled reports whether PMG applies the cloud policy:
 // cloud.policy is on inside cloud.enabled. cloud.policy defaults to true.
 func (r *RuntimeConfig) CloudPolicyEnabled() bool {
@@ -759,6 +788,7 @@ func DefaultConfig() RuntimeConfig {
 		Config: Config{
 			Paranoid:              false,
 			DisableTelemetry:      false,
+			DisableUpdateCheck:    false,
 			EventLogRetentionDays: 7,
 			SkipEventLogging:      false,
 			TrustedPackages:       []TrustedPackage{},
@@ -780,8 +810,9 @@ func DefaultConfig() RuntimeConfig {
 				},
 			},
 			Cloud: CloudConfig{
-				Enabled: false,
-				Policy:  true,
+				MalysisBundleRefreshInterval: time.Hour,
+				Enabled:                      false,
+				Policy:                       true,
 				AutoSync: CloudAutoSyncConfig{
 					Enabled:     true,
 					MinInterval: 15 * time.Minute,
