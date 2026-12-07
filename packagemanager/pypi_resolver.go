@@ -19,25 +19,10 @@ func pypiGetMatchingVersion(packageName, versionConstraint string) (string, erro
 		versionConstraint = pypiConvertCompatibleRelease(versionConstraint)
 	}
 
-	// Handle empty version constraint
+	// No version requested: the package manager picks it and the proxy
+	// analyzes what is downloaded, so there is nothing to look up.
 	if versionConstraint == "" {
-		// Get latest version
-		registry, err := packageregistry.NewPypiAdapter()
-		if err != nil {
-			return "", fmt.Errorf("failed to create pypi adapter: %w", err)
-		}
-
-		pd, err := registry.PackageDiscovery()
-		if err != nil {
-			return "", fmt.Errorf("failed to get package discovery: %w", err)
-		}
-
-		pkg, err := pd.GetPackage(packageName)
-		if err != nil {
-			return "", err
-		}
-
-		return pkg.LatestVersion, nil
+		return "", nil
 	}
 
 	registry, err := packageregistry.NewPypiAdapter()

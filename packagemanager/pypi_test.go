@@ -1,8 +1,6 @@
 package packagemanager
 
 import (
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -1070,6 +1068,7 @@ func TestPypiParseCommandBoolFlags(t *testing.T) {
 		{pip, "install --upgrade git+https://github.com/psf/requests", nil},
 		{uv, "add --raw git+https://github.com/psf/requests", nil},
 		{poetry, "add --editable ./lib", nil},
+		{pip, "install -U pmg-test-not-on-pypi-12345", []string{"pmg-test-not-on-pypi-12345@"}},
 	}
 
 	for _, tc := range cases {
@@ -1089,25 +1088,7 @@ func TestPypiParseCommandBoolFlags(t *testing.T) {
 	}
 }
 
-type pypiTestTransport func(*http.Request) (*http.Response, error)
-
-func (transport pypiTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return transport(request)
-}
-
 func TestPypiParseCommandArchiveClassification(t *testing.T) {
-	originalTransport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = originalTransport })
-	http.DefaultTransport = pypiTestTransport(func(request *http.Request) (*http.Response, error) {
-		if request.URL.Path != "/pypi/example.tar/json" {
-			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(strings.NewReader(`{"info":{"name":"example-tar","version":"1.0"}}`)),
-		}, nil
-	})
-
 	cases := []struct {
 		name   string
 		config PypiPackageManagerConfig
@@ -1115,7 +1096,7 @@ func TestPypiParseCommandArchiveClassification(t *testing.T) {
 		want   []string
 	}{
 		{"pip uppercase archive", DefaultPipPackageManagerConfig(), "install --no-deps pkg-1.0.TAR.XZ", nil},
-		{"poetry registry name", DefaultPoetryPackageManagerConfig(), "add example.tar", []string{"example.tar@1.0"}},
+		{"poetry registry name", DefaultPoetryPackageManagerConfig(), "add example.tar", []string{"example.tar@"}},
 		{"poetry explicit path", DefaultPoetryPackageManagerConfig(), "add ./example.tar", nil},
 	}
 
