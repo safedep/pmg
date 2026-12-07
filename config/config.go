@@ -2,13 +2,13 @@ package config
 
 import (
 	"cmp"
-	"strings"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"

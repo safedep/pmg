@@ -39,15 +39,16 @@ func SetConfigValue(key, value string) error {
 		return err
 	}
 
+	original, err := os.ReadFile(configPath)
+	if err != nil {
+		return fmt.Errorf("failed to read config file: %w", err)
+	}
+
 	// A config file that an older PMG wrote can miss a whole section of the
 	// template, such as cloud. Add only the section of the key from the
 	// template. A merge of the whole template adds a proxy section to a file
 	// that has the legacy proxy_install_only key, and the legacy key then
 	// stops having an effect.
-	original, err := os.ReadFile(configPath)
-	if err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
-	}
 	section, _, _ := strings.Cut(key, ".")
 	addsProxySection := section == "proxy" && !hasProxySectionInFile(configPath)
 	if err := mergeTemplateSectionIntoFile(configPath, section); err != nil {
