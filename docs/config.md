@@ -179,8 +179,6 @@ pmg cloud sync
   also when `cloud.enabled` is `false`.
 - A new machine has no bundle until its first download. Run `pmg cloud sync` after you turn the
   bundle on.
-- PMG downloads the bundle over HTTPS from a host that ends in `.r2.cloudflarestorage.com`. Allow
-  that host if a firewall or a sandbox network profile limits outbound connections.
 - PMG checks the SHA-256 that SafeDep Cloud sends for each download. PMG refuses a bundle revision
   below the one it holds. When a download fails, PMG keeps the old bundle and it continues to block.
 - PMG does not expire a bundle. An old bundle continues to block the packages that it holds.
