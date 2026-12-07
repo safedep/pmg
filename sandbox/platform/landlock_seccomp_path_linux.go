@@ -4,7 +4,9 @@ package platform
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -327,6 +329,9 @@ func matchDeniedCreate(path string, denyPaths []denyPathEntry) (entry denyPathEn
 		return entry, false, false
 	}
 	_, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, unix.ENOTDIR) {
+		log.Warnf("sandbox: cannot check whether %s exists, so the create stays denied: %v", path, err)
+	}
 	return entry, true, err == nil
 }
 
