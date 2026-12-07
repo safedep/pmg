@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"syscall"
 	"time"
 
 	"github.com/safedep/dry/cloud"
@@ -152,19 +154,37 @@ func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
 	if fetchErr == nil && state.Readable {
 		return "", nil
 	}
-	help := "Check your SafeDep Cloud credentials and connection, then run 'pmg cloud sync' again."
-	if errors.Is(fetchErr, audit.ErrSyncInProgress) {
-		help = "Wait for the other bundle sync to finish, then run 'pmg cloud sync' again."
-	}
 	if errors.Is(fetchErr, malysisbundle.ErrUpgradeRequired) {
 		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
 			WithHumanError("SafeDep Cloud no longer serves this bundle format").WithHelp("Upgrade PMG and run 'pmg cloud sync' again.")
 	}
+	help := bundleFailureHelp(fetchErr, config.Get().MalysisBundleDir())
 	if state.Readable {
 		return fmt.Sprintf("SafeDep Threat Intel bundle refresh failed (%v). %s. %s", fetchErr, cloudsync.DescribeBundle(state), help), nil
 	}
+	human := "PMG has no readable SafeDep Threat Intel bundle"
+	if fetchErr != nil {
+		human = fmt.Sprintf("%s: %v", human, fetchErr)
+	}
 	return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
-		WithHumanError("PMG has no readable SafeDep Threat Intel bundle").WithHelp(help)
+		WithHumanError(human).WithHelp(help)
+}
+
+// bundleFailureHelp names the fix for the cause of a failed bundle sync. dir
+// is the bundle directory.
+func bundleFailureHelp(err error, dir string) string {
+	switch {
+	case errors.Is(err, audit.ErrSyncInProgress):
+		return "Wait for the other bundle sync to finish, then run 'pmg cloud sync' again."
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Sprintf("Give your user read and write access to %s and its parent directory, then run 'pmg cloud sync' again.", dir)
+	case errors.Is(err, syscall.ENOSPC):
+		return fmt.Sprintf("Free disk space for %s, then run 'pmg cloud sync' again.", dir)
+	case errors.Is(err, cloud.ErrMissingCredentials), isRejection(err):
+		return cloudauth.CredentialHelp(cloudauth.KeyOriginUnknown) + ", then run 'pmg cloud sync' again."
+	default:
+		return "Check your connection to SafeDep Cloud, then run 'pmg --debug cloud sync' to see each step."
+	}
 }
 
 // requirePolicyOutcome maps the result of cloudsync.RequirePolicy to the

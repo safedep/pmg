@@ -2,8 +2,11 @@ package cloud
 
 import (
 	"errors"
+	"io/fs"
+	"syscall"
 	"testing"
 
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/internal/audit"
@@ -20,9 +23,15 @@ func TestRequireBundleOutcome(t *testing.T) {
 		warning, guidance string
 	}{
 		{"current", true, nil, "", ""},
-		{"unentitled", false, malysisbundle.ErrNotEntitled, "tenant plan", ""},
+		// action/policy.sh matches this text to annotate the job.
+		{"unentitled", false, malysisbundle.ErrNotEntitled, "does not include the SafeDep Threat Intel bundle", ""},
 		{"old file", true, failed, "revision 7", ""},
 		{"missing", false, failed, "", "connection"},
+		{"old file without write access", true, fs.ErrPermission, "read and write access", ""},
+		{"no write access", false, &fs.PathError{Op: "open", Path: "/state/malysis-bundle", Err: syscall.EACCES}, "", "read and write access"},
+		{"disk full", false, &fs.PathError{Op: "write", Path: "/state/malysis-bundle/x", Err: syscall.ENOSPC}, "", "Free disk space"},
+		{"no credentials", false, cloud.ErrMissingCredentials, "", "pmg cloud login"},
+		{"rejected key", false, usefulerror.NewUsefulError().WithCode(usefulerror.ErrAuthenticationFailed), "", "credentials"},
 		{"another downloader", false, audit.ErrSyncInProgress, "", "Wait for the other bundle sync"},
 		{"missing despite successful fetch", false, nil, "", "connection"},
 		{"unsupported with retained file", true, malysisbundle.ErrUpgradeRequired, "", "Upgrade PMG"},
@@ -34,6 +43,9 @@ func TestRequireBundleOutcome(t *testing.T) {
 				u, ok := usefulerror.AsUsefulError(err)
 				require.True(t, ok)
 				assert.Contains(t, u.Help(), tt.guidance)
+				if tt.fetchErr != nil && !errors.Is(tt.fetchErr, malysisbundle.ErrUpgradeRequired) {
+					assert.Contains(t, u.HumanError(), tt.fetchErr.Error())
+				}
 			} else {
 				require.NoError(t, err)
 			}

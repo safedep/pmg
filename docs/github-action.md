@@ -187,6 +187,11 @@ A PMG `version` without `pmg cloud sync --require-policy` does not fail the step
 The action then runs the full sync and prints a warning only when that sync fails.
 That sync waits up to 30 seconds for the sync lock and then runs for up to 10 seconds.
 
+With `api-key` and the [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) turned on, the action also downloads the bundle before the next step runs.
+Turn the bundle on with `cloud.malysis_bundle: true` in `config-file`, or with `PMG_CLOUD_MALYSIS_BUNDLE: "true"` in the job environment.
+The download has 2 minutes. When the download fails and the runner has no bundle, the action step fails.
+When your SafeDep plan does not include the bundle, the step prints a warning annotation and does not fail.
+
 With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.
 Each workflow on the same repository appears as one endpoint in the

@@ -268,7 +268,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 
 	if bundle != nil {
 		checks = append(checks, doctor.Check{Name: checkMalysisBundle, Category: categoryCloud, Run: func() doctor.CheckResult {
-			if bundle.Readable {
+			if bundle.problem == "" {
 				return doctor.CheckResult{Status: doctor.StatusPass, Message: bundle.summary()}
 			}
 			fix := "Run pmg cloud sync"

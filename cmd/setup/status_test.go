@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -412,4 +414,44 @@ func TestStatusReportJSONParity(t *testing.T) {
 
 	ca := decoded["layers"].(map[string]any)["ca"].(map[string]any)
 	assert.Contains(t, ca, "installed")
+}
+
+func TestBundleRefreshProblem(t *testing.T) {
+	now := time.Now()
+	lastRun := filepath.Join(t.TempDir(), "malysis-bundle.lastrun")
+	for _, tt := range []struct {
+		name        string
+		status      audit.BundleAttemptStatus
+		attemptAge  time.Duration
+		bundleAge   time.Duration
+		wantProblem []string
+	}{
+		{"fresh after a successful refresh", audit.BundleAttemptOK, time.Minute, 2 * time.Hour, nil},
+		{"failed refresh", audit.BundleAttemptFailed, 3 * time.Hour, 2 * time.Hour, []string{"The last refresh failed 3h ago"}},
+		{"unavailable", audit.BundleAttemptUnavailable, time.Hour, 2 * time.Hour, []string{"did not serve a bundle"}},
+		{"old bundle", audit.BundleAttemptOK, time.Minute, 9 * 24 * time.Hour, []string{"The bundle is 9d old"}},
+		{"old bundle and failed refresh", audit.BundleAttemptFailed, time.Hour, 60 * 24 * time.Hour, []string{"failed", "60d old"}},
+		{"no attempt recorded", "", 0, 2 * time.Hour, nil},
+		{"unreadable attempt", "dir", 0, 2 * time.Hour, []string{"Cannot read the result of the last refresh"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, os.RemoveAll(lastRun))
+			switch tt.status {
+			case "":
+			case "dir":
+				require.NoError(t, os.Mkdir(lastRun, 0o700))
+			default:
+				require.NoError(t, audit.WriteBundleAttempt(lastRun, tt.status))
+				at := now.Add(-tt.attemptAge)
+				require.NoError(t, os.Chtimes(lastRun, at, at))
+			}
+			got := bundleRefreshProblem(lastRun, now.Add(-tt.bundleAge), now)
+			if tt.wantProblem == nil {
+				assert.Empty(t, got)
+			}
+			for _, want := range tt.wantProblem {
+				assert.Contains(t, got, want)
+			}
+		})
+	}
 }

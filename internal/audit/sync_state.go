@@ -67,6 +67,17 @@ func WriteBundleAttempt(path string, status BundleAttemptStatus) error {
 	return os.WriteFile(path, []byte(status), 0o600)
 }
 
+// ReadBundleAttempt returns the status and the time of the last bundle sync
+// attempt.
+func ReadBundleAttempt(path string) (BundleAttemptStatus, time.Time, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	status, err := readBundleAttempt(path)
+	return status, info.ModTime(), err
+}
+
 func readBundleAttempt(path string) (BundleAttemptStatus, error) {
 	data, err := os.ReadFile(path)
 	return BundleAttemptStatus(data), err
