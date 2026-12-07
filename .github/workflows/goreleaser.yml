@@ -80,6 +80,14 @@ jobs:
       - name: Install wixl for the Windows installer
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wixl
 
+      # goreleaser signs checksums.txt with cosign. The signing flags in
+      # .goreleaser.yaml follow this release. A new default of the installer
+      # does not change it.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.0.6
+
       - name: Build release (goreleaser via Nx)
         run: pnpm nx run pmg:build-release
         env:
