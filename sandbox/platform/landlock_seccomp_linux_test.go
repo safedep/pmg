@@ -176,6 +176,38 @@ func TestMatchDeniedWriteTarget(t *testing.T) {
 	}
 }
 
+func TestMatchDeniedCreate(t *testing.T) {
+	project := t.TempDir()
+	web := filepath.Join(project, "apps", "web")
+	require.NoError(t, os.MkdirAll(web, 0o755))
+	hooks := filepath.Join(project, ".git", "hooks")
+	require.NoError(t, os.MkdirAll(hooks, 0o755))
+	deny := []denyPathEntry{
+		{Path: filepath.Join(project, ".env.*"), Mode: denyBoth, Except: []string{filepath.Join(web, ".env.local")}},
+		{Path: filepath.Join(project, "missing", ".env.*"), Mode: denyBoth, Except: []string{filepath.Join(project, "missing", "dir", ".env.local")}},
+		{Path: hooks, Mode: denyBoth},
+	}
+
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"existing project root above an exception", project, false},
+		{"existing parent of an exception", web, false},
+		{"missing parent of an exception", filepath.Join(project, "missing", "dir"), true},
+		{"existing denied directory", hooks, false},
+		{"missing path under a denied directory", filepath.Join(hooks, "pre-commit"), true},
+		{"unrelated path", filepath.Join(project, "node_modules"), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, denied := matchDeniedCreate(tc.path, deny)
+			assert.Equal(t, tc.want, denied)
+		})
+	}
+}
+
 func TestMatchDeniedMove(t *testing.T) {
 	deny := []denyPathEntry{
 		{Path: "/proj/.env", Mode: denyBoth},

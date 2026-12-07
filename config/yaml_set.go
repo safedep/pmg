@@ -11,7 +11,9 @@ import (
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 	"github.com/goccy/go-yaml/token"
+	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/dry/utils"
+	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/platform"
 )
 
@@ -42,6 +44,10 @@ func SetConfigValue(key, value string) error {
 	// template. A merge of the whole template adds a proxy section to a file
 	// that has the legacy proxy_install_only key, and the legacy key then
 	// stops having an effect.
+	original, err := os.ReadFile(configPath)
+	if err != nil {
+		return fmt.Errorf("failed to read config file: %w", err)
+	}
 	section, _, _ := strings.Cut(key, ".")
 	addsProxySection := section == "proxy" && !hasProxySectionInFile(configPath)
 	if err := mergeTemplateSectionIntoFile(configPath, section); err != nil {
@@ -52,7 +58,11 @@ func SetConfigValue(key, value string) error {
 			return err
 		}
 	}
-	return setConfigValueInFile(configPath, key, value)
+	if err := setConfigValueInFile(configPath, key, value); err != nil {
+		// A refused value must leave the file as the user wrote it.
+		return errors.Join(err, os.WriteFile(configPath, original, 0o600))
+	}
+	return nil
 }
 
 // carryLegacyProxyInstallOnly copies the legacy proxy_install_only value into
@@ -214,6 +224,16 @@ func setConfigValueInFile(configPath, key, value string) error {
 	result, err := setValueInYAML(data, key, value)
 	if err != nil {
 		return fmt.Errorf("failed to set config value: %w", err)
+	}
+
+	// A file that does not load is ignored or stops PMG. A file that is already
+	// broken stays writable, so the user can fix it with this command.
+	if err := checkConfig(result); err != nil && checkConfig(data) == nil {
+		return usefulerror.NewUsefulError().
+			WithCode(errcodes.InvalidArgument).
+			WithHumanError(fmt.Sprintf("invalid value %q for %s", value, key)).
+			WithHelp("Use a value that the key accepts, for example 1h for a duration, then retry.").
+			Wrap(fmt.Errorf("invalid value %q for %s: %w", value, key, err))
 	}
 
 	if err := os.WriteFile(configPath, result, fi.Mode()); err != nil {

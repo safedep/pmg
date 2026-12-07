@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -49,7 +50,18 @@ func SyncCooldownElapsed(path string, minInterval time.Duration) bool {
 	if last.IsZero() {
 		return true
 	}
-	return time.Since(last) >= minInterval
+	return attemptAge(last) >= minInterval
+}
+
+// attemptAge returns the time since a recorded attempt. An attempt in the
+// future means that the clock moved back after the write. It counts as
+// infinitely old, so the next run tries again.
+func attemptAge(at time.Time) time.Duration {
+	age := time.Since(at)
+	if age < 0 {
+		return math.MaxInt64
+	}
+	return age
 }
 
 // BundleAttemptStatus is the on-disk value in malysis-bundle.lastrun.
@@ -81,7 +93,7 @@ func BundleFetchDue(cfg *config.RuntimeConfig) bool {
 	if err != nil {
 		return true
 	}
-	age := time.Since(info.ModTime())
+	age := attemptAge(info.ModTime())
 	if age < bundleRetryInterval {
 		return false
 	}
@@ -96,7 +108,7 @@ func BundleFetchDue(cfg *config.RuntimeConfig) bool {
 func BundleFetchSucceededRecently(cfg *config.RuntimeConfig) bool {
 	path := cfg.MalysisBundleLastRunPath()
 	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) >= cfg.MalysisBundleRefreshInterval() {
+	if err != nil || attemptAge(info.ModTime()) >= cfg.MalysisBundleRefreshInterval() {
 		return false
 	}
 	status, err := readBundleAttempt(path)

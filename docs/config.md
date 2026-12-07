@@ -40,8 +40,10 @@ pmg config set cloud.enabled true
 See [config template](../config/config.template.yml) for the configuration schema.
 PMG ignores unknown keys without a warning. Check spelling and nesting after every edit.
 A YAML syntax error or a value that PMG cannot decode can discard the whole file.
-PMG then uses a compiled-in fallback and shows no warning.
+PMG then uses a compiled-in fallback. Each command prints a warning that names the file, and
+`pmg setup doctor` fails the config file check.
 This can disable configured sandbox or paranoid protection.
+`pmg config set` refuses a value that stops the file from loading, such as `abc` for a duration.
 The fallback is not the config template.
 It trusts no package and has no sandbox policies.
 It also ignores most `PMG_*` overrides.

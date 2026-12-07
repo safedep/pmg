@@ -454,3 +454,29 @@ func TestProxyEnforceConfigDefaults(t *testing.T) {
 	assert.Empty(t, got.EligibleUsers)
 	assert.Empty(t, got.ExemptExecutables)
 }
+
+func TestIgnoredConfigFile(t *testing.T) {
+	originalConfig := globalConfig
+	t.Cleanup(func() {
+		globalConfig = originalConfig
+		configLoadErr = nil
+	})
+
+	configDir := t.TempDir()
+	t.Setenv(pmgConfigDirEnvKey, configDir)
+	path := filepath.Join(configDir, pmgConfigFileName)
+
+	require.NoError(t, os.WriteFile(path, []byte("paranoid: true\ncloud:\n  malysis_bundle_refresh_interval: abc\n"), 0o644))
+	initConfig()
+	require.NoError(t, LoadError())
+	assert.False(t, Get().Config.Paranoid)
+	require.Error(t, Get().IgnoredConfigError())
+	assert.Contains(t, Get().ConfigWarning(), "Cannot load the config file")
+	assert.Nil(t, Get().ManagedConfigError())
+
+	require.NoError(t, os.WriteFile(path, []byte("paranoid: true\n"), 0o644))
+	initConfig()
+	assert.True(t, Get().Config.Paranoid)
+	assert.NoError(t, Get().IgnoredConfigError())
+	assert.Empty(t, Get().ConfigWarning())
+}

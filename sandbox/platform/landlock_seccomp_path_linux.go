@@ -315,6 +315,21 @@ func matchDeniedWriteTarget(path string, includeAncestors bool, denyPaths []deny
 	return denyPathEntry{}, false
 }
 
+// matchDeniedCreate returns the entry that forbids creating path. A create
+// on a path that exists fails with EEXIST and changes nothing, so the kernel
+// answers it. npm creates each parent of the project with a recursive mkdir,
+// and a parent of a credential exception must not fail with EACCES.
+func matchDeniedCreate(path string, denyPaths []denyPathEntry) (denyPathEntry, bool) {
+	entry, denied := matchDeniedWriteTarget(path, false, denyPaths)
+	if !denied {
+		return entry, false
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return denyPathEntry{}, false
+	}
+	return entry, true
+}
+
 // matchDeniedMoveSource returns the entry that forbids moving or linking
 // path away. Any mode counts: a read-denied file under a new name is
 // readable, and a moved ancestor carries the protected content.
@@ -455,8 +470,10 @@ func (s *seccompSupervisor) handlePathOp(notif *seccompNotification, phase *secc
 		entry, denied = matchDeniedPath(src, flags, phase.denyPaths)
 	case pathOpTruncate:
 		entry, denied = matchDeniedPath(src, unix.O_WRONLY, phase.denyPaths)
-	case pathOpRemove, pathOpCreate:
+	case pathOpRemove:
 		entry, denied = matchDeniedWriteTarget(src, false, phase.denyPaths)
+	case pathOpCreate:
+		entry, denied = matchDeniedCreate(src, phase.denyPaths)
 	case pathOpSymlink:
 		// A symlink at an ancestor of a protected path redirects the subtree.
 		entry, denied = matchDeniedWriteTarget(src, true, phase.denyPaths)
