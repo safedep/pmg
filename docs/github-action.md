@@ -188,11 +188,11 @@ The action then runs the full sync and prints a warning only when that sync fail
 That sync waits up to 30 seconds for the sync lock and then runs for up to 10 seconds.
 
 With `api-key` and the [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) turned on, the action also gets the bundle before the next step runs.
-The action downloads the bundle when the runner has none, or when the last successful refresh is older than `cloud.malysis_bundle_refresh_interval`.
-Otherwise it uses the bundle on the runner and does not contact SafeDep Cloud for it.
+The action uses the bundle on the runner when the last refresh succeeded within `cloud.malysis_bundle_refresh_interval`, and does not contact SafeDep Cloud for it.
+Otherwise the action downloads the bundle.
 Turn the bundle on with `cloud.malysis_bundle: true` in `config-file`, or with `PMG_CLOUD_MALYSIS_BUNDLE: "true"` in the job environment.
 The download has 2 minutes. When the download fails and the runner has no bundle, the action step fails.
-When your SafeDep plan does not include the bundle, the step prints a warning annotation and does not fail.
+When a download finds that your SafeDep plan does not include the bundle, the step prints a warning annotation and does not fail.
 
 With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.

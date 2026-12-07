@@ -192,9 +192,9 @@ pmg cloud sync
   is `15m`. After a failed refresh, PMG tries again after 5 minutes.
 - A command reads the bundle when it starts. A new bundle applies from the next command. The
   daemon of `pmg proxy start` loads a new bundle while it runs.
-- `pmg cloud sync` downloads the bundle at once. `pmg cloud sync --require-malysis-bundle` downloads
-  it when the machine has no bundle, or when the last successful refresh is older than the
-  interval. The GitHub Action runs it before the first install.
+- `pmg cloud sync` downloads the bundle at once. `pmg cloud sync --require-malysis-bundle` uses the
+  bundle on the machine when the last refresh succeeded within the interval. Otherwise it downloads
+  the bundle. The GitHub Action runs it before the first install.
 
 PMG records the result of the last refresh in `malysis-bundle.lastrun`: `ok`, `failed` or
 `unavailable`. `unavailable` means that SafeDep Cloud did not serve a bundle, because the plan does
