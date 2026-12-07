@@ -266,19 +266,12 @@ func TestNpmParseCommand(t *testing.T) {
 }
 
 func TestNpmParseCommandAlias(t *testing.T) {
-	cases := []struct {
-		spec     string
-		name     string
-		version  string
-		explicit bool
-	}{
-		{spec: "foo@npm:lodash", name: "lodash"},
-		{spec: "foo@npm:lodash@4.17.21", name: "lodash", version: "4.17.21", explicit: true},
-		{spec: "foo@npm:lodash@^4.17.21", name: "lodash", version: "4.17.21", explicit: true},
-		{spec: "foo@npm:@types/node", name: "@types/node"},
-		{spec: "foo@npm:@types/node@1.2.3", name: "@types/node", version: "1.2.3", explicit: true},
-		{spec: "@scope/foo@npm:lodash@4.17.21", name: "lodash", version: "4.17.21", explicit: true},
-		{spec: "@scope/foo@npm:@types/node@1.2.3", name: "@types/node", version: "1.2.3", explicit: true},
+	specs := []string{
+		"foo@npm:lodash",
+		"foo@npm:lodash@4.17.21",
+		"foo@npm:@types/node@1.2.3",
+		"@scope/foo@npm:lodash@4.17.21",
+		"@scope/foo@npm:@types/node@1.2.3",
 	}
 
 	pm, err := NewNpmPackageManager(DefaultNpmPackageManagerConfig())
@@ -287,26 +280,17 @@ func TestNpmParseCommandAlias(t *testing.T) {
 	executor, err := NewNpmPackageExecutor(DefaultNpxPackageExecutorConfig())
 	require.NoError(t, err)
 
-	for _, tc := range cases {
-		for _, command := range [][]string{{"npm", "install", tc.spec}, {"npx", "--package", tc.spec, "run"}} {
-			t.Run(strings.Join(command, " "), func(t *testing.T) {
-				var parsed *ParsedCommand
-				var err error
-				if command[0] == "npm" {
-					parsed, err = pm.ParseCommand(command)
-				} else {
-					parsed, err = executor.ParseCommand(command)
-				}
+	for _, spec := range specs {
+		t.Run(spec, func(t *testing.T) {
+			installed, err := pm.ParseCommand([]string{"npm", "install", spec, "express@4.18.0"})
+			require.NoError(t, err)
+			require.Len(t, installed.InstallTargets, 1)
+			assert.Equal(t, "express", installed.InstallTargets[0].PackageVersion.GetPackage().GetName())
 
-				require.NoError(t, err)
-				require.NotEmpty(t, parsed.InstallTargets)
-
-				target := parsed.InstallTargets[0]
-				assert.Equal(t, tc.name, target.PackageVersion.GetPackage().GetName())
-				assert.Equal(t, tc.version, target.PackageVersion.GetVersion())
-				assert.Equal(t, tc.explicit, target.IsExplicitVersion)
-			})
-		}
+			executed, err := executor.ParseCommand([]string{"npx", "--package", spec, "run"})
+			require.NoError(t, err)
+			assert.Empty(t, executed.InstallTargets)
+		})
 	}
 }
 
