@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -482,6 +483,7 @@ type RuntimeConfig struct {
 	configSource             ConfigSource
 	configLocked             bool  // global file present and opted into lockdown (global_lockdown: true)
 	managedConfigErr         error // why PMG ignores a managed config file that is present
+	ignoredConfigErr         error // why PMG ignores the per-user config file that is present
 	eventLogDir              string
 	sandboxProfileDir        string
 	sandboxOverlayDir        string
@@ -649,7 +651,30 @@ func (r *RuntimeConfig) ManagedConfigError() error {
 // ManagedConfigWarning returns the text that tells the user why PMG ignores
 // the managed config, or "" when PMG obeys it or no file is present.
 func (r *RuntimeConfig) ManagedConfigWarning() string {
-	err := r.managedConfigErr
+	return configErrorWarning(r.managedConfigErr)
+}
+
+// IgnoredConfigError returns why PMG ignores the per-user config file and
+// uses the defaults, or nil.
+func (r *RuntimeConfig) IgnoredConfigError() error {
+	return r.ignoredConfigErr
+}
+
+// ConfigWarning returns the text that tells the user why PMG ignores the
+// managed config, the per-user config or both, or "" when PMG loaded them.
+// PMG ignores both when it does not trust the managed config and the
+// per-user config does not load.
+func (r *RuntimeConfig) ConfigWarning() string {
+	var warnings []string
+	for _, err := range []error{r.managedConfigErr, r.ignoredConfigErr} {
+		if warning := configErrorWarning(err); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	return strings.Join(warnings, "\n")
+}
+
+func configErrorWarning(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -917,6 +942,7 @@ func (r *RuntimeConfig) resolvePaths() error {
 
 	managed, managedErr := managedConfigFile()
 	r.managedConfigErr = managedErr
+	r.ignoredConfigErr = nil
 	r.configFilePath = r.userConfigFilePath
 	if managed != "" {
 		r.configFilePath = managed
@@ -1010,14 +1036,17 @@ func loadConfig() error {
 		return NewInvalidBlockedPackagesError(err)
 	}
 
-	// The defaults do not hold the policy of a managed config. Report it as
-	// ignored, so each command warns and pmg setup doctor fails.
-	if globalConfig.IsManaged() {
-		path := globalConfig.ConfigFilePath()
-		globalConfig.managedConfigErr = invalidManagedConfigError(path, err)
-		if errors.Is(err, fs.ErrPermission) {
-			globalConfig.managedConfigErr = unreadableManagedConfigError(path, err)
-		}
+	// The defaults do not hold the settings of the config file, such as
+	// paranoid mode. Report the file as ignored, so each command warns and
+	// pmg setup doctor fails.
+	path := globalConfig.ConfigFilePath()
+	switch {
+	case globalConfig.IsManaged() && errors.Is(err, fs.ErrPermission):
+		globalConfig.managedConfigErr = unreadableManagedConfigError(path, err)
+	case globalConfig.IsManaged():
+		globalConfig.managedConfigErr = invalidConfigFileError("the managed config", path, err)
+	default:
+		globalConfig.ignoredConfigErr = invalidConfigFileError("the config file", path, err)
 	}
 	log.Warnf("Failed to load config, using defaults: %v", err)
 	return nil
@@ -1346,17 +1375,19 @@ func untrustedManagedConfigError(path string, err error) error {
 		Wrap(err)
 }
 
-// unreadableManagedConfigError tells the user that this account cannot read
-// the managed config. Another account may still control it, so the fix is
-// read access, not a change of owner.
-func invalidManagedConfigError(path string, err error) error {
+// invalidConfigFileError tells the user that PMG cannot decode a config file
+// and uses the defaults in its place. label names the file for the user.
+func invalidConfigFileError(label, path string, err error) error {
 	return usefulerror.NewUsefulError().
 		WithCode(errcodes.InvalidArgument).
-		WithHumanError(fmt.Sprintf("PMG cannot load the managed config %s, so it uses the defaults", path)).
+		WithHumanError(fmt.Sprintf("Cannot load %s %s, so PMG uses the defaults", label, path)).
 		WithHelp(fmt.Sprintf("Fix the YAML in '%s', or a PMG_* environment variable that sets a key of it, then run pmg setup doctor again", path)).
 		Wrap(err)
 }
 
+// unreadableManagedConfigError tells the user that this account cannot read
+// the managed config. Another account may still control it, so the fix is
+// read access, not a change of owner.
 func unreadableManagedConfigError(path string, err error) error {
 	return usefulerror.NewUsefulError().
 		WithCode(errcodes.PermissionDenied).

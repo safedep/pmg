@@ -62,8 +62,8 @@ func executeSetupInfo() error {
 		}
 	}
 	configEntries["Config Source"] = configSource
-	if warning := cfg.ManagedConfigWarning(); warning != "" {
-		configEntries["Managed Config"] = warning
+	if warning := cfg.ConfigWarning(); warning != "" {
+		configEntries["Config Warning"] = warning
 	}
 	configEntries["Proxy Install Only"] = strconv.FormatBool(cfg.Config.Proxy.InstallOnly)
 	ui.PrintInfoSection("Configuration", configEntries)

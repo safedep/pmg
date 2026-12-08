@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -36,30 +37,12 @@ func loadViperConfig() error {
 		return err
 	}
 
-	var merged Config
-	if err := v.Unmarshal(&merged); err != nil {
-		// A failed decode falls back to the defaults, which have no block
-		// list. A block list of the wrong type must not turn its blocks off.
-		var entries []BlockedPackage
-		if keyErr := v.UnmarshalKey("blocked_packages", &entries); keyErr != nil {
-			return &BlockedPackagesError{err: keyErr}
-		}
-		if len(entries) > 0 {
-			return &BlockedPackagesError{err: fmt.Errorf("the config sets blocked_packages and cannot load: %w", err)}
-		}
-		return fmt.Errorf("failed to unmarshal config: %w", err)
+	merged, err := unmarshalConfig(v)
+	if err != nil {
+		return err
 	}
 	globalConfig.viper = v
-	if err := ValidateProxyRegistries(merged.Proxy.Registries); err != nil {
-		return &ProxyRegistriesError{err: err}
-	}
-	if err := ValidateSandboxNetworkMode(merged.Sandbox.NetworkMode); err != nil {
-		return err
-	}
-	if err := ValidateProxyServerNetworkMode(merged.Proxy.Server.NetworkMode); err != nil {
-		return err
-	}
-	if err := parseBlockedPackages(&merged); err != nil {
+	if err := validateConfig(&merged); err != nil {
 		return err
 	}
 
@@ -75,12 +58,43 @@ func loadViperConfig() error {
 	return nil
 }
 
+func unmarshalConfig(v *viper.Viper) (Config, error) {
+	var merged Config
+	if err := v.Unmarshal(&merged); err != nil {
+		// A failed decode falls back to the defaults, which have no block
+		// list. A block list of the wrong type must not turn its blocks off.
+		var entries []BlockedPackage
+		if keyErr := v.UnmarshalKey("blocked_packages", &entries); keyErr != nil {
+			return merged, &BlockedPackagesError{err: keyErr}
+		}
+		if len(entries) > 0 {
+			return merged, &BlockedPackagesError{err: fmt.Errorf("the config sets blocked_packages and cannot load: %w", err)}
+		}
+		return merged, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
+	return merged, nil
+}
+
+// validateConfig runs the checks that make a config load fail closed.
+func validateConfig(merged *Config) error {
+	if err := ValidateProxyRegistries(merged.Proxy.Registries); err != nil {
+		return &ProxyRegistriesError{err: err}
+	}
+	if err := ValidateSandboxNetworkMode(merged.Sandbox.NetworkMode); err != nil {
+		return err
+	}
+	if err := ValidateProxyServerNetworkMode(merged.Proxy.Server.NetworkMode); err != nil {
+		return err
+	}
+	return parseBlockedPackages(merged)
+}
+
 // mergeTemplateAndFile loads the embedded template as the base, so Viper
 // knows every key and its default, and merges the file at configPath on
 // top when it exists.
 func mergeTemplateAndFile(v *viper.Viper, configPath string) error {
-	if err := v.ReadConfig(strings.NewReader(templateConfig)); err != nil {
-		return fmt.Errorf("failed to load default config: %w", err)
+	if err := readTemplate(v); err != nil {
+		return err
 	}
 	if _, statErr := os.Stat(configPath); statErr == nil {
 		v.SetConfigFile(configPath)
@@ -89,6 +103,31 @@ func mergeTemplateAndFile(v *viper.Viper, configPath string) error {
 		}
 	}
 	return nil
+}
+
+func readTemplate(v *viper.Viper) error {
+	if err := v.ReadConfig(strings.NewReader(templateConfig)); err != nil {
+		return fmt.Errorf("failed to load default config: %w", err)
+	}
+	return nil
+}
+
+// checkConfig reports whether data, merged over the template, loads as
+// loadViperConfig loads the config file.
+func checkConfig(data []byte) error {
+	v := viper.New()
+	v.SetConfigType("yaml")
+	if err := readTemplate(v); err != nil {
+		return err
+	}
+	if err := v.MergeConfig(bytes.NewReader(data)); err != nil {
+		return err
+	}
+	merged, err := unmarshalConfig(v)
+	if err != nil {
+		return err
+	}
+	return validateConfig(&merged)
 }
 
 // newFileViper reads one config file over the template, without the

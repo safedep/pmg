@@ -603,3 +603,43 @@ func TestSetValueInYAMLAddsATemplateKeyToAFlowMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestSetConfigValueRejectsAValueThatDoesNotDecode(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("PMG_CONFIG_DIR", tmpDir)
+	initConfig()
+	configPath := filepath.Join(tmpDir, "config.yml")
+
+	// The file has no cloud or sandbox section, so the set first adds the
+	// section of the template.
+	before := []byte("paranoid: true\n")
+	require.NoError(t, os.WriteFile(configPath, before, 0o600))
+
+	for key, value := range map[string]string{
+		"cloud.malysis_bundle_refresh_interval": "abc",
+		"sandbox.network_mode":                  "bogus",
+	} {
+		err := SetConfigValue(key, value)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), key)
+		after, err := os.ReadFile(configPath)
+		require.NoError(t, err)
+		assert.Equal(t, string(before), string(after))
+	}
+
+	require.NoError(t, SetConfigValue("cloud.malysis_bundle_refresh_interval", "2h"))
+}
+
+func TestSetConfigValueRepairsAFileThatDoesNotDecode(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("PMG_CONFIG_DIR", tmpDir)
+	initConfig()
+	configPath := filepath.Join(tmpDir, "config.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("cloud:\n  malysis_bundle_refresh_interval: abc\n"), 0o644))
+
+	require.NoError(t, SetConfigValue("paranoid", "true"))
+	require.NoError(t, SetConfigValue("cloud.malysis_bundle_refresh_interval", "1h"))
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "malysis_bundle_refresh_interval: 1h")
+}

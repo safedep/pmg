@@ -77,6 +77,27 @@ func TestSyncCooldownElapsed(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(strconv.FormatInt(old, 10)), 0o600))
 		assert.True(t, SyncCooldownElapsed(path, time.Hour))
 	})
+
+	t.Run("future lastrun allows", func(t *testing.T) {
+		future := time.Now().Add(24 * time.Hour).Unix()
+		require.NoError(t, os.WriteFile(path, []byte(strconv.FormatInt(future, 10)), 0o600))
+		assert.True(t, SyncCooldownElapsed(path, time.Hour))
+	})
+}
+
+func TestBundleAttemptInFuture(t *testing.T) {
+	cfg := newAutoSyncConfig(t)
+	cfg.Config.Cloud.MalysisBundle = true
+	path := cfg.MalysisBundleLastRunPath()
+	for _, status := range []BundleAttemptStatus{BundleAttemptOK, BundleAttemptFailed, BundleAttemptUnavailable} {
+		t.Run(string(status), func(t *testing.T) {
+			require.NoError(t, WriteBundleAttempt(path, status))
+			future := time.Now().Add(24 * time.Hour)
+			require.NoError(t, os.Chtimes(path, future, future))
+			assert.True(t, BundleFetchDue(cfg))
+			assert.False(t, BundleFetchSucceededRecently(cfg))
+		})
+	}
 }
 
 func TestSyncLockSerializes(t *testing.T) {

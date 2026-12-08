@@ -45,6 +45,12 @@
   tier: P1
   guarantee: "pmg config set sets a key of the template when the config file does not have its section, and keeps the other values and comments of the file."
   labels: [config, offline]
+- id: setup/config/ignored-file-warns
+  title: "a per-user config file that does not load is reported"
+  category: setup
+  tier: P1
+  guarantee: "When the per-user config file does not load, pmg warns on every command and fails the doctor config row. pmg config set refuses a value that stops a good file from loading, and repairs a broken file."
+  labels: [config, offline]
 - id: cloud/analyzer/authenticated-query-blocks-malware
   title: "authenticated (cloud-mode) query blocks known malware"
   category: cloud

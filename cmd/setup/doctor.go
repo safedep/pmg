@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -107,7 +108,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 			Name:     checkConfigFile,
 			Category: "Configuration",
 			Run: func() doctor.CheckResult {
-				return checkConfigFileResult(cfg.ConfigFilePath(), config.LoadError())
+				return checkConfigFileResult(cfg.ConfigFilePath(), cmp.Or(config.LoadError(), cfg.IgnoredConfigError()))
 			},
 		},
 		{

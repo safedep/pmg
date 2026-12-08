@@ -96,7 +96,7 @@ func main() {
 
 			// A fleet must see that the managed policy, and global_lockdown with
 			// it, does not apply. Package init cannot print this.
-			if warning := config.Get().ManagedConfigWarning(); warning != "" {
+			if warning := config.Get().ConfigWarning(); warning != "" {
 				ui.ShowWarning(warning)
 			}
 
