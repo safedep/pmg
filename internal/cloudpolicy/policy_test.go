@@ -7,8 +7,10 @@ import (
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
+	servicev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
+	"github.com/safedep/pmg/sandbox/platform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -164,6 +166,31 @@ func TestToolPolicyState(t *testing.T) {
 		assert.Equal(t, before, cfg.Config.DependencyCooldown, "a check-in changes no config")
 	})
 
+	t.Run("a check-in reports the install sandbox state", func(t *testing.T) {
+		on := servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_ENABLED
+		off := servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_AVAILABLE
+		if _, available := platform.ActiveDriver(); !available {
+			on = servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_UNSUPPORTED
+			off = servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_UNSUPPORTED
+		}
+		tests := []struct {
+			name    string
+			enabled bool
+			want    servicev1.InstallSandboxState
+		}{
+			{"sandbox on", true, on},
+			{"sandbox off", false, off},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg := newTestConfig(t)
+				cfg.Config.Sandbox.Enabled = tt.enabled
+
+				assert.Equal(t, tt.want, CheckInState(cfg, testTenant).GetInstallSandboxState())
+			})
+		}
+	})
+
 	t.Run("no cache reports none", func(t *testing.T) {
 		cfg := newTestConfig(t)
 
@@ -172,4 +199,23 @@ func TestToolPolicyState(t *testing.T) {
 		assert.Equal(t, recordv1.ApplyState_APPLY_STATE_NONE, report.GetState())
 		assert.Nil(t, report.GetFetchedAt())
 	})
+}
+
+func TestInstallSandboxState(t *testing.T) {
+	tests := []struct {
+		name      string
+		enabled   bool
+		available bool
+		want      servicev1.InstallSandboxState
+	}{
+		{"on with a driver", true, true, servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_ENABLED},
+		{"off with a driver", false, true, servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_AVAILABLE},
+		{"on with no driver", true, false, servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_UNSUPPORTED},
+		{"off with no driver", false, false, servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_UNSUPPORTED},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, installSandboxState(tt.enabled, tt.available))
+		})
+	}
 }
