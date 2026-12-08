@@ -319,11 +319,22 @@ func TestUvxIsAuditableSpec(t *testing.T) {
 		{"/abs/path", false},
 		{"dist/pkg.tar.gz", false},
 		{"pkg.whl", false},
+		{"pkg.whl[security]", false},
+		{"pkg-1.0.tar.gz[a,b]", false},
+		{"pkg-1.0.tar.xz", false},
+		{"pkg-1.0.txz", false},
+		{"pkg-1.0.tlz", false},
+		{"pkg-1.0.tar.lz", false},
+		{"pkg-1.0.tar.lzma", false},
+		{"pkg-1.0.tbz", false},
+		{"pkg-1.0.tgz", false},
+		{"pkg-1.0.tar", false},
+		{"requests[security]==2.31.0", true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.input, func(t *testing.T) {
-			assert.Equal(t, tc.auditable, uvxIsAuditableSpec(tc.input))
+			assert.Equal(t, tc.auditable, pypiIsRegistrySpec(tc.input))
 		})
 	}
 }

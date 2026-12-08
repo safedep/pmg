@@ -36,6 +36,15 @@ func TestPipGetLatestMatchingVersion(t *testing.T) {
 			},
 		},
 		{
+			name:              "should not look up a version for an empty constraint",
+			packageName:       "nonexistent-package-12345",
+			versionConstraint: "",
+			assertFn: func(t *testing.T, version string, err error) {
+				require.NoError(t, err)
+				require.Empty(t, version)
+			},
+		},
+		{
 			name:              "should return error for nonexistent package",
 			packageName:       "nonexistent-package-12345",
 			versionConstraint: ">=1.0.0",
