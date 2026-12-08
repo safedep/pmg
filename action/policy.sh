@@ -33,7 +33,16 @@ esac
 # PMG reads the pilot switch from its effective config, including managed files.
 case "$help" in
   *--require-malysis-bundle*)
-    "$@" cloud sync --require-malysis-bundle --timeout 2m
+    # pmg exits 0 when the plan of the tenant has no bundle. The annotation
+    # shows it outside the collapsed log group.
+    if out=$("$@" cloud sync --require-malysis-bundle --timeout 2m 2>&1); then rc=0; else rc=$?; fi
+    printf '%s\n' "$out"
+    case "$out" in
+      *"does not include the SafeDep Threat Intel bundle"*)
+        printf '%s\n' "::warning::The SafeDep Cloud plan of this tenant does not include the SafeDep Threat Intel bundle. PMG cannot get a new bundle in this job."
+        ;;
+    esac
+    [ "$rc" -eq 0 ] || exit "$rc"
     ;;
   *)
     # Older binaries can still read an explicit key from the user's config.

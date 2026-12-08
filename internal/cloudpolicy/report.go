@@ -5,6 +5,7 @@ import (
 	servicev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/sandbox/platform"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -57,5 +58,26 @@ func CheckInState(cfg *config.RuntimeConfig, tenant string) *servicev1.ToolPolic
 	st := Load(cfg, tenant)
 	target := cfg.Config
 	Apply(cfg, &target, st)
-	return ToolPolicyState(st)
+
+	state := ToolPolicyState(st)
+	if state == nil {
+		return nil
+	}
+
+	_, available := platform.ActiveDriver()
+	state.SetInstallSandboxState(installSandboxState(target.Sandbox.Enabled, available))
+	return state
+}
+
+// installSandboxState reports a host with no sandbox driver as unsupported
+// even with sandbox.enabled on, because pmg cannot sandbox an install there.
+func installSandboxState(enabled, available bool) servicev1.InstallSandboxState {
+	switch {
+	case !available:
+		return servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_UNSUPPORTED
+	case enabled:
+		return servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_ENABLED
+	default:
+		return servicev1.InstallSandboxState_INSTALL_SANDBOX_STATE_AVAILABLE
+	}
 }
