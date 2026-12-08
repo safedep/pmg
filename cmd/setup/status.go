@@ -2,14 +2,18 @@ package setup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/analytics"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/proxyserver"
@@ -141,7 +145,33 @@ func readMalysisBundleInfo(cfg *config.RuntimeConfig) *malysisBundleInfo {
 	if !state.Readable {
 		return &malysisBundleInfo{problem: cloudsync.DescribeBundle(state)}
 	}
-	return &malysisBundleInfo{Readable: true, Revision: state.Revision, GeneratedAt: state.GeneratedAt.UTC()}
+	info := &malysisBundleInfo{Readable: true, Revision: state.Revision, GeneratedAt: state.GeneratedAt.UTC()}
+	if problem := bundleRefreshProblem(cfg.MalysisBundleLastRunPath(), state.GeneratedAt, time.Now()); problem != "" {
+		info.problem = info.summary() + ". " + problem
+	}
+	return info
+}
+
+// bundleRefreshProblem tells why a readable bundle can be out of date, or
+// returns "". lastRunPath holds the result of the last sync attempt.
+func bundleRefreshProblem(lastRunPath string, generatedAt, now time.Time) string {
+	var problems []string
+	status, at, err := audit.ReadBundleAttempt(lastRunPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		problems = append(problems, fmt.Sprintf("Cannot read the result of the last refresh: %v", err))
+	}
+	if err == nil {
+		switch status {
+		case audit.BundleAttemptFailed:
+			problems = append(problems, fmt.Sprintf("The last refresh failed %s ago", formatAge(max(now.Sub(at), 0))))
+		case audit.BundleAttemptUnavailable:
+			problems = append(problems, "SafeDep Cloud did not serve a bundle at the last refresh")
+		}
+	}
+	if age := now.Sub(generatedAt); age > cloudsync.BundleStaleAfter {
+		problems = append(problems, fmt.Sprintf("The bundle is %s old", formatAge(age)))
+	}
+	return strings.Join(problems, ". ")
 }
 
 func (b *malysisBundleInfo) summary() string {

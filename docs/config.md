@@ -158,6 +158,52 @@ To replace the key, run `pmg cloud login` with a new API key. When SafeDep Cloud
 `pmg cloud sync` names the fix for the source of the key: the keychain, `SAFEDEP_API_KEY` and
 `SAFEDEP_TENANT_ID`, or the file that `PMG_CLOUD_CREDENTIAL_FILE` names.
 
+## SafeDep Threat Intel bundle
+
+The bundle is a local copy of the packages that SafeDep verified as malware. PMG blocks a package
+in the bundle without a call to SafeDep Cloud, so the block also works when SafeDep Cloud is down.
+
+```bash
+pmg config set cloud.malysis_bundle true
+pmg cloud sync
+```
+
+`cloud.malysis_bundle` defaults to `false`. `PMG_CLOUD_MALYSIS_BUNDLE` sets it for one process.
+
+- A bundle hit blocks the package as verified malware. A miss continues to the malware analysis
+  as before. The bundle never allows a package.
+- A block entry of the policy wins over the bundle. `PMG_INSECURE_INSTALLATION` and
+  `trusted_packages` allow the package before PMG reads the bundle.
+- A download needs `cloud.enabled: true` and a SafeDep plan that includes the bundle. Without the
+  plan, `pmg cloud sync` prints a warning and does not fail. PMG reads a bundle that is on disk
+  also when `cloud.enabled` is `false`.
+- A new machine has no bundle until its first download. Run `pmg cloud sync` after you turn the
+  bundle on.
+- PMG checks the SHA-256 that SafeDep Cloud sends for each download. PMG refuses a bundle revision
+  below the one it holds. When a download fails, PMG keeps the old bundle and it continues to block.
+- PMG does not expire a bundle. An old bundle continues to block the packages that it holds.
+
+### Refresh
+
+- PMG refreshes the bundle in the background after a command, when the refresh is due.
+  `cloud.malysis_bundle_refresh_interval` sets the interval. It defaults to `1h`, and the minimum
+  is `15m`. After a failed refresh, PMG tries again after 5 minutes.
+- A command reads the bundle when it starts. A new bundle applies from the next command. The
+  daemon of `pmg proxy start` loads a new bundle while it runs.
+- `pmg cloud sync` downloads the bundle at once. `pmg cloud sync --require-malysis-bundle` uses the
+  bundle on the machine when the last refresh succeeded within the interval. Otherwise it downloads
+  the bundle. The GitHub Action runs it before the first install.
+
+PMG records the result of the last refresh in `malysis-bundle.lastrun`: `ok`, `failed` or
+`unavailable`. `unavailable` means that SafeDep Cloud did not serve a bundle, because the plan does
+not include it or the PMG version is too old. `pmg setup doctor` shows the revision of the bundle.
+It warns when the last refresh failed, when SafeDep Cloud did not serve a bundle, and when the
+bundle is more than 7 days old.
+
+If PMG holds a revision above the revision of SafeDep Cloud, for example after you copy a state
+directory from another machine, PMG refuses each download. `pmg cloud sync` then names the two
+revisions. Delete the `malysis-bundle` directory, then run `pmg cloud sync`.
+
 ## Environment Variables
 
 Use environment variables to override scalar values or lists of scalars for one process.
@@ -187,6 +233,7 @@ A decode failure can trigger the whole-file fallback described above.
 | `sandbox.enabled`             | `PMG_SANDBOX_ENABLED`             |
 | `dependency_cooldown.enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` |
 | `cloud.enabled`               | `PMG_CLOUD_ENABLED`               |
+| `cloud.malysis_bundle`        | `PMG_CLOUD_MALYSIS_BUNDLE`        |
 | `disable_update_check`        | `PMG_DISABLE_UPDATE_CHECK`        |
 
 A variable for a list key replaces the whole list. The `--enforce-*` flags of `pmg proxy start`
@@ -276,6 +323,7 @@ By default, these files are in the config directory and in the cache directory.
 | Event logs (`logs/`) | The config directory, or local data on Windows | `$PMG_STATE_DIR/logs` |
 | Cloud sync queue, lock and timestamps (`cloud-sync.*`, `cloud-checkin.lastrun`) | The config directory | `$PMG_STATE_DIR` |
 | Cloud policy cache (`cloud-policy/`, `cloud-policy.lastrun`) | The config directory | `$PMG_STATE_DIR` |
+| SafeDep Threat Intel bundle (`malysis-bundle/`, `malysis-bundle.lock`, `malysis-bundle.lastrun`) | The config directory | `$PMG_STATE_DIR` |
 | Proxy state file and daemon log (`proxy-state.json`, `proxy.log`) | The cache directory | `$PMG_STATE_DIR` |
 
 When `PMG_STATE_DIR` is not set, every file stays in its default location.

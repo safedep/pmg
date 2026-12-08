@@ -12,9 +12,15 @@ import (
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/cloudpolicy"
 )
 
 const DefaultBundleTimeout = 15 * time.Minute
+
+// BundleStaleAfter is the age of the bundle after which PMG reports it as
+// stale. SafeDep Cloud exports a new bundle every hour, and new verdicts
+// arrive every day.
+const BundleStaleAfter = cloudpolicy.StaleAfter
 
 func OpenBundleStore(cfg *config.RuntimeConfig, opts ...malysisbundle.StoreOption) (*malysisbundle.Store, error) {
 	if cfg.StateDir() == "" {
