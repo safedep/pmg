@@ -40,12 +40,13 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # setup-pmg exports the cloud settings of the PMG of this job. The
-      # config tests read PMG_* variables, and they fail with these values.
-      # The proxy keeps its own copy, so the unset does not change it.
+      # setup-pmg exports the cloud settings and the job directories of the
+      # PMG of this job. The tests read PMG_* variables, and they fail with
+      # these values. The proxy keeps its own copy, so the unset does not
+      # change it.
       - name: Build and Test
         run: |
-          unset SAFEDEP_API_KEY SAFEDEP_TENANT_ID PMG_CLOUD_ENABLED PMG_CLOUD_AUTO_SYNC_ENABLED PMG_CLOUD_ENDPOINT_ID
+          unset SAFEDEP_API_KEY SAFEDEP_TENANT_ID PMG_CLOUD_ENABLED PMG_CLOUD_AUTO_SYNC_ENABLED PMG_CLOUD_ENDPOINT_ID PMG_CONFIG_DIR PMG_STATE_DIR
           go mod tidy
           go build
           go test -coverprofile=coverage.txt -v ./... ./scripts/...
