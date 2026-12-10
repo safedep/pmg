@@ -2,7 +2,9 @@ package cloudpolicy
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -380,8 +382,11 @@ func TestRuntimeLoadAtStartWarnsAboutAnInvalidUserCloudFile(t *testing.T) {
 	rt.LoadAtStart(cfg)
 	rt.Publish(cfg)
 
-	assert.Regexp(t, `"level":"WARN","msg":"cloud policy: cannot read the key storage`, logs.String())
-	assert.Contains(t, logs.String(), path)
+	var entry struct{ Level, Msg string }
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
+	assert.Equal(t, "WARN", entry.Level)
+	assert.True(t, strings.HasPrefix(entry.Msg, "cloud policy: cannot read the key storage"), entry.Msg)
+	assert.Contains(t, entry.Msg, path)
 	_, blocked := rt.Current().Block(npm, "evil", "1.0.0")
 	assert.True(t, blocked)
 }
