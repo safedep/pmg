@@ -24,8 +24,7 @@ import (
 var errNoConfigDir = errors.New("cloud policy: the config folder is not known")
 
 // StaleAfter is the age of the last successful fetch after which pmg reports
-// the cache as stale. It still applies a stale cache. From M2, cloud.yml sets
-// it.
+// the cache as stale. It still applies a stale cache.
 const StaleAfter = 7 * 24 * time.Hour
 
 // Status is what pmg knows about its cloud policy after a load.

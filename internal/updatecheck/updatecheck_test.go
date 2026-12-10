@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -57,6 +58,7 @@ func TestGate(t *testing.T) {
 		{name: "shared managed file", exists: shared[len(shared)-1:], want: OffManaged},
 		{name: "managed wins over the config opt-out", disable: true, exists: shared[:1], want: OffManaged},
 		{name: "no folder for the managed sources", sourcesErr: errors.New("no ProgramData folder"), want: OffManaged},
+		{name: "the config opt-out comes before no folder for the managed sources", disable: true, sourcesErr: errors.New("no ProgramData folder"), want: OffUser},
 	}
 
 	for _, tt := range tests {
@@ -70,6 +72,20 @@ func TestGate(t *testing.T) {
 			assert.Equal(t, tt.want, Gate(&cfg, env))
 		})
 	}
+}
+
+// dry/cloud/managed counts a dangling symlink at a managed source as
+// present. The update check must agree, or PMG tells the user of a machine
+// that the other SafeDep tools treat as managed to upgrade.
+func TestOSEnvCountsADanglingSymlinkAsPresent(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "cloud.yml")
+	if err := os.Symlink(filepath.Join(dir, "missing"), link); err != nil {
+		t.Skipf("this OS cannot make a symlink here: %v", err)
+	}
+
+	assert.True(t, OSEnv().Exists(link))
+	assert.False(t, OSEnv().Exists(filepath.Join(dir, "absent.yml")))
 }
 
 type release struct {

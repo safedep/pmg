@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/safedep/dry/cloud/managed"
@@ -48,12 +49,14 @@ type Env struct {
 }
 
 // OSEnv reads the real environment and file system. Exists fails closed. A
-// managed file that the user cannot stat still turns the check off.
+// managed file that the user cannot check still turns the check off. Exists
+// does not follow a symlink, so a dangling symlink at a managed source counts
+// as present, as in dry/cloud/managed.
 func OSEnv() Env {
 	return Env{
 		Getenv: os.Getenv,
 		Exists: func(path string) bool {
-			_, err := os.Stat(path)
+			_, err := os.Lstat(path)
 			return !errors.Is(err, fs.ErrNotExist)
 		},
 		ManagedSources: managed.Sources,
@@ -62,8 +65,14 @@ func OSEnv() Env {
 
 // Gate returns why the background check is off. A managed endpoint gets its
 // updates from MDM or the SafeDep CLI, so PMG must not tell its user to upgrade.
+//
+// When the OS gives no folder for the managed sources, PMG cannot see a
+// managed source that IT installed, so the machine counts as managed. That
+// case comes after the opt-outs, so a run that is off for another reason
+// does not log it.
 func Gate(cfg *config.RuntimeConfig, env Env) Off {
-	if isManaged(cfg, env) {
+	managedEndpoint, sourcesErr := isManaged(cfg, env)
+	if managedEndpoint {
 		return OffManaged
 	}
 	// The config loader maps the variable onto the key. The direct read keeps
@@ -74,28 +83,36 @@ func Gate(cfg *config.RuntimeConfig, env Env) Off {
 	if inCI(env) {
 		return OffCI
 	}
+	if sourcesErr != nil {
+		warnSourcesOnce.Do(func() {
+			log.Warnf("update check: cannot find the managed sources, so the machine counts as managed: %v", sourcesErr)
+		})
+		return OffManaged
+	}
 	return ""
 }
 
+// warnSourcesOnce keeps the warning to one line for each process. pmg can
+// call Gate more than one time in a run.
+var warnSourcesOnce sync.Once
+
 // isManaged fails closed. A managed config that PMG refuses still marks a
-// managed endpoint, as in pmg setup doctor. When the OS gives no folder for
-// the managed sources, PMG cannot see a managed source that IT installed, so
-// the machine also counts as managed.
-func isManaged(cfg *config.RuntimeConfig, env Env) bool {
+// managed endpoint, as in pmg setup doctor. It returns the error of the
+// managed sources when it cannot find them.
+func isManaged(cfg *config.RuntimeConfig, env Env) (bool, error) {
 	if cfg.IsManaged() || cfg.ManagedConfigError() != nil {
-		return true
+		return true, nil
 	}
 	sources, err := env.ManagedSources()
 	if err != nil {
-		log.Warnf("update check: cannot find the managed sources, so the machine counts as managed: %v", err)
-		return true
+		return false, err
 	}
 	for _, path := range sources {
 		if env.Exists(path) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // inCI also turns the check off on shared CI runners, where the GitHub rate
