@@ -33,8 +33,11 @@ esac
 # PMG reads the pilot switch from its effective config, including managed files.
 case "$help" in
   *--require-malysis-bundle*)
-    # pmg exits 0 when the plan of the tenant has no bundle. The annotation
-    # shows it outside the collapsed log group.
+    pilot=$(PMG_BACKGROUND_SYNC_CHILD=1 "$@" config get cloud.malysis_bundle)
+    case "$pilot" in
+      false|FALSE|False|0|f|F|'"false"'|'"FALSE"'|'"False"'|'"0"'|'"f"'|'"F"') exit 0 ;;
+    esac
+    # Show a plan error outside the collapsed log group.
     if out=$("$@" cloud sync --require-malysis-bundle --timeout 2m 2>&1); then rc=0; else rc=$?; fi
     printf '%s\n' "$out"
     case "$out" in
