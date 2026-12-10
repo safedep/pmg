@@ -191,8 +191,8 @@ With `api-key` and the [SafeDep Threat Intel bundle](config.md#safedep-threat-in
 The action uses the bundle on the runner when the last refresh succeeded within `cloud.malysis_bundle_refresh_interval`, and does not contact SafeDep Cloud for it.
 Otherwise the action downloads the bundle.
 Turn the bundle on with `cloud.malysis_bundle: true` in `config-file`, or with `PMG_CLOUD_MALYSIS_BUNDLE: "true"` in the job environment.
-The download has 2 minutes. When the download fails and the runner has no bundle, the action step fails.
-When a download finds that your SafeDep plan does not include the bundle, the step prints a warning annotation and does not fail.
+The download has 2 minutes. If a required refresh fails, the action step fails even when the runner has an older bundle.
+The step also fails if the tenant plan does not include the bundle.
 
 With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.

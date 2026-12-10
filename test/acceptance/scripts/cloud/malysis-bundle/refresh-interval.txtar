@@ -2,6 +2,7 @@ env PMG_CONFIG_DIR=$WORK/config
 env PMG_STATE_DIR=$WORK/state
 env PMG_BACKGROUND_SYNC_CHILD=1
 env PMG_CLOUD_ENABLED=true
+env PMG_CLOUD_POLICY=false
 env PMG_CLOUD_MALYSIS_BUNDLE=true
 env SAFEDEP_API_KEY=acceptance-key
 env SAFEDEP_TENANT_ID=acceptance.safedep.io
@@ -19,8 +20,13 @@ exec python marker.py 10
 exec pmg cloud sync --require-malysis-bundle --timeout 1s
 grep '^ok$' $WORK/state/malysis-bundle.lastrun
 exec python marker.py 20
-exec pmg cloud sync --require-malysis-bundle --timeout 1s
+! exec pmg cloud sync --require-malysis-bundle --timeout 1s
+stderr 'bundle refresh failed'
 grep '^failed$' $WORK/state/malysis-bundle.lastrun
+
+# Ordinary sync warns and keeps the readable bundle after the same failure.
+exec pmg cloud sync --timeout 1s
+stderr 'bundle refresh failed'
 
 -- marker.py --
 import os

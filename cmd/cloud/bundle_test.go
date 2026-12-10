@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRequireBundleOutcome(t *testing.T) {
+func TestBundleOutcome(t *testing.T) {
 	failed := errors.New("offline")
 	_, invalidFile := invalidUserCloudFileErr(t)
 	incomplete := incompleteCredentialsErr(t)
@@ -41,7 +41,13 @@ func TestRequireBundleOutcome(t *testing.T) {
 		{"unsupported with retained file", true, malysisbundle.ErrUpgradeRequired, "", "Upgrade PMG"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			warning, err := bundleOutcome(malysisbundle.State{Readable: tt.readable, Revision: 7}, tt.fetchErr)
+			warning, err := bundleOutcome(malysisbundle.State{Readable: tt.readable, Revision: 7}, tt.fetchErr, false)
+			_, strictErr := bundleOutcome(malysisbundle.State{Readable: tt.readable}, tt.fetchErr, true)
+			if tt.readable && tt.fetchErr == nil {
+				assert.NoError(t, strictErr)
+			} else {
+				assert.Error(t, strictErr)
+			}
 			if tt.guidance != "" {
 				require.Error(t, err)
 				u, ok := usefulerror.AsUsefulError(err)
