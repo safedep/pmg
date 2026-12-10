@@ -1,15 +1,18 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/policy/match"
 	"github.com/safedep/dry/policy/project"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	"github.com/safedep/pmg/internal/doctor"
 )
@@ -44,6 +47,12 @@ func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckRes
 
 	var results []doctor.CheckResult
 	switch {
+	case errors.Is(st.LoadErr, endpointsync.ErrInvalidEndpointID):
+		results = append(results, doctor.CheckResult{
+			Status:  doctor.StatusFail,
+			Message: "pmg cannot name this endpoint, so the policy cache does not apply. The Endpoint id check names the cause",
+			Fix:     audit.EndpointIDHelp,
+		})
 	case st.State == recordv1.ApplyState_APPLY_STATE_NONE:
 		results = append(results, warn(
 			"cloud policy is on, but no policy cache exists. pmg fetches it after the next command",

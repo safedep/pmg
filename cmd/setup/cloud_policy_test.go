@@ -10,6 +10,7 @@ import (
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
 	"github.com/safedep/dry/cloud/configsync"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	cpt "github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
@@ -124,6 +125,16 @@ func TestCloudPolicyResults(t *testing.T) {
 				{doctor.StatusWarn, "on · revision 52 applied"},
 				{doctor.StatusWarn, "revision 53 failed its check"},
 			},
+		},
+		{
+			name: "an endpoint id that is not valid fails and keeps the cache from applying",
+			setup: func(t *testing.T, cfg *config.RuntimeConfig) {
+				writeDoctorCache(t, cfg, cpt.Policy(block), 52, "")
+				cfg.Config.Cloud.EndpointID = ""
+				t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
+			},
+			want: []doctorLine{{doctor.StatusFail,
+				"pmg cannot name this endpoint, so the policy cache does not apply"}},
 		},
 		{
 			name: "dropped trust entries warn with their ids",

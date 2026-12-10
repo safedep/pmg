@@ -125,6 +125,14 @@ func main() {
 				ui.ErrorExit(eventlogInitError(eventlogErr))
 			}
 
+			// pmg setup reports an endpoint id that is not valid as a check
+			// result. Each other command stops before it checks in.
+			if !isInternalCommand(cmd) && !isSetupCommand(cmd) {
+				if err := audit.CheckEndpointID(config.Get()); err != nil {
+					ui.ErrorExit(err)
+				}
+			}
+
 			if err := audit.Initialize(config.Get()); err != nil {
 				ui.ErrorExit(err)
 			}
@@ -304,6 +312,16 @@ func logDebugContext() {
 func isInternalCommand(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
 		if c.Hidden {
+			return true
+		}
+	}
+	return false
+}
+
+// isSetupCommand reports whether cmd is `pmg setup` or one of its subcommands.
+func isSetupCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c.Name() == "setup" {
 			return true
 		}
 	}

@@ -2,12 +2,15 @@ package audit
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/safedep/dry/cloud/endpointidentity"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/environment"
+	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/errcodes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -86,16 +89,83 @@ func TestEndpointIdentityMatchesTheSharedEndpointID(t *testing.T) {
 	}
 }
 
-// An invalid SAFEDEP_ENDPOINT_ID must stop the check-in. A fall back to the
+// An endpoint id that is not valid must stop the check-in. A fall back to the
 // machine id would merge a pool of machines that share a cloned machine id.
-func TestEndpointIdentityRefusesAnInvalidSharedEndpointID(t *testing.T) {
-	t.Setenv("PMG_CONFIG_DIR", t.TempDir())
-	t.Setenv("PMG_CLOUD_ENDPOINT_ID", "")
-	t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
-	config.Reload()
-	t.Cleanup(config.Reload)
+// The error names the cause, so the user can fix it.
+func TestEndpointIdentityRefusesAnInvalidEndpointID(t *testing.T) {
+	longPod := environment.Kubernetes{Namespace: "payments", WorkloadName: strings.Repeat("w", 200)}
 
-	_, err := newEndpointIdentityResolver(config.Get(), environment.New()).Resolve()
+	tests := []struct {
+		name      string
+		safedepID string
+		env       *environment.Environment
+		wantHuman string
+	}{
+		{
+			name:      "SAFEDEP_ENDPOINT_ID with white space",
+			safedepID: "runner 7",
+			env:       environment.New(),
+			wantHuman: endpointsync.EndpointIDEnvVar,
+		},
+		{
+			name:      "a Kubernetes id longer than 200 characters",
+			env:       environment.New(longPod),
+			wantHuman: "longer than 200 characters",
+		},
+	}
 
-	assert.ErrorIs(t, err, endpointsync.ErrInvalidEndpointID)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+			t.Setenv("PMG_CLOUD_ENDPOINT_ID", "")
+			t.Setenv(endpointsync.EndpointIDEnvVar, tt.safedepID)
+			config.Reload()
+			t.Cleanup(config.Reload)
+
+			_, err := newEndpointIdentityResolver(config.Get(), tt.env).Resolve()
+
+			assert.ErrorIs(t, err, endpointsync.ErrInvalidEndpointID)
+			usefulErr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok)
+			assert.Equal(t, errcodes.InvalidEndpointID, usefulErr.Code())
+			assert.Contains(t, usefulErr.HumanError(), tt.wantHuman)
+			assert.Equal(t, EndpointIDHelp, usefulErr.Help())
+		})
+	}
+}
+
+// With cloud sync on, an endpoint id that is not valid stops each command
+// before it checks in. Otherwise the policy cache of the endpoint stops to
+// apply and no message says why. pmg's own id wins, so a valid
+// PMG_CLOUD_ENDPOINT_ID hides an invalid SAFEDEP_ENDPOINT_ID.
+func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
+	tests := []struct {
+		name          string
+		cloudEnabled  bool
+		pmgEndpointID string
+		wantErr       bool
+	}{
+		{name: "cloud sync on", cloudEnabled: true, wantErr: true},
+		{name: "cloud sync off", cloudEnabled: false},
+		{name: "PMG_CLOUD_ENDPOINT_ID wins", cloudEnabled: true, pmgEndpointID: "runner-7"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+			t.Setenv("PMG_CLOUD_ENDPOINT_ID", tt.pmgEndpointID)
+			t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
+			config.Reload()
+			t.Cleanup(config.Reload)
+			config.Get().Config.Cloud.Enabled = tt.cloudEnabled
+
+			err := CheckEndpointID(config.Get())
+
+			if !tt.wantErr {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, endpointsync.ErrInvalidEndpointID)
+		})
+	}
 }

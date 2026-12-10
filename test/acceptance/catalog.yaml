@@ -527,6 +527,12 @@
   tier: P1
   guarantee: "A config file that pmg wrote from the template applies the cloud policy when cloud.enabled is true. With the cloud off, doctor does not warn about the cloud policy."
   labels: [cloud, policy, offline]
+- id: cloud/policy/invalid-endpoint-id
+  title: "an endpoint id that is not valid stops pmg"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud sync on and a SAFEDEP_ENDPOINT_ID that is not valid, pmg fails with the code InvalidEndpointID and names the variable and the rule. pmg setup doctor fails the Endpoint id check and the Cloud policy check."
+  labels: [cloud, policy, endpoint, offline]
 - id: cloud/policy/shared-endpoint-id
   title: "SAFEDEP_ENDPOINT_ID names the endpoint of pmg"
   category: cloud

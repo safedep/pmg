@@ -15,6 +15,7 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/fsutil"
@@ -264,6 +265,10 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 				status, err := cloudauth.ResolveStatus(time.Now())
 				return cloudCredentialsResult(status, err)
 			},
+		}, doctor.Check{
+			Name:     checkEndpointID,
+			Category: categoryCloud,
+			Run:      func() doctor.CheckResult { return endpointIDResult(audit.ResolveEndpointID(cfg)) },
 		})
 	}
 
@@ -608,6 +613,7 @@ var checkDisplayNames = map[string]string{
 	checkCloudPolicy:        "Cloud policy",
 	checkMalysisBundle:      "Threat Intel bundle",
 	checkCloudCredentials:   "Cloud credentials",
+	checkEndpointID:         "Endpoint id",
 }
 
 var checkFixes = map[string]string{

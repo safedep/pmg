@@ -1,0 +1,45 @@
+# guarantee: with cloud sync on, an endpoint id that is not valid stops pmg
+# before it checks in. pmg names the variable and the rule. The policy cache
+# of the endpoint does not apply, and pmg setup doctor says why. pmg does not
+# continue with no cloud policy and no message.
+
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env SAFEDEP_API_KEY=
+env SAFEDEP_TENANT_ID=
+env PMG_CLOUD_ENABLED=
+mkdir $WORK/home
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+policy-cache $WORK/config policy.textproto
+
+env PMG_CLOUD_ENDPOINT_ID=
+env SAFEDEP_ENDPOINT_ID='runner 7'
+! exec pmg cloud sync
+stderr InvalidEndpointID
+stderr 'SAFEDEP_ENDPOINT_ID'
+stderr 'white space'
+
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "fail"'
+stdout '"name": "cloud-policy",\s+"category": "Cloud",\s+"status": "fail"'
+! stdout '"state": "applied"'
+
+-- config/config.yml --
+cloud:
+  enabled: true
+  policy: true
+  malysis_bundle: false
+  auto_sync:
+    enabled: false
+-- policy.textproto --
+spec {
+  core {
+    package_rules {
+      rule_id: "r_acceptance_block"
+      selector { purl: "pkg:npm/left-pad" }
+      effect: EFFECT_BLOCK
+      reason: "acceptance block"
+    }
+  }
+}
