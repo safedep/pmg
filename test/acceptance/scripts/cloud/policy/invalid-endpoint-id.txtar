@@ -1,7 +1,8 @@
 # guarantee: with cloud sync on, an endpoint id that is not valid stops pmg
 # before it checks in. pmg names the variable and the rule. The policy cache
 # of the endpoint does not apply, and pmg setup doctor says why. pmg does not
-# continue with no cloud policy and no message.
+# continue with no cloud policy and no message. pmg proxy stop still runs, so
+# the id does not keep a user from stopping a running proxy.
 
 env HOME=$WORK/home
 env PMG_CONFIG_DIR=$WORK/config
@@ -19,6 +20,10 @@ env SAFEDEP_ENDPOINT_ID='runner 7'
 stderr InvalidEndpointID
 stderr 'SAFEDEP_ENDPOINT_ID'
 stderr 'white space'
+
+exec pmg proxy stop --if-running
+stdout 'Nothing to stop'
+! stderr InvalidEndpointID
 
 exec pmg setup info --json
 stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "fail"'

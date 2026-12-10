@@ -125,9 +125,7 @@ func main() {
 				ui.ErrorExit(eventlogInitError(eventlogErr))
 			}
 
-			// pmg setup reports an endpoint id that is not valid as a check
-			// result. Each other command stops before it checks in.
-			if !isInternalCommand(cmd) && !isSetupCommand(cmd) {
+			if endpointIDCheckWanted(cmd) {
 				if err := audit.CheckEndpointID(config.Get()); err != nil {
 					ui.ErrorExit(err)
 				}
@@ -326,6 +324,17 @@ func isSetupCommand(cmd *cobra.Command) bool {
 		}
 	}
 	return false
+}
+
+// endpointIDCheckWanted reports whether cmd stops on an endpoint id that is
+// not valid, before it checks in. pmg setup reports the id as a check result.
+// pmg proxy stop must stop a running proxy whatever the id is.
+func endpointIDCheckWanted(cmd *cobra.Command) bool {
+	return !isInternalCommand(cmd) && !isSetupCommand(cmd) && !isProxyStopCommand(cmd)
+}
+
+func isProxyStopCommand(cmd *cobra.Command) bool {
+	return cmd.Name() == "stop" && cmd.HasParent() && cmd.Parent().Name() == "proxy"
 }
 
 // isProxyCommand reports whether cmd is `pmg proxy` or one of its subcommands.

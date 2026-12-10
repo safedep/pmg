@@ -526,8 +526,8 @@ white space, control character or format character. PMG does not check the confi
 `cloud.enabled: true`, an ID that fails the check stops each PMG command with the error code
 `InvalidEndpointID`, before PMG checks in. The error names the variable and the rule. PMG does
 not fall back to the machine identity, because machines that share a cloned machine identity would
-then report as one endpoint. `pmg setup doctor` still runs, and its Endpoint id check shows the
-cause.
+then report as one endpoint. `pmg setup doctor` and `pmg proxy stop` still run. The Endpoint id
+check of `pmg setup doctor` shows the cause.
 
 ### Context of each event
 
