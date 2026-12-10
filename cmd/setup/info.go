@@ -300,6 +300,9 @@ func credentialsLabel(status cloudauth.KeyStatus, resolveErr error) string {
 		if errors.Is(resolveErr, cloud.ErrInvalidUserCloudFile) {
 			return "unknown, the SafeDep user cloud file is not valid. Run 'pmg setup doctor' for the error"
 		}
+		if errors.Is(resolveErr, cloud.ErrIncompleteCredentials) {
+			return "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID), not usable. Set both or unset both"
+		}
 		return "not configured (run 'pmg cloud login' or set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID)"
 	}
 

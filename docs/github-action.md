@@ -99,6 +99,7 @@ Cloud inputs are an exception.
 With `api-key`, or with `tenant-id` in [OIDC mode](#use-github-oidc-instead-of-an-api-key), the action exports `PMG_CLOUD_ENABLED=true`.
 It sets `PMG_CLOUD_AUTO_SYNC_ENABLED=true` in server mode and `false` in shim mode.
 It also exports `PMG_CLOUD_ENDPOINT_ID`, with `gh:<owner>/<repo>` as its default.
+When the job sets `SAFEDEP_ENDPOINT_ID`, the action exports no default.
 These variables override the corresponding `config-file` values.
 Use `endpoint-id` to set another identity.
 With `sandbox: true` and an empty `sandbox-driver`, the action also exports `PMG_SANDBOX_DRIVER=landlock`.
@@ -198,7 +199,10 @@ With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.
 When the job sets `SAFEDEP_ENDPOINT_ID` and `endpoint-id` is empty, the action sets no default.
 PMG then uses `SAFEDEP_ENDPOINT_ID`, the endpoint ID that each SafeDep tool of the job uses.
-A `cloud.endpoint_id` in `config-file`, or a `PMG_CLOUD_ENDPOINT_ID` in the job environment, still wins over `SAFEDEP_ENDPOINT_ID`.
+The action exports `SAFEDEP_ENDPOINT_ID` to the later steps, also when the env of the action step sets it.
+A `PMG_CLOUD_ENDPOINT_ID` in the job environment still wins over `SAFEDEP_ENDPOINT_ID`.
+A `cloud.endpoint_id` in `config-file` also wins, when PMG loads `config-file`.
+On a runner with a [managed config](config.md#globally-managed-configuration), PMG loads the managed config and not `config-file`.
 Under a global config with `global_lockdown: true`, PMG takes no endpoint ID from the job.
 It ignores `SAFEDEP_ENDPOINT_ID`, the `endpoint-id` input and the `gh:<owner>/<repo>` ID.
 It uses `cloud.endpoint_id` of the global config, then the endpoint ID file, then the machine ID.

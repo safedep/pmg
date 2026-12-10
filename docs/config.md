@@ -571,8 +571,8 @@ the two folders are not a link or a junction. On macOS, PMG does not read access
 Under lockdown with `cloud.enabled: true` and no `cloud.endpoint_id`, an endpoint ID file that is
 not valid, that PMG cannot read, or that another account can change stops each PMG command with the
 error code `InvalidEndpointID`.
-`pmg setup doctor` and `pmg proxy stop` still run. The Endpoint id check of `pmg setup doctor`
-shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
+The `pmg setup` commands, the `pmg config` commands and `pmg proxy stop` still run. The Endpoint id
+check of `pmg setup doctor` shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
 file.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
@@ -582,7 +582,8 @@ white space, control character or format character. PMG does not check the confi
 `cloud.enabled: true`, an ID that fails the check stops each PMG command with the error code
 `InvalidEndpointID`, before PMG checks in. The error names the variable and the rule. PMG does
 not fall back to the machine identity, because machines that share a cloned machine identity would
-then report as one endpoint. `pmg setup doctor` and `pmg proxy stop` still run. The Endpoint id
+then report as one endpoint. The `pmg setup` commands, the `pmg config` commands and
+`pmg proxy stop` still run, so you can set `cloud.endpoint_id` to repair the ID. The Endpoint id
 check of `pmg setup doctor` shows the cause.
 
 ### Context of each event

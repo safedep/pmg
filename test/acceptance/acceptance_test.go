@@ -5,8 +5,10 @@ package acceptance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -423,6 +425,11 @@ func saveManagedConfig(path string) (managedConfigSnapshot, error) {
 		return s, fmt.Errorf("acceptance: managed config %s is not a regular file, and the suite does not change it", path)
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrPermission) {
+		// A run that cannot read the file cannot write it, and the scripts
+		// that write it skip that run.
+		return managedConfigSnapshot{}, nil
+	}
 	if err != nil {
 		return s, fmt.Errorf("acceptance: read managed config %s: %w", path, err)
 	}

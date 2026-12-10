@@ -170,6 +170,11 @@ func TestCredentialsLabel(t *testing.T) {
 			want:       "unknown, the SafeDep user cloud file is not valid. Run 'pmg setup doctor' for the error",
 		},
 		{
+			name:       "only one of the environment pair",
+			resolveErr: cloudauth.IncompleteCredentialsError(fmt.Errorf("%w: SAFEDEP_API_KEY is set but SAFEDEP_TENANT_ID is not", cloud.ErrIncompleteCredentials)),
+			want:       "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID), not usable. Set both or unset both",
+		},
+		{
 			name:       "no credentials",
 			resolveErr: cloud.ErrMissingCredentials,
 			want:       "not configured (run 'pmg cloud login' or set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID)",
