@@ -16,11 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/safedep/dry/cloud/managed"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/updater"
 	"github.com/safedep/dry/updater/install"
 	"github.com/safedep/pmg/config"
-	"github.com/safedep/pmg/internal/platform"
 	"github.com/safedep/pmg/internal/ui"
 )
 
@@ -39,10 +39,12 @@ const (
 	OffCI      Off = "off in CI"
 )
 
-// Env is what Gate reads from the machine.
+// Env is what Gate reads from the machine. ManagedSources returns the
+// managed sources that the SafeDep tools share.
 type Env struct {
-	Getenv func(string) string
-	Exists func(string) bool
+	Getenv         func(string) string
+	Exists         func(string) bool
+	ManagedSources func() ([]string, error)
 }
 
 // OSEnv reads the real environment and file system. Exists fails closed. A
@@ -54,13 +56,14 @@ func OSEnv() Env {
 			_, err := os.Stat(path)
 			return !errors.Is(err, fs.ErrNotExist)
 		},
+		ManagedSources: managed.Sources,
 	}
 }
 
 // Gate returns why the background check is off. A managed endpoint gets its
 // updates from MDM or the SafeDep CLI, so PMG must not tell its user to upgrade.
 func Gate(cfg *config.RuntimeConfig, env Env) Off {
-	if managed(cfg, env) {
+	if isManaged(cfg, env) {
 		return OffManaged
 	}
 	// The config loader maps the variable onto the key. The direct read keeps
@@ -74,13 +77,20 @@ func Gate(cfg *config.RuntimeConfig, env Env) Off {
 	return ""
 }
 
-// managed fails closed. A managed config that PMG refuses still marks a
-// managed endpoint, as in pmg setup doctor.
-func managed(cfg *config.RuntimeConfig, env Env) bool {
+// isManaged fails closed. A managed config that PMG refuses still marks a
+// managed endpoint, as in pmg setup doctor. When the OS gives no folder for
+// the managed sources, PMG cannot see a managed source that IT installed, so
+// the machine also counts as managed.
+func isManaged(cfg *config.RuntimeConfig, env Env) bool {
 	if cfg.IsManaged() || cfg.ManagedConfigError() != nil {
 		return true
 	}
-	for _, path := range platform.SharedManagedFilePaths() {
+	sources, err := env.ManagedSources()
+	if err != nil {
+		log.Warnf("update check: cannot find the managed sources, so the machine counts as managed: %v", err)
+		return true
+	}
+	for _, path := range sources {
 		if env.Exists(path) {
 			return true
 		}

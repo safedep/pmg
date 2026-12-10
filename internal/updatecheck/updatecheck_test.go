@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/safedep/dry/cloud/managed"
 	"github.com/safedep/dry/updater/install"
 	"github.com/safedep/pmg/config"
-	"github.com/safedep/pmg/internal/platform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,19 +30,22 @@ func fakeEnv(env map[string]string, existing ...string) Env {
 			}
 			return false
 		},
+		ManagedSources: managed.Sources,
 	}
 }
 
 func TestGate(t *testing.T) {
-	shared := platform.SharedManagedFilePaths()
+	shared, err := managed.Sources()
+	require.NoError(t, err)
 	require.NotEmpty(t, shared)
 
 	tests := []struct {
-		name    string
-		disable bool
-		env     map[string]string
-		exists  []string
-		want    Off
+		name       string
+		disable    bool
+		env        map[string]string
+		exists     []string
+		sourcesErr error
+		want       Off
 	}{
 		{name: "on by default"},
 		{name: "config opt-out", disable: true, want: OffUser},
@@ -52,13 +56,18 @@ func TestGate(t *testing.T) {
 		{name: "GitHub Actions", env: map[string]string{"GITHUB_ACTIONS": "true"}, want: OffCI},
 		{name: "shared managed file", exists: shared[len(shared)-1:], want: OffManaged},
 		{name: "managed wins over the config opt-out", disable: true, exists: shared[:1], want: OffManaged},
+		{name: "no folder for the managed sources", sourcesErr: errors.New("no ProgramData folder"), want: OffManaged},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.Config.DisableUpdateCheck = tt.disable
-			assert.Equal(t, tt.want, Gate(&cfg, fakeEnv(tt.env, tt.exists...)))
+			env := fakeEnv(tt.env, tt.exists...)
+			if tt.sourcesErr != nil {
+				env.ManagedSources = func() ([]string, error) { return nil, tt.sourcesErr }
+			}
+			assert.Equal(t, tt.want, Gate(&cfg, env))
 		})
 	}
 }
