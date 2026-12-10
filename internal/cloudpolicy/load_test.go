@@ -164,7 +164,8 @@ func TestLoadUnderLockdownNamesTheEndpointFromTheManagedSourcesOnly(t *testing.T
 	tests := []struct {
 		name           string
 		env            map[string]string
-		envEndpointID  string // the id that the environment gives
+		hosts          []environment.Host // replaces the detected hosts
+		envEndpointID  string             // the id that the environment gives
 		file           endpointsync.ResolvedEndpointID
 		wantEndpointID string // "" is the machine id
 	}{
@@ -187,8 +188,8 @@ func TestLoadUnderLockdownNamesTheEndpointFromTheManagedSourcesOnly(t *testing.T
 			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
 		},
 		{
-			name:          "the variables of a Pod",
-			env:           map[string]string{"KUBE_CLUSTER_NAME": "", "KUBE_NAMESPACE": "x", "KUBE_WORKLOAD_NAME": "y"},
+			name:          "a Pod",
+			hosts:         []environment.Host{environment.Kubernetes{Namespace: "x", WorkloadName: "y"}},
 			envEndpointID: "k8s:x/y",
 			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
 		},
@@ -210,6 +211,9 @@ func TestLoadUnderLockdownNamesTheEndpointFromTheManagedSourcesOnly(t *testing.T
 				t.Setenv(key, value)
 			}
 			env := environment.Detect()
+			if tt.hosts != nil {
+				env = environment.New(tt.hosts...)
+			}
 			envIDs := []string{os.Getenv(endpointsync.EndpointIDEnvVar)}
 			for _, host := range env.Hosts() {
 				envIDs = append(envIDs, host.EndpointID())

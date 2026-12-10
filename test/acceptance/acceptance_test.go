@@ -376,10 +376,15 @@ func isolateEnforcement(env *testscript.Env, pmgBin string) error {
 	enforceSerial.Lock()
 	statePath := filepath.Join(env.WorkDir, "proxy-state.json")
 	env.Setenv("ENFORCE_STATE", statePath)
-	saved, err := saveManagedConfig(config.SystemConfigFilePath())
-	if err != nil {
-		enforceSerial.Unlock()
-		return err
+	// A host that cannot enforce skips each script that changes the managed
+	// config, so its managed config needs no snapshot.
+	var saved managedConfigSnapshot
+	if hostCanEnforce() {
+		var err error
+		if saved, err = saveManagedConfig(config.SystemConfigFilePath()); err != nil {
+			enforceSerial.Unlock()
+			return err
+		}
 	}
 	env.Defer(func() {
 		defer enforceSerial.Unlock()

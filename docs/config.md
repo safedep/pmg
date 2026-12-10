@@ -545,10 +545,12 @@ folder and each folder above it. No group or other account can write them, excep
 above the folder of the file. PMG refuses a file that an account other than root can write, for example a
 root-owned file with mode `0664`. On Windows, Administrators or SYSTEM own the file, its folder and
 the folder above it. No other account can change or delete the file or its folder. The file and
-the two folders are not a link or a junction.
+the two folders are not a link or a junction. On macOS, PMG does not read access control lists
+(ACLs). Do not give another account write access to the file or its folders through an ACL.
 
-With `cloud.enabled: true`, an endpoint ID file that is not valid, that PMG cannot read, or that
-another account can change stops each PMG command with the error code `InvalidEndpointID`.
+Under lockdown with `cloud.enabled: true` and no `cloud.endpoint_id`, an endpoint ID file that is
+not valid, that PMG cannot read, or that another account can change stops each PMG command with the
+error code `InvalidEndpointID`.
 `pmg setup doctor` and `pmg proxy stop` still run. The Endpoint id check of `pmg setup doctor`
 shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
 file.
