@@ -169,3 +169,29 @@ func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
 		})
 	}
 }
+
+// Each event of a run carries the CI job, the Pod and the agent that the
+// process detects. The sink that Initialize builds must get that detection.
+func TestInitializeGivesTheCloudSinkTheDetectedEnvironment(t *testing.T) {
+	t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+	t.Setenv("PMG_STATE_DIR", t.TempDir())
+	config.Reload()
+	t.Cleanup(config.Reload)
+	cfg := config.Get()
+	cfg.Config.Cloud.Enabled = true
+
+	require.NoError(t, Initialize(cfg))
+	t.Cleanup(func() {
+		assert.NoError(t, Close())
+		resetGlobal()
+	})
+
+	var sink *cloudSink
+	for _, s := range global.sinks {
+		if cs, ok := s.(*cloudSink); ok {
+			sink = cs
+		}
+	}
+	require.NotNil(t, sink)
+	assert.Same(t, detectEnvironment(), sink.env)
+}

@@ -1,6 +1,7 @@
 package cloudpolicy
 
 import (
+	"bytes"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,7 +10,9 @@ import (
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
 	"github.com/safedep/dry/cloud/configsync"
+	drylog "github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -360,4 +363,25 @@ func TestCacheMovedWithCloudPolicyOff(t *testing.T) {
 	writeCache(t, cfg, cloudpolicytest.Policy(blockEvil()), 48)
 
 	assert.False(t, st.CacheMoved())
+}
+
+// An invalid user cloud file hides the login, so pmg loads the cache with no
+// tenant. The log must say why, and the cached policy still applies.
+func TestRuntimeLoadAtStartWarnsAboutAnInvalidUserCloudFile(t *testing.T) {
+	cfg := newTestConfig(t)
+	writeCache(t, cfg, cloudpolicytest.Policy(blockEvil()), 48)
+	path := cloudauthtest.IsolateKeyStorage(t)
+	cloudauthtest.WriteUserCloudFile(t, path, "vault")
+	var logs bytes.Buffer
+	restore := drylog.SwapGlobalForTest(&logs)
+	defer restore()
+
+	rt := &Runtime{}
+	rt.LoadAtStart(cfg)
+	rt.Publish(cfg)
+
+	assert.Regexp(t, `"level":"WARN","msg":"cloud policy: cannot read the key storage`, logs.String())
+	assert.Contains(t, logs.String(), path)
+	_, blocked := rt.Current().Block(npm, "evil", "1.0.0")
+	assert.True(t, blocked)
 }
