@@ -164,8 +164,8 @@ func TestCloudCredentialsCheckRunsOnlyWithCloudOn(t *testing.T) {
 }
 
 // A status screen runs pmg setup info --local --json. It must not read the
-// keychain, which can show a prompt, and it must not start a cloud sync.
-func TestSetupInfoLocalSkipsKeychainChecksAndBackgroundSync(t *testing.T) {
+// keychain, which can show a prompt.
+func TestSetupInfoLocalSkipsKeychainChecks(t *testing.T) {
 	t.Cleanup(config.Reload)
 	// The credential file makes the result the same on every host. A
 	// credential check that runs fails on the missing file.
@@ -176,11 +176,6 @@ func TestSetupInfoLocalSkipsKeychainChecksAndBackgroundSync(t *testing.T) {
 
 	for _, local := range []bool{true, false} {
 		t.Run(fmt.Sprintf("local=%v", local), func(t *testing.T) {
-			suppressed := false
-			original := suppressBackgroundSync
-			suppressBackgroundSync = func() { suppressed = true }
-			t.Cleanup(func() { suppressBackgroundSync = original })
-
 			args := []string{"--json"}
 			if local {
 				args = append(args, "--local")
@@ -193,7 +188,6 @@ func TestSetupInfoLocalSkipsKeychainChecksAndBackgroundSync(t *testing.T) {
 
 			var report statusReport
 			require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-			assert.Equal(t, local, suppressed)
 			assert.Equal(t, local, LocalOnly(cmd))
 
 			idx := slices.IndexFunc(report.Checks, func(c statusCheck) bool { return c.Name == checkCloudCredentials })

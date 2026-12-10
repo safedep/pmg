@@ -29,9 +29,6 @@ const (
 	notCheckedLocal = "not checked with --local"
 )
 
-// suppressBackgroundSync is a variable so that a test can see the call.
-var suppressBackgroundSync = audit.SuppressBackgroundSync
-
 func NewInfoCommand() *cobra.Command {
 	var jsonOut, local bool
 
@@ -39,10 +36,6 @@ func NewInfoCommand() *cobra.Command {
 		Use:   "info",
 		Short: "Show information about PMG setup and configuration.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if local {
-				suppressBackgroundSync()
-			}
-
 			if jsonOut {
 				return writeStatusJSON(cmd.OutOrStdout(), collectInfoReport(config.Get(), local))
 			}

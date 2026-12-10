@@ -440,6 +440,12 @@
   tier: P2
   guarantee: "With cloud sync on, pmg setup doctor fails the Cloud credentials check when PMG_CLOUD_CREDENTIAL_FILE names a file that pmg cannot use, also when SAFEDEP_API_KEY is set, and names the fix. pmg setup info names the credential file, not the environment key."
   labels: [cloud, doctor, offline]
+- id: cloud/credentials/setup-info-local-starts-no-sync
+  title: "setup info --local reads no credentials and starts no background sync"
+  category: cloud
+  tier: P1
+  guarantee: "pmg setup info --local does not check the cloud credentials and does not start the background sync. Without --local, the same run checks the credentials and starts the sync."
+  labels: [cloud, doctor, offline]
 # The two rows below have no script. A script must write an API key with an
 # expiry to the OS keychain. The Linux runners have no keychain, and on macOS
 # the script would write to the login keychain of the user who runs it.

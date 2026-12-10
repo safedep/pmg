@@ -54,6 +54,12 @@ func main() {
 		Use:              "pmg",
 		TraverseChildren: true,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			// Each exit path below runs the exit hook, and the hook starts the
+			// background sync. A local-only status run must start none.
+			if setup.LocalOnly(cmd) {
+				audit.SuppressBackgroundSync()
+			}
+
 			// Always set this first because we will override the log
 			// level if debug or verbose is set
 			if logFile != "" {
