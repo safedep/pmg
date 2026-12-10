@@ -56,6 +56,7 @@ func TestActionRequiresMalysisBundle(t *testing.T) {
 		wantStrict, wantError         bool
 	}{
 		{"cold CI", "true", "true", "yes", 0, true, false},
+		{"bundle off", "true", "false", "yes", 0, false, false},
 		{"cold fetch failed", "true", "true", "yes", 1, true, true},
 		{"cloud off", "false", "true", "yes", 1, false, false},
 		{"older PMG with pilot in config", "true", "true", "no", 0, false, true},
@@ -103,6 +104,7 @@ func TestActionShimSuppressesDetachedSyncBeforePreflight(t *testing.T) {
 	require.NoError(t, os.WriteFile(bin, []byte(`#!/bin/sh
 printf '%s %s\n' "${PMG_BACKGROUND_SYNC_CHILD:-off}" "$*" >>"$CALLS"
 case "$*" in
+  'config get cloud.malysis_bundle') echo true ;;
   'setup install') test "${PMG_BACKGROUND_SYNC_CHILD:-}" = 1 ;;
   'cloud sync --help') echo '--require-policy --require-malysis-bundle' ;;
 esac
@@ -115,5 +117,5 @@ esac
 	require.NoError(t, err, string(out))
 	data, err := os.ReadFile(calls)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"1 setup install", "1 cloud sync --help", "off cloud sync --require-policy --timeout 20s", "off cloud sync --require-malysis-bundle --timeout 2m"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
+	assert.Equal(t, []string{"1 setup install", "1 cloud sync --help", "off cloud sync --require-policy --timeout 20s", "1 config get cloud.malysis_bundle", "off cloud sync --require-malysis-bundle --timeout 2m"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
 }

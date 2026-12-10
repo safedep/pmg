@@ -917,7 +917,7 @@
   title: "CI can require a readable Malysis bundle"
   category: cloud
   tier: P0
-  guarantee: "A cold runner with the bundle enabled fails its strict sync when it cannot reach the cloud."
+  guarantee: "Strict bundle sync fails when sync is disabled or a cold runner cannot reach the cloud."
   labels: [cloud, offline]
 - id: cloud/malysis-bundle/setup-info
   title: "Setup info shows the local Threat Intel bundle"
@@ -941,5 +941,5 @@
   title: "PMG honors the bundle refresh interval"
   category: cloud
   tier: P0
-  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes."
+  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes. A failed required refresh returns an error even with a readable bundle."
   labels: [cloud, offline]

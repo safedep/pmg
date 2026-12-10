@@ -15,6 +15,8 @@ import (
 	"github.com/safedep/pmg/internal/cloudpolicy"
 )
 
+var ErrBundleSyncDisabled = errors.New("SafeDep Threat Intel bundle sync is disabled")
+
 const DefaultBundleTimeout = 15 * time.Minute
 
 // BundleStaleAfter is the age of the bundle after which PMG reports it as
@@ -100,7 +102,7 @@ func RequireBundle(ctx context.Context, cfg *config.RuntimeConfig, timeout time.
 
 func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, timeout time.Duration) (malysisbundle.State, error) {
 	if !cfg.MalysisBundleSyncEnabled() {
-		return malysisbundle.State{}, nil
+		return malysisbundle.State{}, ErrBundleSyncDisabled
 	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -127,6 +129,9 @@ func (s steps) requireBundle(ctx context.Context, cfg *config.RuntimeConfig, tim
 	}
 	// Another process may have published while this command waited for the lock.
 	state, readErr := BundleState(cfg)
+	if err == nil && readErr == nil && !bundleCurrent(cfg, state) {
+		return state, errors.New("required bundle refresh did not run")
+	}
 	return state, errors.Join(err, readErr)
 }
 
