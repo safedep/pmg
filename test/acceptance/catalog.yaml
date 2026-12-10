@@ -539,6 +539,12 @@
   tier: P1
   guarantee: "With no PMG_CLOUD_ENDPOINT_ID, pmg names its endpoint SAFEDEP_ENDPOINT_ID and applies the policy cache of that endpoint. PMG_CLOUD_ENDPOINT_ID wins over SAFEDEP_ENDPOINT_ID."
   labels: [cloud, policy, endpoint, offline]
+- id: cloud/policy/lockdown-ignores-shared-endpoint-id
+  title: "global_lockdown ignores SAFEDEP_ENDPOINT_ID"
+  category: cloud
+  tier: P1
+  guarantee: "Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID. The variable does not move the endpoint, the policy cache of the endpoint that it names does not apply, and a value that is not valid does not stop pmg."
+  labels: [cloud, policy, endpoint, managed, lockdown]
 - id: cloud/policy/doctor-shows-revision
   title: "doctor shows the applied policy revision"
   category: cloud

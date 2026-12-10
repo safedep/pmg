@@ -137,17 +137,21 @@ func TestEndpointIdentityRefusesAnInvalidEndpointID(t *testing.T) {
 // With cloud sync on, an endpoint id that is not valid stops each command
 // before it checks in. Otherwise the policy cache of the endpoint stops to
 // apply and no message says why. pmg's own id wins, so a valid
-// PMG_CLOUD_ENDPOINT_ID hides an invalid SAFEDEP_ENDPOINT_ID.
+// PMG_CLOUD_ENDPOINT_ID hides an invalid SAFEDEP_ENDPOINT_ID. Under
+// global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, so a user value cannot
+// stop pmg on a locked endpoint.
 func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
 	tests := []struct {
 		name          string
 		cloudEnabled  bool
+		locked        bool
 		pmgEndpointID string
 		wantErr       bool
 	}{
 		{name: "cloud sync on", cloudEnabled: true, wantErr: true},
 		{name: "cloud sync off", cloudEnabled: false},
 		{name: "PMG_CLOUD_ENDPOINT_ID wins", cloudEnabled: true, pmgEndpointID: "runner-7"},
+		{name: "global_lockdown ignores SAFEDEP_ENDPOINT_ID", cloudEnabled: true, locked: true},
 	}
 
 	for _, tt := range tests {
@@ -158,6 +162,9 @@ func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
 			config.Reload()
 			t.Cleanup(config.Reload)
 			config.Get().Config.Cloud.Enabled = tt.cloudEnabled
+			if tt.locked {
+				config.Get().LockForTest()
+			}
 
 			err := CheckEndpointID(config.Get())
 

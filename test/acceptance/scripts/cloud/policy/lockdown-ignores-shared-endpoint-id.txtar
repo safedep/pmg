@@ -1,0 +1,55 @@
+# guarantee: under global_lockdown, pmg ignores SAFEDEP_ENDPOINT_ID. A user
+# cannot move the endpoint with it. pmg does not apply the policy cache of the
+# endpoint that the variable names. A value that is not valid does not stop
+# pmg.
+
+[!root] skip 'the managed config needs root'
+[windows] skip 'the managed config of this script is a Unix path'
+
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env SAFEDEP_API_KEY=
+env SAFEDEP_TENANT_ID=
+env PMG_CLOUD_ENABLED=
+mkdir $WORK/home
+mkdir $WORK/config
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+policy-cache $WORK/config policy.textproto
+env PMG_CLOUD_ENDPOINT_ID=
+
+# The harness restores the managed config when the script ends.
+mkdir -p /etc/safedep/pmg
+cp managed.yml /etc/safedep/pmg/config.yml
+
+env SAFEDEP_ENDPOINT_ID=runner-7
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "pass"'
+! stdout 'runner-7'
+! stdout '"state": "applied"'
+
+env SAFEDEP_ENDPOINT_ID='runner 7'
+exec pmg config path
+! stderr InvalidEndpointID
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "pass"'
+
+-- managed.yml --
+global_lockdown: true
+cloud:
+  enabled: true
+  policy: true
+  malysis_bundle: false
+  auto_sync:
+    enabled: false
+-- policy.textproto --
+spec {
+  core {
+    package_rules {
+      rule_id: "r_acceptance_block"
+      selector { purl: "pkg:npm/left-pad" }
+      effect: EFFECT_BLOCK
+      reason: "acceptance block"
+    }
+  }
+}

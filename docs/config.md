@@ -464,6 +464,8 @@ When lockdown is on:
 - **Configuration environment overrides do not apply.** This includes `PMG_INSECURE_INSTALLATION`,
   which otherwise bypasses malware blocking. `PMG_SANDBOX_DRIVER` and `PMG_DISABLE_TELEMETRY`
   still apply.
+- **`SAFEDEP_ENDPOINT_ID` does not apply.** The user cannot move the endpoint. See
+  [Endpoint identity](#endpoint-identity).
 - **Project overlays do not apply.** PMG ignores saved overlays and refuses `pmg sandbox allow`.
 - **A sandbox profile resolves from managed locations only.** `sandbox.policies.<pm>.profile` and a parent a profile inherits resolve to a built-in profile, a template of the global config, an absolute path, or a path next to the global config file. PMG does not read the user profile directory, the user preset directory or the working directory, because the user writes them.
 
@@ -518,6 +520,11 @@ Precedence (highest to lowest):
 3. A hosted CI identity.
 4. A Kubernetes identity.
 5. The machine identity.
+
+Under [lockdown](#lockdown), PMG ignores `PMG_CLOUD_ENDPOINT_ID` and `SAFEDEP_ENDPOINT_ID`. A user
+sets these variables, so they must not move a locked endpoint. Only `cloud.endpoint_id` in the global
+config, the CI identity, the Kubernetes identity and the machine identity apply. PMG does not check
+an ignored `SAFEDEP_ENDPOINT_ID`, so a value that is not valid does not stop PMG.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no

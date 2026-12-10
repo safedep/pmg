@@ -12,8 +12,10 @@ import (
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
 	"github.com/safedep/dry/cloud/configsync"
+	"github.com/safedep/dry/cloud/endpointsync"
 	drylog "github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/stretchr/testify/assert"
@@ -140,6 +142,39 @@ func TestLoadRejectsAPolicyOfAnotherMachine(t *testing.T) {
 	assert.Nil(t, st.Applied, "no previous file, so the tool baseline applies")
 	assert.Zero(t, st.BlockEntries)
 	assert.NotEmpty(t, st.RejectedReason())
+}
+
+// Under global_lockdown the user must not move the endpoint with
+// SAFEDEP_ENDPOINT_ID. Otherwise pmg checks in as another endpoint, and the
+// policy cache of that endpoint applies in place of the policy that IT set
+// for this machine. The check-in and the cache must name the endpoint that
+// pmg names with no variable.
+func TestLoadUnderLockdownIgnoresTheSharedEndpointIDVariable(t *testing.T) {
+	cfg := newTestConfig(t)
+	cfg.Config.Cloud.EndpointID = ""
+	t.Setenv(endpointsync.EndpointIDEnvVar, "")
+	machine, err := audit.NewEndpointIdentityResolver(cfg).Resolve()
+	require.NoError(t, err)
+	require.NoError(t, cloudpolicytest.Write(cfg.CloudPolicyCacheDir(), cloudpolicytest.Policy(blockEvil()), cloudpolicytest.Header{
+		Tenant:    testTenant,
+		MachineID: machine.GetMachineId(),
+		Revision:  48,
+	}))
+
+	cfg.LockForTest()
+	t.Setenv(endpointsync.EndpointIDEnvVar, "user-moved")
+
+	checkIn, err := audit.NewEndpointIdentityResolver(cfg).Resolve()
+	require.NoError(t, err)
+	assert.Equal(t, machine.GetIdentifier(), checkIn.GetIdentifier())
+	assert.Equal(t, machine.GetMachineId(), checkIn.GetMachineId())
+
+	st := Load(cfg, testTenant)
+
+	assert.Equal(t, recordv1.ApplyState_APPLY_STATE_APPLIED, st.State)
+	require.NotNil(t, st.Applied, "the cache key is the machine id of the check-in")
+	assert.Equal(t, uint64(48), st.Applied.Revision)
+	assert.Equal(t, 1, st.BlockEntries)
 }
 
 func TestLoadFallsBackToThePreviousFile(t *testing.T) {

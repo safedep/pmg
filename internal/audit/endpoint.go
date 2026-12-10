@@ -23,6 +23,8 @@ var detectEnvironment = sync.OnceValue(func() *environment.Environment {
 // this endpoint. The root command calls it before the first check-in. An
 // endpoint id that is not valid fails each check-in and each policy fetch,
 // and the policy cache of the endpoint does not apply. pmg stops instead.
+// Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, so a value of it
+// that is not valid does not stop pmg.
 func CheckEndpointID(cfg *config.RuntimeConfig) error {
 	if !cfg.Config.Cloud.Enabled {
 		return nil
@@ -34,14 +36,20 @@ func CheckEndpointID(cfg *config.RuntimeConfig) error {
 // ResolveEndpointID returns the endpoint id that vet and the other SafeDep
 // tools on the same host give. cloud.endpoint_id, also set by
 // PMG_CLOUD_ENDPOINT_ID, wins over SAFEDEP_ENDPOINT_ID, the CI job and the
-// Pod. An id that is not valid is a usefulerror with the code
-// errcodes.InvalidEndpointID that wraps endpointsync.ErrInvalidEndpointID.
+// Pod. Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, because the
+// user sets it and a user value must not move a locked endpoint. An id that
+// is not valid is a usefulerror with the code errcodes.InvalidEndpointID that
+// wraps endpointsync.ErrInvalidEndpointID.
 func ResolveEndpointID(cfg *config.RuntimeConfig) (endpointsync.ResolvedEndpointID, error) {
-	return resolveEndpointID(cfg.Config.Cloud.EndpointID, detectEnvironment())
+	return resolveEndpointID(cfg.Config.Cloud.EndpointID, cfg.IsLocked(), detectEnvironment())
 }
 
-func resolveEndpointID(toolID string, env *environment.Environment) (endpointsync.ResolvedEndpointID, error) {
-	resolved, err := endpointsync.ResolveEndpointID(toolID, env)
+func resolveEndpointID(toolID string, locked bool, env *environment.Environment) (endpointsync.ResolvedEndpointID, error) {
+	var opts []endpointsync.ResolveEndpointIDOption
+	if locked {
+		opts = append(opts, endpointsync.WithoutEndpointIDVariable())
+	}
+	resolved, err := endpointsync.ResolveEndpointID(toolID, env, opts...)
 	if errors.Is(err, endpointsync.ErrInvalidEndpointID) {
 		return resolved, usefulerror.NewUsefulError().
 			Wrap(err).
@@ -63,16 +71,17 @@ func NewEndpointIdentityResolver(cfg *config.RuntimeConfig) endpointsync.Endpoin
 }
 
 func newEndpointIdentityResolver(cfg *config.RuntimeConfig, env *environment.Environment) endpointsync.EndpointIdentityResolver {
-	return endpointIdentityResolver{toolID: cfg.Config.Cloud.EndpointID, env: env}
+	return endpointIdentityResolver{toolID: cfg.Config.Cloud.EndpointID, locked: cfg.IsLocked(), env: env}
 }
 
 type endpointIdentityResolver struct {
 	toolID string
+	locked bool
 	env    *environment.Environment
 }
 
 func (r endpointIdentityResolver) Resolve() (*controltowerv1.EndpointIdentity, error) {
-	resolved, err := resolveEndpointID(r.toolID, r.env)
+	resolved, err := resolveEndpointID(r.toolID, r.locked, r.env)
 	if err != nil {
 		return nil, err
 	}
