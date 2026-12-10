@@ -54,6 +54,12 @@ func main() {
 		Use:              "pmg",
 		TraverseChildren: true,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			// Each exit path below runs the exit hook, and the hook starts the
+			// background sync. A local-only status run must start none.
+			if setup.LocalOnly(cmd) {
+				audit.SuppressBackgroundSync()
+			}
+
 			// Always set this first because we will override the log
 			// level if debug or verbose is set
 			if logFile != "" {
@@ -149,8 +155,14 @@ func main() {
 			// The cloud layer applies after the config loads and before the
 			// flags are final, so a flag on a key that the cloud policy sets
 			// fails. An internal command loads no policy: it does not touch
-			// the keychain for each run of a sandbox helper.
-			if !isInternalCommand(cmd) {
+			// the keychain for each run of a sandbox helper. A local-only
+			// status run reads no keychain, so it loads the cache without the
+			// tenant of the login.
+			switch {
+			case isInternalCommand(cmd):
+			case setup.LocalOnly(cmd):
+				cloudpolicy.Global().LoadAtStartForTenant(config.Get(), "")
+			default:
 				cloudpolicy.Global().LoadAtStart(config.Get())
 			}
 			if err := config.RejectCloudPolicyFlagOverrides(cmd); err != nil {

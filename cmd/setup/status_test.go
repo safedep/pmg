@@ -314,7 +314,7 @@ func TestCollectSandboxPolicies(t *testing.T) {
 
 func TestCollectCloudInfo(t *testing.T) {
 	t.Run("disabled cloud is omitted", func(t *testing.T) {
-		assert.Nil(t, collectCloudInfo(&config.RuntimeConfig{}, nil))
+		assert.Nil(t, collectCloudInfo(&config.RuntimeConfig{}, nil, false))
 	})
 
 	t.Run("enabled cloud carries endpoint and sync details", func(t *testing.T) {
@@ -328,7 +328,7 @@ func TestCollectCloudInfo(t *testing.T) {
 			},
 		}
 
-		info := collectCloudInfo(cfg, nil)
+		info := collectCloudInfo(cfg, nil, false)
 		require.NotNil(t, info)
 		assert.True(t, info.Enabled)
 		assert.Equal(t, "endpoint-1", info.EndpointID)
@@ -356,7 +356,7 @@ func TestSetupInfoReadsPublishedBundle(t *testing.T) {
 	state := fmt.Sprintf(`{"version":1,"revision":42,"generated_at":"2026-12-03T13:30:00.123456789+05:30","sha256":"%s"}`, digest)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600))
 
-	report := collectInfoReport(cfg)
+	report := collectInfoReport(cfg, false)
 	require.NotNil(t, report.Cloud)
 	bundle := report.Cloud.MalysisBundle
 	require.NotNil(t, bundle)
@@ -383,7 +383,7 @@ func TestStatusReportJSONParity(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	require.NoError(t, writeStatusJSON(&buf, buildStatusReport(cfg, results, nil)))
+	require.NoError(t, writeStatusJSON(&buf, buildStatusReport(cfg, results, nil, false)))
 
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &decoded))

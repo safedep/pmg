@@ -83,7 +83,7 @@ func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	cfg := config.Get()
 
 	bundle := readMalysisBundleInfo(cfg)
-	coreResults := runCoreChecks(cfg, bundle)
+	coreResults := runCoreChecks(cfg, bundle, false)
 	protectionResults := runProtectionChecks(coreResults)
 	allResults := append(coreResults, protectionResults...)
 
@@ -102,7 +102,10 @@ func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	return nil
 }
 
-func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []doctor.CheckResult {
+// runCoreChecks runs the checks that do not install a package. With local,
+// a check that reads a keychain does not run. Its result is StatusOff, so it
+// is not a failure and the health ignores it.
+func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local bool) []doctor.CheckResult {
 	checks := []doctor.Check{
 		{
 			Name:     checkConfigFile,
@@ -235,7 +238,12 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 		{
 			Name:     checkCA,
 			Category: "Security",
-			Run:      func() doctor.CheckResult { return caCheck(newKeypairLayout(cfg)) },
+			Run: func() doctor.CheckResult {
+				if skipsTrustStore(local) {
+					return skippedByLocal("The check reads the trust store in the keychain")
+				}
+				return caCheck(newKeypairLayout(cfg))
+			},
 		},
 		{
 			Name:     checkProxyEnforce,
@@ -261,6 +269,9 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 			Name:     checkCloudCredentials,
 			Category: categoryCloud,
 			Run: func() doctor.CheckResult {
+				if local {
+					return skippedByLocal("The check reads the credentials in the keychain")
+				}
 				status, err := cloudauth.ResolveStatus(time.Now())
 				return cloudCredentialsResult(status, err)
 			},
@@ -312,6 +323,14 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 		results = append(results, r)
 	}
 	return results
+}
+
+func skippedByLocal(reason string) doctor.CheckResult {
+	return doctor.CheckResult{
+		Status:  doctor.StatusOff,
+		Message: "Not checked with --local. " + reason,
+		Fix:     "Run pmg setup info without --local",
+	}
 }
 
 func checkSystemBinaryResult() doctor.CheckResult {

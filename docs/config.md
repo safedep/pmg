@@ -12,6 +12,25 @@ To see the configuration file path and activated configuration, run:
 pmg setup info
 ```
 
+To read only local state, for example for a status screen, add `--local`:
+
+```bash
+pmg setup info --json --local
+```
+
+With `--local`, PMG reads no keychain, makes no network call for the report and starts no
+background cloud sync. The JSON output keeps its shape:
+
+- The `cloud-credentials` check does not run. It has the status `off`, and its message starts with
+  `Not checked with --local`. `cloud.credentials` is `not checked with --local`.
+- On macOS the trust store of the CA is in the keychain, so the `ca-cert` check does not run.
+  `layers.ca.scope` is `unknown`.
+- A check that does not run has no effect on `health`.
+- PMG loads the cloud policy cache without the tenant check, because the tenant comes from the
+  keychain.
+
+`--local` does not stop telemetry. To stop it, set `PMG_DISABLE_TELEMETRY=true`.
+
 To edit configuration file:
 
 ```bash
