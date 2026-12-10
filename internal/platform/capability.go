@@ -22,6 +22,9 @@ const (
 	// OwnerOnlyFiles means a file has an owner uid and Unix mode bits, so pmg
 	// can check that only its owner can read it, as for a credential file.
 	OwnerOnlyFiles
+	// KeychainTrustStore means the OS trust store of the CA is a keychain.
+	// A check of CA trust runs security(1), which reads the keychain.
+	KeychainTrustStore
 )
 
 // Supports reports whether the current platform has the capability.
