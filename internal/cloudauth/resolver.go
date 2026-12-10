@@ -15,10 +15,10 @@ import (
 )
 
 // ResolveCredentials resolves the SafeDep Cloud API key credentials with the
-// resolver that the SafeDep tools share: SAFEDEP_API_KEY and
-// SAFEDEP_TENANT_ID first, then the key storage that the user cloud file
-// names. It returns the credentials and a close function that releases the
-// keychain. The close function is never nil.
+// resolver that the SafeDep tools share. The resolver reads SAFEDEP_API_KEY
+// and SAFEDEP_TENANT_ID first. Then it reads the key storage that the user
+// cloud file names. ResolveCredentials returns the credentials and a close
+// function that releases the keychain. The close function is never nil.
 //
 // A credential file in CredentialFileEnv takes precedence over both. A file
 // that pmg cannot use is an error, so pmg does not fall back to the
@@ -27,7 +27,10 @@ import (
 // An invalid user cloud file is a usefulerror with the code
 // errcodes.InvalidUserCloudFile that wraps cloud.ErrInvalidUserCloudFile.
 // pmg then does not know where the key is, and it must not run as if the user
-// had no login.
+// had no login. One half of the credentials is a usefulerror with the code
+// errcodes.IncompleteCloudCredentials that wraps
+// cloud.ErrIncompleteCredentials, so the user sees the fix and not a request
+// to log in.
 func ResolveCredentials() (*cloud.Credentials, func() error, error) {
 	noop := func() error { return nil }
 	if path := os.Getenv(CredentialFileEnv); path != "" {
@@ -51,6 +54,9 @@ func ResolveCredentials() (*cloud.Credentials, func() error, error) {
 		if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
 			return nil, noop, invalidUserCloudFileError(err)
 		}
+		if errors.Is(err, cloud.ErrIncompleteCredentials) {
+			return nil, noop, IncompleteCredentialsError(err)
+		}
 		return nil, noop, fmt.Errorf("failed to resolve cloud credentials: %w", err)
 	}
 
@@ -68,18 +74,42 @@ func resolveDefault(resolver cloud.CredentialResolver) (*cloud.Credentials, erro
 		return nil, err
 	}
 	if creds.Source() == cloud.CredentialSourceWorkloadIdentity {
-		return nil, fmt.Errorf("%w: SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not. "+
-			"pmg does not exchange the workload identity of the job itself. Use the PMG GitHub Action, "+
-			"or set %s to the file of 'pmg cloud workload exchange', or set SAFEDEP_API_KEY",
-			cloud.ErrIncompleteCredentials, CredentialFileEnv)
+		return nil, incompleteCredentialsError(
+			fmt.Errorf("%w: SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not", cloud.ErrIncompleteCredentials),
+			"SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not. pmg does not exchange the workload identity of the job itself",
+			WorkloadIdentityHelp)
 	}
 	return creds, nil
 }
 
+// WorkloadIdentityHelp says how a job gives pmg a workload credential.
+const WorkloadIdentityHelp = "Use the PMG GitHub Action, or set " + CredentialFileEnv +
+	" to the file of 'pmg cloud workload exchange', or set SAFEDEP_API_KEY"
+
+func incompleteCredentialsError(err error, human, help string) usefulerror.UsefulError {
+	return usefulerror.NewUsefulError().
+		Wrap(err).
+		WithCode(errcodes.IncompleteCloudCredentials).
+		WithHumanError(human).
+		WithHelp(help)
+}
+
+// IncompleteCredentialsError returns the usefulerror of err, which wraps
+// cloud.ErrIncompleteCredentials. Its help names the fix for the source that
+// holds one half of the credentials.
+func IncompleteCredentialsError(err error) usefulerror.UsefulError {
+	if usefulErr, ok := usefulerror.AsUsefulError(err); ok && usefulErr.Code() == errcodes.IncompleteCloudCredentials {
+		return usefulErr
+	}
+	return incompleteCredentialsError(err,
+		"The SafeDep Cloud credentials are incomplete ("+err.Error()+")",
+		"Set both SAFEDEP_API_KEY and SAFEDEP_TENANT_ID, or unset both and run 'pmg cloud login'")
+}
+
 // NewCredentialStore opens the credential store that ResolveCredentials
-// reads: the keychain profile of SAFEDEP_PROFILE, in the key storage that the
-// user cloud file names. An invalid user cloud file is the usefulerror of
-// ResolveCredentials.
+// reads. The store is the keychain profile of SAFEDEP_PROFILE, in the key
+// storage that the user cloud file names. An invalid user cloud file is the
+// usefulerror of ResolveCredentials.
 func NewCredentialStore() (cloud.CredentialStore, error) {
 	store, err := cloud.NewKeychainCredentialStore(cloud.WithProfile(cloud.ResolveProfile("")))
 	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {

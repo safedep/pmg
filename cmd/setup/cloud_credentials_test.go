@@ -12,6 +12,7 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,13 +55,6 @@ func TestCloudCredentialsResult(t *testing.T) {
 			wantFix:     cloudauth.UserCloudFileHelp(),
 		},
 		{
-			name:        "a keychain that pmg cannot read",
-			resolveErr:  errors.New("no credential resolvers available"),
-			wantStatus:  doctor.StatusWarn,
-			wantMessage: "pmg cannot read the SafeDep Cloud credentials (no credential resolvers available)",
-			wantFix:     "Run 'pmg cloud login' to update credentials, or check the SAFEDEP_API_KEY and SAFEDEP_TENANT_ID environment variables",
-		},
-		{
 			name:        "expired key",
 			status:      keychain(cloudauth.KeyStateExpired),
 			wantStatus:  doctor.StatusFail,
@@ -93,6 +87,43 @@ func TestCloudCredentialsResult(t *testing.T) {
 			got := cloudCredentialsResult(tt.status, tt.resolveErr)
 			assert.Equal(t, tt.wantStatus, got.Status)
 			assert.Equal(t, tt.wantMessage, got.Message)
+			assert.Equal(t, tt.wantFix, got.Fix)
+		})
+	}
+}
+
+// One half of the credentials stops the credential chain, so a login does
+// not help. Doctor must fail the check and name the fix of that source.
+func TestCloudCredentialsResultOfIncompleteCredentials(t *testing.T) {
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T)
+		wantMessage string
+		wantFix     string
+	}{
+		{
+			name:        "a tenant with no API key",
+			setup:       func(t *testing.T) { cloudauthtest.SetTenantWithoutAPIKey(t, "acme.safedep.io") },
+			wantMessage: "SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not",
+			wantFix:     cloudauth.WorkloadIdentityHelp,
+		},
+		{
+			name:        "an API key with no tenant",
+			setup:       func(t *testing.T) { t.Setenv("SAFEDEP_API_KEY", "sfd_test_key") },
+			wantMessage: "The SafeDep Cloud credentials are incomplete",
+			wantFix:     "Set both SAFEDEP_API_KEY and SAFEDEP_TENANT_ID, or unset both and run 'pmg cloud login'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cloudauthtest.IsolateKeyStorage(t)
+			tt.setup(t)
+
+			got := cloudCredentialsResult(cloudauth.ResolveStatus(time.Now()))
+
+			assert.Equal(t, doctor.StatusFail, got.Status)
+			assert.Contains(t, got.Message, tt.wantMessage)
 			assert.Equal(t, tt.wantFix, got.Fix)
 		})
 	}

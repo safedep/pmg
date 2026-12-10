@@ -173,6 +173,8 @@ func TestSyncFailureError(t *testing.T) {
 
 func TestPolicyFetchFailureError(t *testing.T) {
 	offline := fmt.Errorf("fetch policy: %w", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")})
+	invalidFilePath, invalidFile := invalidUserCloudFileErr(t)
+	incomplete := incompleteCredentialsErr(t)
 
 	tests := []struct {
 		name          string
@@ -227,6 +229,22 @@ func TestPolicyFetchFailureError(t *testing.T) {
 			expectedHuman: "Permission denied",
 		},
 		{
+			name:          "an invalid user cloud file keeps its own text",
+			err:           invalidFile,
+			applied:       52,
+			expectedCode:  errcodes.InvalidUserCloudFile,
+			expectedHuman: "pmg cannot read the key storage from " + invalidFilePath,
+			expectedHelp:  "Correct or remove " + invalidFilePath + `. Set cloud.key_storage to "keychain" or "file"`,
+		},
+		{
+			name:          "a tenant with no API key keeps its own text",
+			err:           incomplete,
+			applied:       52,
+			expectedCode:  errcodes.IncompleteCloudCredentials,
+			expectedHuman: "SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not. pmg does not exchange the workload identity of the job itself",
+			expectedHelp:  cloudauth.WorkloadIdentityHelp,
+		},
+		{
 			name:          "an authentication failure gets credential guidance",
 			err:           status.Error(codes.Unauthenticated, "invalid API key"),
 			applied:       52,
@@ -262,9 +280,23 @@ func invalidUserCloudFileErr(t *testing.T) (string, error) {
 	return path, err
 }
 
+// incompleteCredentialsErr returns the error of a job that sets
+// SAFEDEP_TENANT_ID with no SAFEDEP_API_KEY. pmg refuses the workload
+// identity exchange of the job.
+func incompleteCredentialsErr(t *testing.T) error {
+	t.Helper()
+	cloudauthtest.IsolateKeyStorage(t)
+	cloudauthtest.SetTenantWithoutAPIKey(t, "acme.safedep.io")
+	_, closeFn, err := cloudauth.ResolveCredentials()
+	require.NoError(t, closeFn())
+	require.ErrorIs(t, err, cloud.ErrIncompleteCredentials)
+	return err
+}
+
 func TestRequirePolicyError(t *testing.T) {
 	offline := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 	invalidFilePath, invalidFile := invalidUserCloudFileErr(t)
+	incomplete := incompleteCredentialsErr(t)
 
 	tests := []struct {
 		name          string
@@ -289,6 +321,12 @@ func TestRequirePolicyError(t *testing.T) {
 			err:           fmt.Errorf("%w: %w", cloudsync.ErrNoPolicy, invalidFile),
 			expectedCode:  errcodes.InvalidUserCloudFile,
 			expectedHuman: "pmg cannot read the key storage from " + invalidFilePath,
+		},
+		{
+			name:          "a tenant with no API key is not a missing login",
+			err:           fmt.Errorf("%w: %w", cloudsync.ErrNoPolicy, incomplete),
+			expectedCode:  errcodes.IncompleteCloudCredentials,
+			expectedHuman: "SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not. pmg does not exchange the workload identity of the job itself",
 		},
 		{
 			name:          "a busy sync lock",

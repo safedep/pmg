@@ -2,7 +2,6 @@ package cloudauth
 
 import (
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/safedep/dry/cloud"
@@ -104,18 +103,44 @@ func TestInvalidUserCloudFileNamesTheFile(t *testing.T) {
 }
 
 // pmg has no step that revokes a workload credential. An exchange in each pmg
-// process would leave one live credential for each command.
-func TestResolveCredentialsRefusesTheWorkloadIdentityExchange(t *testing.T) {
-	cloudauthtest.IsolateKeyStorage(t)
-	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.actions.example/token")
-	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
-	t.Setenv("SAFEDEP_TENANT_ID", testTenant)
-	require.NoError(t, os.Unsetenv("SAFEDEP_API_KEY"))
+// process would leave one live credential for each command. One half of the
+// credentials must name the fix, not ask for a login.
+func TestResolveCredentialsRefusesIncompleteCredentials(t *testing.T) {
+	tests := []struct {
+		name      string
+		setup     func(t *testing.T)
+		wantHuman string
+		wantHelp  string
+	}{
+		{
+			name:      "a tenant with no API key selects no workload identity exchange",
+			setup:     func(t *testing.T) { cloudauthtest.SetTenantWithoutAPIKey(t, testTenant) },
+			wantHuman: "pmg does not exchange the workload identity of the job itself",
+			wantHelp:  WorkloadIdentityHelp,
+		},
+		{
+			name:      "an API key with no tenant",
+			setup:     func(t *testing.T) { t.Setenv("SAFEDEP_API_KEY", "sfd_test_key") },
+			wantHuman: "SAFEDEP_API_KEY is set but SAFEDEP_TENANT_ID is not",
+			wantHelp:  "Set both SAFEDEP_API_KEY and SAFEDEP_TENANT_ID, or unset both and run 'pmg cloud login'",
+		},
+	}
 
-	creds, closeFn, err := ResolveCredentials()
-	require.NoError(t, closeFn())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cloudauthtest.IsolateKeyStorage(t)
+			tt.setup(t)
 
-	require.ErrorIs(t, err, cloud.ErrIncompleteCredentials)
-	assert.Nil(t, creds)
-	assert.Contains(t, err.Error(), CredentialFileEnv)
+			creds, closeFn, err := ResolveCredentials()
+			require.NoError(t, closeFn())
+
+			assert.Nil(t, creds)
+			require.ErrorIs(t, err, cloud.ErrIncompleteCredentials)
+			usefulErr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok)
+			assert.Equal(t, errcodes.IncompleteCloudCredentials, usefulErr.Code())
+			assert.Contains(t, usefulErr.HumanError(), tt.wantHuman)
+			assert.Equal(t, tt.wantHelp, usefulErr.Help())
+		})
+	}
 }

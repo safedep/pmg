@@ -66,6 +66,11 @@ const (
 	// not know where the API key is, and it does not guess.
 	InvalidUserCloudFile = "InvalidUserCloudFile"
 
+	// IncompleteCloudCredentials is returned when a credential source holds
+	// one half of the SafeDep Cloud credentials. pmg then does not read the
+	// next source.
+	IncompleteCloudCredentials = "IncompleteCloudCredentials"
+
 	// InvalidEndpointID is returned when cloud sync is on and the endpoint id
 	// that pmg resolves is not valid. Each check-in and each policy fetch
 	// would fail, so pmg stops.

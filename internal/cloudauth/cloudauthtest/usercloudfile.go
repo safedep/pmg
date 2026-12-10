@@ -43,3 +43,15 @@ func WriteUserCloudFile(t *testing.T, path, storage string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("cloud:\n  key_storage: "+storage+"\n"), 0o600))
 }
+
+// SetTenantWithoutAPIKey sets SAFEDEP_TENANT_ID and the token endpoint of a
+// GitHub Actions job, and unsets SAFEDEP_API_KEY. The shared resolver then
+// selects the workload identity of the job, which pmg refuses.
+func SetTenantWithoutAPIKey(t *testing.T, tenant string) {
+	t.Helper()
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.actions.example/token")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+	t.Setenv("SAFEDEP_TENANT_ID", tenant)
+	t.Setenv("SAFEDEP_API_KEY", "")
+	require.NoError(t, os.Unsetenv("SAFEDEP_API_KEY"))
+}

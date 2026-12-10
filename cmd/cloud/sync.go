@@ -180,6 +180,8 @@ func bundleFailureHelp(err error, dir string) string {
 		return fmt.Sprintf("Give your user read and write access to %s and its parent directory, then run 'pmg cloud sync' again.", dir)
 	case errors.Is(err, syscall.ENOSPC):
 		return fmt.Sprintf("Free disk space for %s, then run 'pmg cloud sync' again.", dir)
+	case errors.Is(err, cloud.ErrIncompleteCredentials):
+		return cloudauth.IncompleteCredentialsError(err).Help() + ", then run 'pmg cloud sync' again."
 	case errors.Is(err, cloud.ErrMissingCredentials), isRejection(err):
 		return cloudauth.CredentialHelp(cloudauth.KeyOriginUnknown) + ", then run 'pmg cloud sync' again."
 	case errors.Is(err, cloud.ErrInvalidUserCloudFile):
@@ -324,7 +326,11 @@ func policyFetchFailureError(err error, applied uint64, key *cloudauth.KeyStatus
 // isCredentialCode reports whether the user must fix the login or the key
 // storage, so the error keeps its own text and help.
 func isCredentialCode(code string) bool {
-	return isRejectionCode(code) || code == usefulerror.ErrMissingEntitlements || code == errcodes.InvalidUserCloudFile
+	switch code {
+	case usefulerror.ErrMissingEntitlements, errcodes.InvalidUserCloudFile, errcodes.IncompleteCloudCredentials:
+		return true
+	}
+	return isRejectionCode(code)
 }
 
 // isRejectionCode reports whether SafeDep Cloud rejected the credentials.
@@ -364,6 +370,12 @@ func syncFailureError(err error, key *cloudauth.KeyStatus) error {
 			WithCode(errcodes.Lifecycle).
 			WithHumanError("Another cloud sync is already in progress").
 			WithHelp("Wait for the in-progress sync to finish, then try again")
+	}
+
+	// One half of the credentials wraps cloud.ErrMissingCredentials too. A
+	// login does not fix it, so it keeps its own help.
+	if errors.Is(err, cloud.ErrIncompleteCredentials) {
+		return cloudauth.IncompleteCredentialsError(err)
 	}
 
 	if errors.Is(err, cloud.ErrMissingCredentials) {

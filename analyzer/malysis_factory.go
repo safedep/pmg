@@ -5,6 +5,7 @@ import (
 
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/internal/cloudauth"
 )
 
@@ -28,8 +29,12 @@ func newMalysisAnalyzer(config MalysisQueryAnalyzerConfig,
 	}
 
 	creds, closeResolver, err := resolveCredentials()
-	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
-		log.Warnf("pmg uses the community malysis analyzer, because it cannot read the key storage: %v", err)
+	if isCloudSetupError(err) {
+		message := "PMG uses the community malware analysis, because the SafeDep Cloud login does not apply. " + setupErrorText(err)
+		log.Warnf("%s: %v", message, err)
+		if config.Warn != nil {
+			config.Warn(message)
+		}
 		return withCache(community, config), nil
 	}
 	if err != nil {
@@ -57,4 +62,19 @@ func withCache(a PackageVersionAnalyzer, config MalysisQueryAnalyzerConfig) Pack
 		return a
 	}
 	return newMalysisCachingAnalyzer(a, config.Cache)
+}
+
+// isCloudSetupError reports whether the credentials exist but a setup error
+// hides them. The user must see it, because the tenant exclusions of the login
+// do not apply.
+func isCloudSetupError(err error) bool {
+	return errors.Is(err, cloud.ErrInvalidUserCloudFile) || errors.Is(err, cloud.ErrIncompleteCredentials)
+}
+
+func setupErrorText(err error) string {
+	usefulErr, ok := usefulerror.AsUsefulError(err)
+	if !ok {
+		return err.Error()
+	}
+	return usefulErr.HumanError() + ". " + usefulErr.Help()
 }

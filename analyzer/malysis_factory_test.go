@@ -2,48 +2,75 @@ package analyzer
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/safedep/dry/cloud"
 	drylog "github.com/safedep/dry/log"
+	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// An invalid user cloud file hides the login. The install still runs with the
-// community analyzer, but the log must say why the login does not apply.
+// A cloud setup error hides the login. The install still runs with the
+// community analyzer, but the user must see why the tenant exclusions of the
+// login do not apply. No login at all needs no warning.
 func TestNewMalysisAnalyzer_CommunityWhenCredentialsUnavailable(t *testing.T) {
 	tests := []struct {
 		name     string
-		err      error
-		wantWarn bool
+		setup    func(t *testing.T)
+		wantWarn string
 	}{
-		{name: "no credentials", err: errors.New("no credentials")},
-		{name: "invalid user cloud file", err: fmt.Errorf("cloud: no credentials: %w", cloud.ErrInvalidUserCloudFile), wantWarn: true},
+		{name: "no credentials", setup: func(t *testing.T) {}},
+		{
+			name: "invalid user cloud file",
+			setup: func(t *testing.T) {
+				cloudauthtest.WriteUserCloudFile(t, userCloudFilePath(t), "vault")
+			},
+			wantWarn: "Set cloud.key_storage",
+		},
+		{
+			name:     "a tenant with no API key",
+			setup:    func(t *testing.T) { cloudauthtest.SetTenantWithoutAPIKey(t, "acme.safedep.io") },
+			wantWarn: cloudauth.WorkloadIdentityHelp,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			cloudauthtest.IsolateKeyStorage(t)
+			tt.setup(t)
 			var logs bytes.Buffer
 			restore := drylog.SwapGlobalForTest(&logs)
 			defer restore()
 
-			resolver := func() (*cloud.Credentials, func() error, error) {
-				return nil, func() error { return nil }, tt.err
-			}
-
-			an, err := newMalysisAnalyzer(MalysisQueryAnalyzerConfig{}, resolver)
+			var warnings []string
+			an, err := newMalysisAnalyzer(MalysisQueryAnalyzerConfig{
+				Warn: func(message string) { warnings = append(warnings, message) },
+			}, cloudauth.ResolveCredentials)
 			require.NoError(t, err)
 
 			community, ok := an.(*malysisQueryAnalyzer)
 			require.True(t, ok, "must be the plain community analyzer, got %T", an)
 			assert.False(t, community.honorExclusions)
-			assert.Equal(t, tt.wantWarn, strings.Contains(logs.String(), "cannot read the key storage"))
+			if tt.wantWarn == "" {
+				assert.Empty(t, warnings)
+				assert.NotContains(t, logs.String(), "login does not apply")
+				return
+			}
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0], "PMG uses the community malware analysis")
+			assert.Contains(t, warnings[0], tt.wantWarn)
+			assert.Contains(t, logs.String(), "login does not apply")
 		})
 	}
+}
+
+func userCloudFilePath(t *testing.T) string {
+	t.Helper()
+	path, err := cloud.UserCloudFilePath()
+	require.NoError(t, err)
+	return path
 }
 
 func TestNewMalysisAnalyzer_FallbackWrappedWhenCredentialsAvailable(t *testing.T) {
