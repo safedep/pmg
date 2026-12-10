@@ -18,9 +18,18 @@ func newLogoutCommand() *cobra.Command {
 }
 
 func runLogout(cmd *cobra.Command, args []string) error {
+	if err := clearLogin(); err != nil {
+		ui.ErrorExit(err)
+	}
+
+	ui.Successf("Credentials cleared")
+	return nil
+}
+
+func clearLogin() error {
 	store, err := cloudauth.NewCredentialStore()
 	if err != nil {
-		ui.ErrorExit(credentialStoreError(err))
+		return credentialStoreError(err)
 	}
 	defer func() {
 		if err := store.Close(); err != nil {
@@ -29,12 +38,10 @@ func runLogout(cmd *cobra.Command, args []string) error {
 	}()
 
 	if err := store.Clear(); err != nil {
-		ui.ErrorExit(usefulerror.NewUsefulError().
+		return usefulerror.NewUsefulError().
 			Wrap(err).
 			WithCode(errcodes.Lifecycle).
-			WithHumanError("Failed to clear credentials"))
+			WithHumanError("Failed to clear credentials")
 	}
-
-	ui.Successf("Credentials cleared")
 	return nil
 }

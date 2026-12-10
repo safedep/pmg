@@ -1,6 +1,9 @@
 package cloud
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/usefulerror"
@@ -15,7 +18,7 @@ var loginFromEnv bool
 func newLoginCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "login",
-		Short: "Store SafeDep Cloud credentials securely",
+		Short: "Store SafeDep Cloud credentials in the key storage of the user cloud file",
 		RunE:  runLogin,
 	}
 
@@ -60,6 +63,10 @@ func runLogin(cmd *cobra.Command, args []string) error {
 				WithHumanError("SAFEDEP_TENANT_ID environment variable is not set"))
 		}
 	} else {
+		if warning := envCredentialWarning(); warning != "" {
+			ui.ShowWarning(warning)
+		}
+
 		var err error
 		tenantID, err = ui.PromptInput("Tenant ID: ")
 		if err != nil {
@@ -90,9 +97,33 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	message, err := saveLogin(apiKey, tenantID)
+	if err != nil {
+		ui.ErrorExit(err)
+	}
+
+	ui.Successf("%s", message)
+	return nil
+}
+
+// envCredentialWarning returns a warning when a credential variable is set.
+// pmg reads the environment before the saved login, so the login that the
+// user saves now does not apply while the variable is set.
+func envCredentialWarning() string {
+	if os.Getenv("SAFEDEP_API_KEY") == "" && os.Getenv("SAFEDEP_TENANT_ID") == "" {
+		return ""
+	}
+	return "SAFEDEP_API_KEY or SAFEDEP_TENANT_ID is set. pmg reads these variables before the saved login. " +
+		"Unset them to use the login that you save now."
+}
+
+// saveLogin saves the API key in the key storage that the user cloud file
+// names. It returns the message for the user, which names a plaintext key
+// file.
+func saveLogin(apiKey, tenantID string) (string, error) {
 	store, err := cloudauth.NewCredentialStore()
 	if err != nil {
-		ui.ErrorExit(credentialStoreError(err))
+		return "", credentialStoreError(err)
 	}
 	defer func() {
 		if err := store.Close(); err != nil {
@@ -101,15 +132,27 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	}()
 
 	if err := store.SaveAPIKeyCredential(apiKey, tenantID); err != nil {
-		ui.ErrorExit(usefulerror.NewUsefulError().
+		return "", usefulerror.NewUsefulError().
 			Wrap(err).
 			WithCode(errcodes.Lifecycle).
 			WithHumanError("Failed to save credentials").
-			WithHelp("Your system may not support secure credential storage"))
+			WithHelp(noKeychainHelp())
 	}
 
-	ui.Successf("Credentials saved securely")
-	return nil
+	storage, err := cloud.ReadKeyStorage()
+	if err != nil {
+		return "", credentialStoreError(cloudauth.InvalidUserCloudFileError(err))
+	}
+	if storage == cloud.KeyStorageFile {
+		return "Credentials saved in the plaintext key file. " + cloudauth.UserCloudFileName() + " sets cloud.key_storage to file", nil
+	}
+	return "Credentials saved in the OS keychain", nil
+}
+
+// noKeychainHelp names the key file for a system with no OS keychain.
+func noKeychainHelp() string {
+	return fmt.Sprintf("If your system has no OS keychain, set cloud.key_storage to %q in %s. "+
+		"pmg then keeps the API key in a plaintext key file", cloud.KeyStorageFile, cloudauth.UserCloudFileName())
 }
 
 // credentialStoreError keeps the usefulerror of an invalid user cloud file,
@@ -122,5 +165,5 @@ func credentialStoreError(err error) error {
 		Wrap(err).
 		WithCode(errcodes.Lifecycle).
 		WithHumanError("Failed to initialize credential store").
-		WithHelp("Your system may not support secure credential storage")
+		WithHelp(noKeychainHelp())
 }

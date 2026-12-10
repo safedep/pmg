@@ -273,14 +273,15 @@ func credentialsLabel(status cloudauth.KeyStatus, resolveErr error) string {
 	}
 
 	switch status.Origin {
-	case cloudauth.KeyOriginKeychain:
+	case cloudauth.KeyOriginKeychain, cloudauth.KeyOriginKeyFile:
+		storage := originName(status.Origin)
 		switch status.State {
 		case cloudauth.KeyStateExpired:
-			return "keychain (API key expired on " + status.ExpiryText() + ")"
+			return storage + " (API key expired on " + status.ExpiryText() + ")"
 		case cloudauth.KeyStateExpiring, cloudauth.KeyStateValid:
-			return "keychain (API key expires on " + status.ExpiryText() + ")"
+			return storage + " (API key expires on " + status.ExpiryText() + ")"
 		default:
-			return "keychain"
+			return storage
 		}
 	case cloudauth.KeyOriginEnvironment:
 		return "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID)"

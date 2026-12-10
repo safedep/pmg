@@ -93,6 +93,8 @@ func originName(origin cloudauth.KeyOrigin) string {
 	switch origin {
 	case cloudauth.KeyOriginKeychain:
 		return "keychain"
+	case cloudauth.KeyOriginKeyFile:
+		return "key file"
 	case cloudauth.KeyOriginEnvironment:
 		return "environment"
 	case cloudauth.KeyOriginCredentialFile:

@@ -52,7 +52,7 @@ func ResolveCredentials() (*cloud.Credentials, func() error, error) {
 			log.Warnf("failed to close the cloud credential resolver: %v", closeErr)
 		}
 		if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
-			return nil, noop, invalidUserCloudFileError(err)
+			return nil, noop, InvalidUserCloudFileError(err)
 		}
 		if errors.Is(err, cloud.ErrIncompleteCredentials) {
 			return nil, noop, IncompleteCredentialsError(err)
@@ -113,26 +113,30 @@ func IncompleteCredentialsError(err error) usefulerror.UsefulError {
 func NewCredentialStore() (cloud.CredentialStore, error) {
 	store, err := cloud.NewKeychainCredentialStore(cloud.WithProfile(cloud.ResolveProfile("")))
 	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
-		return nil, invalidUserCloudFileError(err)
+		return nil, InvalidUserCloudFileError(err)
 	}
 	return store, err
 }
 
-func invalidUserCloudFileError(err error) error {
+// InvalidUserCloudFileError returns the usefulerror of err, which wraps
+// cloud.ErrInvalidUserCloudFile. It names the file to fix.
+func InvalidUserCloudFileError(err error) error {
 	return usefulerror.NewUsefulError().
 		Wrap(err).
 		WithCode(errcodes.InvalidUserCloudFile).
-		WithHumanError("pmg cannot read the key storage from " + userCloudFileName()).
+		WithHumanError("pmg cannot read the key storage from " + UserCloudFileName()).
 		WithHelp(UserCloudFileHelp())
 }
 
 // UserCloudFileHelp says how the user fixes an invalid user cloud file.
 func UserCloudFileHelp() string {
 	return fmt.Sprintf("Correct or remove %s. Set cloud.key_storage to %q or %q",
-		userCloudFileName(), cloud.KeyStorageKeychain, cloud.KeyStorageFile)
+		UserCloudFileName(), cloud.KeyStorageKeychain, cloud.KeyStorageFile)
 }
 
-func userCloudFileName() string {
+// UserCloudFileName returns the path of the SafeDep user cloud file, or a
+// name for it when pmg cannot find the path.
+func UserCloudFileName() string {
 	path, err := cloud.UserCloudFilePath()
 	if err != nil {
 		return "the SafeDep user cloud file"

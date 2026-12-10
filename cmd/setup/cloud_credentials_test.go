@@ -75,6 +75,12 @@ func TestCloudCredentialsResult(t *testing.T) {
 			wantMessage: "API key from the keychain, expires on 2026-11-20 09:00 UTC",
 		},
 		{
+			name:        "key in the key file",
+			status:      cloudauth.KeyStatus{Origin: cloudauth.KeyOriginKeyFile},
+			wantStatus:  doctor.StatusPass,
+			wantMessage: "Credentials from the key file",
+		},
+		{
 			name:        "key with no recorded expiry",
 			status:      cloudauth.KeyStatus{Origin: cloudauth.KeyOriginEnvironment},
 			wantStatus:  doctor.StatusPass,
@@ -145,6 +151,8 @@ func TestCredentialsLabel(t *testing.T) {
 		{name: "keychain key that expires soon", status: keychain(cloudauth.KeyStateExpiring), want: "keychain (API key expires on 2026-11-20 09:00 UTC)"},
 		{name: "valid keychain key", status: keychain(cloudauth.KeyStateValid), want: "keychain (API key expires on 2026-11-20 09:00 UTC)"},
 		{name: "keychain key with no recorded expiry", status: keychain(cloudauth.KeyStateUnknown), want: "keychain"},
+		{name: "key file", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginKeyFile}, want: "key file"},
+		{name: "expired key in the key file", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginKeyFile, State: cloudauth.KeyStateExpired, ExpiresAt: day}, want: "key file (API key expired on 2026-11-20 09:00 UTC)"},
 		{name: "environment", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginEnvironment}, want: "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID)"},
 		{name: "credential file", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginCredentialFile}, want: "credential file (PMG_CLOUD_CREDENTIAL_FILE)"},
 		{
