@@ -1,12 +1,14 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
@@ -263,6 +265,9 @@ func credentialsLabel(status cloudauth.KeyStatus, resolveErr error) string {
 		log.Debugf("no cloud credentials: %v", resolveErr)
 		if status.Origin == cloudauth.KeyOriginCredentialFile {
 			return "credential file (" + cloudauth.CredentialFileEnv + "), not usable. Run 'pmg setup doctor' for the error"
+		}
+		if errors.Is(resolveErr, cloud.ErrInvalidUserCloudFile) {
+			return "unknown, the SafeDep user cloud file is not valid. Run 'pmg setup doctor' for the error"
 		}
 		return "not configured (run 'pmg cloud login' or set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID)"
 	}

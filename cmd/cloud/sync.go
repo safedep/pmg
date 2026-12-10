@@ -182,6 +182,8 @@ func bundleFailureHelp(err error, dir string) string {
 		return fmt.Sprintf("Free disk space for %s, then run 'pmg cloud sync' again.", dir)
 	case errors.Is(err, cloud.ErrMissingCredentials), isRejection(err):
 		return cloudauth.CredentialHelp(cloudauth.KeyOriginUnknown) + ", then run 'pmg cloud sync' again."
+	case errors.Is(err, cloud.ErrInvalidUserCloudFile):
+		return cloudauth.UserCloudFileHelp() + ", then run 'pmg cloud sync' again."
 	default:
 		return "Check your connection to SafeDep Cloud, then run 'pmg --debug cloud sync' to see each step."
 	}
@@ -262,6 +264,8 @@ func policyWarningText(w *cloudsync.PolicyWarning, key *cloudauth.KeyStatus) str
 			text += fmt.Sprintf(" The SafeDep Cloud API key expired on %s. %s.", key.ExpiryText(), cloudauth.CredentialHelp(key.Origin))
 		case isRejection(w.Err):
 			text += " " + cloudauth.CredentialHelp(keyOrigin(key)) + "."
+		case errors.Is(w.Err, cloud.ErrInvalidUserCloudFile):
+			text += " " + cloudauth.UserCloudFileHelp() + "."
 		}
 		return text
 	}
@@ -317,8 +321,10 @@ func policyFetchFailureError(err error, applied uint64, key *cloudauth.KeyStatus
 		WithAdditionalHelp("Run 'pmg setup doctor' to see the policy that pmg applies")
 }
 
+// isCredentialCode reports whether the user must fix the login or the key
+// storage, so the error keeps its own text and help.
 func isCredentialCode(code string) bool {
-	return isRejectionCode(code) || code == usefulerror.ErrMissingEntitlements
+	return isRejectionCode(code) || code == usefulerror.ErrMissingEntitlements || code == errcodes.InvalidUserCloudFile
 }
 
 // isRejectionCode reports whether SafeDep Cloud rejected the credentials.

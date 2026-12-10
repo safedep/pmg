@@ -47,6 +47,13 @@ func TestCloudCredentialsResult(t *testing.T) {
 			wantFix:     "Run the job again to get a new credential in the file that PMG_CLOUD_CREDENTIAL_FILE names",
 		},
 		{
+			name:        "an invalid user cloud file fails and names the fix of the file",
+			resolveErr:  fmt.Errorf("cloud: no credentials in the environment, and the key storage is unknown: %w", cloud.ErrInvalidUserCloudFile),
+			wantStatus:  doctor.StatusFail,
+			wantMessage: "pmg cannot read the key storage from the SafeDep user cloud file (cloud: no credentials in the environment, and the key storage is unknown: cloud: invalid user cloud file)",
+			wantFix:     cloudauth.UserCloudFileHelp(),
+		},
+		{
 			name:        "a keychain that pmg cannot read",
 			resolveErr:  errors.New("no credential resolvers available"),
 			wantStatus:  doctor.StatusWarn,
@@ -114,6 +121,11 @@ func TestCredentialsLabel(t *testing.T) {
 			status:     cloudauth.KeyStatus{Origin: cloudauth.KeyOriginCredentialFile},
 			resolveErr: errors.New("open the credential file"),
 			want:       "credential file (PMG_CLOUD_CREDENTIAL_FILE), not usable. Run 'pmg setup doctor' for the error",
+		},
+		{
+			name:       "invalid user cloud file",
+			resolveErr: fmt.Errorf("key storage: %w", cloud.ErrInvalidUserCloudFile),
+			want:       "unknown, the SafeDep user cloud file is not valid. Run 'pmg setup doctor' for the error",
 		},
 		{
 			name:       "no credentials",

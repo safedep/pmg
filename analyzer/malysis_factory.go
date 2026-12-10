@@ -1,6 +1,8 @@
 package analyzer
 
 import (
+	"errors"
+
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/internal/cloudauth"
@@ -26,6 +28,10 @@ func newMalysisAnalyzer(config MalysisQueryAnalyzerConfig,
 	}
 
 	creds, closeResolver, err := resolveCredentials()
+	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
+		log.Warnf("pmg uses the community malysis analyzer, because it cannot read the key storage: %v", err)
+		return withCache(community, config), nil
+	}
 	if err != nil {
 		log.Debugf("SafeDep Cloud credentials unavailable, using community malysis analyzer: %v", err)
 		return withCache(community, config), nil

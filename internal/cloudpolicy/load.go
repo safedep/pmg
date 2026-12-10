@@ -8,6 +8,7 @@ import (
 
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/configsync"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/policy/match"
@@ -412,6 +413,10 @@ func cacheDirs(cfg *config.RuntimeConfig) []string {
 
 func loginTenant() string {
 	creds, closeResolver, err := cloudauth.ResolveCredentials()
+	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
+		log.Warnf("cloud policy: cannot read the key storage: %v", err)
+		return ""
+	}
 	if err != nil {
 		log.Debugf("cloud policy: no cloud login: %v", err)
 		return ""

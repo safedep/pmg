@@ -1,10 +1,10 @@
 package cloud
 
 import (
-	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/errcodes"
+	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -18,13 +18,9 @@ func newLogoutCommand() *cobra.Command {
 }
 
 func runLogout(cmd *cobra.Command, args []string) error {
-	store, err := cloud.NewKeychainCredentialStore()
+	store, err := cloudauth.NewCredentialStore()
 	if err != nil {
-		ui.ErrorExit(usefulerror.NewUsefulError().
-			Wrap(err).
-			WithCode(errcodes.Lifecycle).
-			WithHumanError("Failed to initialize credential store").
-			WithHelp("Your system may not support secure credential storage"))
+		ui.ErrorExit(credentialStoreError(err))
 	}
 	defer func() {
 		if err := store.Close(); err != nil {
@@ -39,6 +35,6 @@ func runLogout(cmd *cobra.Command, args []string) error {
 			WithHumanError("Failed to clear credentials"))
 	}
 
-	ui.Successf("Credentials cleared from keychain")
+	ui.Successf("Credentials cleared")
 	return nil
 }

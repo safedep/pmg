@@ -138,6 +138,35 @@ policy in the background at most every 5 minutes. Set `cloud.policy: false` to s
 
 `pmg setup doctor` and `pmg setup info --json` show the applied revision and the age of the cache.
 
+### Where PMG finds the API key
+
+PMG reads the SafeDep Cloud credentials in this order. The first source that has them wins.
+
+1. The file that `PMG_CLOUD_CREDENTIAL_FILE` names. The GitHub Action sets it.
+2. `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID`. Set both or neither.
+3. The login of the keychain profile that `SAFEDEP_PROFILE` names, or `default`.
+
+`pmg cloud login` saves the key, and the SafeDep CLI and the other SafeDep tools read it from the
+same place. The SafeDep user cloud file tells where the key is:
+
+| OS      | User cloud file                                                             |
+| ------- | --------------------------------------------------------------------------- |
+| Linux   | `$XDG_CONFIG_HOME/safedep/cloud.yml`, default `~/.config/safedep/cloud.yml` |
+| macOS   | `~/Library/Application Support/safedep/cloud.yml`                           |
+| Windows | `%APPDATA%\safedep\cloud.yml`                                               |
+
+- With `cloud.key_storage: keychain`, or with no file, the key is in the OS keychain. PMG does not
+  read the plaintext key file.
+- With `cloud.key_storage: file`, the key is in the plaintext key file of the SafeDep CLI. Use it on
+  a machine with no OS keychain. PMG does not open the OS keychain.
+- When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
+  the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
+  file. An install uses the community malware analysis and logs a warning.
+
+`SAFEDEP_TENANT_ID` with no `SAFEDEP_API_KEY` is an error. PMG does not exchange the workload
+identity of a CI job by itself. In GitHub Actions, use the [GitHub Action](github-action.md), which
+exchanges it once for the job.
+
 ### API key expiry
 
 The keychain records the expiry of an API key that was saved with it. `pmg cloud login` saves a

@@ -12,6 +12,7 @@ import (
 	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -249,8 +250,21 @@ func TestPolicyFetchFailureError(t *testing.T) {
 	}
 }
 
+// invalidUserCloudFileErr returns the error of a credential resolve with a
+// user cloud file that names an unknown key storage, and the path of the file.
+func invalidUserCloudFileErr(t *testing.T) (string, error) {
+	t.Helper()
+	path := cloudauthtest.IsolateKeyStorage(t)
+	cloudauthtest.WriteUserCloudFile(t, path, "vault")
+	_, closeFn, err := cloudauth.ResolveCredentials()
+	require.NoError(t, closeFn())
+	require.ErrorIs(t, err, cloud.ErrInvalidUserCloudFile)
+	return path, err
+}
+
 func TestRequirePolicyError(t *testing.T) {
 	offline := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	invalidFilePath, invalidFile := invalidUserCloudFileErr(t)
 
 	tests := []struct {
 		name          string
@@ -269,6 +283,12 @@ func TestRequirePolicyError(t *testing.T) {
 			err:           fmt.Errorf("%w: %w", cloudsync.ErrNoPolicy, cloud.ErrMissingCredentials),
 			expectedCode:  errcodes.CloudCredentialsNotFound,
 			expectedHuman: "SafeDep Cloud credentials are not configured",
+		},
+		{
+			name:          "an invalid user cloud file names the file",
+			err:           fmt.Errorf("%w: %w", cloudsync.ErrNoPolicy, invalidFile),
+			expectedCode:  errcodes.InvalidUserCloudFile,
+			expectedHuman: "pmg cannot read the key storage from " + invalidFilePath,
 		},
 		{
 			name:          "a busy sync lock",
@@ -296,6 +316,7 @@ func TestRequirePolicyError(t *testing.T) {
 
 func TestPolicyWarningText(t *testing.T) {
 	rejected := status.Error(codes.Unauthenticated, "invalid API key")
+	_, invalidFile := invalidUserCloudFileErr(t)
 
 	tests := []struct {
 		name    string
@@ -320,6 +341,12 @@ func TestPolicyWarningText(t *testing.T) {
 			warning: &cloudsync.PolicyWarning{Revision: 52, Err: rejected},
 			want: "Cannot fetch the cloud policy (" + rejected.Error() + "). The last policy still applies (revision 52). " +
 				"Run 'pmg cloud login' to update credentials, or check the SAFEDEP_API_KEY and SAFEDEP_TENANT_ID environment variables.",
+		},
+		{
+			name:    "an invalid user cloud file gives the fix of the file",
+			warning: &cloudsync.PolicyWarning{Revision: 52, Err: invalidFile},
+			want: "Cannot fetch the cloud policy (" + invalidFile.Error() + "). The last policy still applies (revision 52). " +
+				cloudauth.UserCloudFileHelp() + ".",
 		},
 		{
 			name:    "an expired key does not explain a network failure",

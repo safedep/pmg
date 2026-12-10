@@ -5,6 +5,7 @@ import (
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/errcodes"
+	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -89,13 +90,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	store, err := cloud.NewKeychainCredentialStore()
+	store, err := cloudauth.NewCredentialStore()
 	if err != nil {
-		ui.ErrorExit(usefulerror.NewUsefulError().
-			Wrap(err).
-			WithCode(errcodes.Lifecycle).
-			WithHumanError("Failed to initialize credential store").
-			WithHelp("Your system may not support secure credential storage"))
+		ui.ErrorExit(credentialStoreError(err))
 	}
 	defer func() {
 		if err := store.Close(); err != nil {
@@ -113,4 +110,17 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	ui.Successf("Credentials saved securely")
 	return nil
+}
+
+// credentialStoreError keeps the usefulerror of an invalid user cloud file,
+// which names the file to fix.
+func credentialStoreError(err error) error {
+	if usefulErr, ok := usefulerror.AsUsefulError(err); ok && usefulErr.Code() == errcodes.InvalidUserCloudFile {
+		return usefulErr
+	}
+	return usefulerror.NewUsefulError().
+		Wrap(err).
+		WithCode(errcodes.Lifecycle).
+		WithHumanError("Failed to initialize credential store").
+		WithHelp("Your system may not support secure credential storage")
 }
