@@ -45,7 +45,7 @@ func newSyncCommand() *cobra.Command {
 		"Fetch only the cloud policy, and fail when no cloud policy applies. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
 	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
-		"Fetch a missing or due Malysis (SafeDep Threat Intel) bundle when enabled. Fail if the client still has no readable file.")
+		"Require a readable Malysis (SafeDep Threat Intel) bundle. Fail if sync is disabled or a required refresh fails.")
 	return cmd
 }
 
@@ -78,9 +78,9 @@ func runSync(cmd *cobra.Command, args []string) error {
 			ui.Successf("Cloud policy revision %d applies", st.Applied.Revision)
 		}
 	}
-	if requireBundle && cfg.MalysisBundleSyncEnabled() {
+	if requireBundle {
 		state, fetchErr := cloudsync.RequireBundle(ctx, cfg, syncTimeout)
-		if err := reportBundle(state, fetchErr); err != nil {
+		if err := reportBundle(state, fetchErr, true); err != nil {
 			ui.ErrorExit(err)
 		}
 	}
@@ -116,7 +116,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	var bundleErr error
 	if res.BundleRan {
-		bundleErr = reportBundle(res.Bundle, res.BundleErr)
+		bundleErr = reportBundle(res.Bundle, res.BundleErr, false)
 	}
 	warning, err := syncOutcome(res, appliedPolicyRevision(cfg))
 	if runErr != nil {
@@ -137,8 +137,8 @@ func runSync(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func reportBundle(state malysisbundle.State, fetchErr error) error {
-	warning, err := bundleOutcome(state, fetchErr)
+func reportBundle(state malysisbundle.State, fetchErr error, required bool) error {
+	warning, err := bundleOutcome(state, fetchErr, required)
 	if warning != "" {
 		ui.ShowWarning(warning)
 	} else if err == nil {
@@ -147,8 +147,18 @@ func reportBundle(state malysisbundle.State, fetchErr error) error {
 	return err
 }
 
-func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
+func bundleOutcome(state malysisbundle.State, fetchErr error, required bool) (string, error) {
+	if errors.Is(fetchErr, cloudsync.ErrBundleSyncDisabled) {
+		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
+			WithHumanError("SafeDep Threat Intel bundle sync is disabled").
+			WithHelp("Enable cloud.enabled and cloud.malysis_bundle in the PMG config.")
+	}
 	if errors.Is(fetchErr, malysisbundle.ErrNotEntitled) {
+		if required {
+			return "", usefulerror.NewUsefulError().WithCode(usefulerror.ErrMissingEntitlements).Wrap(fetchErr).
+				WithHumanError("The tenant plan does not include the SafeDep Threat Intel bundle").
+				WithHelp("Use a tenant plan that includes the bundle.")
+		}
 		return "The tenant plan does not include the SafeDep Threat Intel bundle.", nil
 	}
 	if fetchErr == nil && state.Readable {
@@ -159,10 +169,13 @@ func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
 			WithHumanError("SafeDep Cloud no longer serves this bundle format").WithHelp("Upgrade PMG and run 'pmg cloud sync' again.")
 	}
 	help := bundleFailureHelp(fetchErr, config.Get().MalysisBundleDir())
-	if state.Readable {
+	if state.Readable && !required {
 		return fmt.Sprintf("SafeDep Threat Intel bundle refresh failed (%v). %s. %s", fetchErr, cloudsync.DescribeBundle(state), help), nil
 	}
 	human := "PMG has no readable SafeDep Threat Intel bundle"
+	if state.Readable {
+		human = "SafeDep Threat Intel bundle refresh failed"
+	}
 	if fetchErr != nil {
 		human = fmt.Sprintf("%s: %v", human, fetchErr)
 	}
