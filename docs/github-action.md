@@ -199,6 +199,10 @@ PMG without the action derives the same ID on a GitHub-hosted runner.
 When the job sets `SAFEDEP_ENDPOINT_ID` and `endpoint-id` is empty, the action sets no default.
 PMG then uses `SAFEDEP_ENDPOINT_ID`, the endpoint ID that each SafeDep tool of the job uses.
 A `cloud.endpoint_id` in `config-file`, or a `PMG_CLOUD_ENDPOINT_ID` in the job environment, still wins over `SAFEDEP_ENDPOINT_ID`.
+Under a global config with `global_lockdown: true`, PMG takes no endpoint ID from the job.
+It ignores `SAFEDEP_ENDPOINT_ID`, the `endpoint-id` input and the `gh:<owner>/<repo>` ID.
+It uses `cloud.endpoint_id` of the global config, then the endpoint ID file, then the machine ID.
+See [Endpoint identity](config.md#endpoint-identity).
 Each workflow on the same repository appears as one endpoint in the
 SafeDep Cloud UI. Override it for per-environment splits:
 

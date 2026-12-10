@@ -15,7 +15,6 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
-	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/safedep/pmg/internal/fsutil"
@@ -268,7 +267,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 		}, doctor.Check{
 			Name:     checkEndpointID,
 			Category: categoryCloud,
-			Run:      func() doctor.CheckResult { return endpointIDResult(audit.ResolveEndpointID(cfg)) },
+			Run:      func() doctor.CheckResult { return endpointIDCheck(cfg) },
 		})
 	}
 

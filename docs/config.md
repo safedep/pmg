@@ -464,7 +464,8 @@ When lockdown is on:
 - **Configuration environment overrides do not apply.** This includes `PMG_INSECURE_INSTALLATION`,
   which otherwise bypasses malware blocking. `PMG_SANDBOX_DRIVER` and `PMG_DISABLE_TELEMETRY`
   still apply.
-- **`SAFEDEP_ENDPOINT_ID` does not apply.** The user cannot move the endpoint. See
+- **PMG takes no endpoint ID from the environment.** `SAFEDEP_ENDPOINT_ID`, `PMG_CLOUD_ENDPOINT_ID`
+  and the CI and Kubernetes variables do not apply, so the user cannot move the endpoint. See
   [Endpoint identity](#endpoint-identity).
 - **Project overlays do not apply.** PMG ignores saved overlays and refuses `pmg sandbox allow`.
 - **A sandbox profile resolves from managed locations only.** `sandbox.policies.<pm>.profile` and a parent a profile inherits resolve to a built-in profile, a template of the global config, an absolute path, or a path next to the global config file. PMG does not read the user profile directory, the user preset directory or the working directory, because the user writes them.
@@ -507,7 +508,8 @@ PMG groups its cloud events under an endpoint identity. By default PMG uses the 
 
 PMG, vet and the other SafeDep tools use the same rules, so the tools on one host report as one
 endpoint. To name the endpoint of every SafeDep tool at once, set `SAFEDEP_ENDPOINT_ID`, for example
-in the start script of a runner or a VDI pool.
+in the start script of a runner or a VDI pool. Under [lockdown](#lockdown), PMG ignores the
+variable. Write the ID to the endpoint ID file instead.
 
 A shared fleet baseline should normally leave `cloud.endpoint_id` empty.
 Set the same value on many hosts only when you want them to be one endpoint.
@@ -521,10 +523,24 @@ Precedence (highest to lowest):
 4. A Kubernetes identity.
 5. The machine identity.
 
-Under [lockdown](#lockdown), PMG ignores `PMG_CLOUD_ENDPOINT_ID` and `SAFEDEP_ENDPOINT_ID`. A user
-sets these variables, so they must not move a locked endpoint. Only `cloud.endpoint_id` in the global
-config, the CI identity, the Kubernetes identity and the machine identity apply. PMG does not check
-an ignored `SAFEDEP_ENDPOINT_ID`, so a value that is not valid does not stop PMG.
+Under [lockdown](#lockdown), PMG takes no endpoint ID from the environment. The user sets the
+environment, so it must not move a locked endpoint to the policy of another endpoint. PMG ignores
+`PMG_CLOUD_ENDPOINT_ID`, `SAFEDEP_ENDPOINT_ID` and the CI and Kubernetes identities. Precedence under
+lockdown (highest to lowest):
+
+1. `cloud.endpoint_id` in the global config.
+2. The endpoint ID file that the administrator writes:
+   - Linux: `/etc/safedep/endpoint-id`
+   - macOS: `/Library/Application Support/safedep/endpoint-id`
+   - Windows: `%ProgramData%\safedep\endpoint-id`
+3. The machine identity.
+
+The endpoint ID file holds one ID. PMG removes white space around it and a leading byte order
+mark. Give each machine of a pool whose machines share a cloned machine identity its own file.
+Otherwise the pool reports as one endpoint. PMG does not check an ignored variable, so a value that
+is not valid does not stop PMG. An endpoint ID file that is not valid, or that PMG cannot read,
+stops each PMG command with the error code `InvalidEndpointID`. The Endpoint id check of
+`pmg setup doctor` warns when lockdown ignores an ID from the environment, and names the file.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no
@@ -559,6 +575,8 @@ When the job sets `SAFEDEP_ENDPOINT_ID`, the action sets no default.
 PMG then uses `SAFEDEP_ENDPOINT_ID`, unless `cloud.endpoint_id` in `config-file` or `PMG_CLOUD_ENDPOINT_ID` sets an ID.
 Its `endpoint-id` input overrides that default.
 That exported value overrides `cloud.endpoint_id` in `config-file` unless lockdown ignores overrides.
+Under lockdown, PMG ignores `SAFEDEP_ENDPOINT_ID`, the `endpoint-id` input and the `gh:<owner>/<repo>` ID.
+See [Endpoint identity](#endpoint-identity).
 Use the action input when configuring this identity.
 See [GitHub Action](github-action.md) to set the input or to keep the old ID after an upgrade.
 

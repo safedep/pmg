@@ -3,6 +3,7 @@ package cloudpolicy
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
 	"github.com/safedep/dry/cloud/configsync"
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/environment"
 	drylog "github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
@@ -144,37 +146,102 @@ func TestLoadRejectsAPolicyOfAnotherMachine(t *testing.T) {
 	assert.NotEmpty(t, st.RejectedReason())
 }
 
-// Under global_lockdown the user must not move the endpoint with
-// SAFEDEP_ENDPOINT_ID. Otherwise pmg checks in as another endpoint, and the
-// policy cache of that endpoint applies in place of the policy that IT set
-// for this machine. The check-in and the cache must name the endpoint that
-// pmg names with no variable.
-func TestLoadUnderLockdownIgnoresTheSharedEndpointIDVariable(t *testing.T) {
-	cfg := newTestConfig(t)
-	cfg.Config.Cloud.EndpointID = ""
-	t.Setenv(endpointsync.EndpointIDEnvVar, "")
-	machine, err := audit.NewEndpointIdentityResolver(cfg).Resolve()
-	require.NoError(t, err)
-	require.NoError(t, cloudpolicytest.Write(cfg.CloudPolicyCacheDir(), cloudpolicytest.Policy(blockEvil()), cloudpolicytest.Header{
-		Tenant:    testTenant,
-		MachineID: machine.GetMachineId(),
-		Revision:  48,
-	}))
+// Under global_lockdown the user controls the environment, so no id from it
+// may move the endpoint. Otherwise a user who sets SAFEDEP_ENDPOINT_ID, the
+// variables of a hosted GitHub runner or of a Pod checks in as another
+// endpoint and applies the policy of that endpoint in place of the policy
+// that IT set for this machine. The endpoint id file of the administrator
+// names the endpoint. The check-in and the policy cache must name one
+// endpoint.
+func TestLoadUnderLockdownNamesTheEndpointFromTheManagedSourcesOnly(t *testing.T) {
+	githubRunner := map[string]string{
+		"GITHUB_ACTIONS":     "true",
+		"GITHUB_RUN_ID":      "1",
+		"RUNNER_ENVIRONMENT": "github-hosted",
+		"GITHUB_REPOSITORY":  "victim/repo",
+	}
 
-	cfg.LockForTest()
-	t.Setenv(endpointsync.EndpointIDEnvVar, "user-moved")
+	tests := []struct {
+		name           string
+		env            map[string]string
+		envEndpointID  string // the id that the environment gives
+		file           endpointsync.ResolvedEndpointID
+		wantEndpointID string // "" is the machine id
+	}{
+		{
+			name:          "SAFEDEP_ENDPOINT_ID",
+			env:           map[string]string{endpointsync.EndpointIDEnvVar: "user-moved"},
+			envEndpointID: "user-moved",
+			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
+		},
+		{
+			name:          "the variables of a hosted GitHub runner",
+			env:           githubRunner,
+			envEndpointID: "gh:victim/repo",
+			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
+		},
+		{
+			name:          "a repository name that is not a valid endpoint id",
+			env:           map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "1", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REPOSITORY": "a b"},
+			envEndpointID: "gh:a b",
+			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
+		},
+		{
+			name:          "the variables of a Pod",
+			env:           map[string]string{"KUBE_NAMESPACE": "x", "KUBE_WORKLOAD_NAME": "y"},
+			envEndpointID: "k8s:x/y",
+			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
+		},
+		{
+			name:           "the endpoint id file wins over the variables",
+			env:            map[string]string{endpointsync.EndpointIDEnvVar: "user-moved"},
+			envEndpointID:  "user-moved",
+			file:           endpointsync.ResolvedEndpointID{ID: "pool-7", Source: endpointsync.EndpointIDSourceFile},
+			wantEndpointID: "pool-7",
+		},
+	}
 
-	checkIn, err := audit.NewEndpointIdentityResolver(cfg).Resolve()
-	require.NoError(t, err)
-	assert.Equal(t, machine.GetIdentifier(), checkIn.GetIdentifier())
-	assert.Equal(t, machine.GetMachineId(), checkIn.GetMachineId())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestConfig(t)
+			cfg.Config.Cloud.EndpointID = ""
+			cfg.LockForTest()
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			env := environment.Detect()
+			envIDs := []string{os.Getenv(endpointsync.EndpointIDEnvVar)}
+			for _, host := range env.Hosts() {
+				envIDs = append(envIDs, host.EndpointID())
+			}
+			require.Contains(t, envIDs, tt.envEndpointID, "the environment gives an endpoint id")
+			t.Cleanup(audit.UseEnvironmentForTest(env))
+			t.Cleanup(audit.UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
+				return tt.file, nil
+			}))
 
-	st := Load(cfg, testTenant)
+			want, err := endpointsync.NewEndpointIdentityResolver(endpointsync.WithEndpointID(tt.wantEndpointID)).Resolve()
+			require.NoError(t, err)
+			require.NoError(t, cloudpolicytest.Write(cfg.CloudPolicyCacheDir(), cloudpolicytest.Policy(blockEvil()), cloudpolicytest.Header{
+				Tenant:    testTenant,
+				MachineID: want.GetMachineId(),
+				Revision:  48,
+			}))
 
-	assert.Equal(t, recordv1.ApplyState_APPLY_STATE_APPLIED, st.State)
-	require.NotNil(t, st.Applied, "the cache key is the machine id of the check-in")
-	assert.Equal(t, uint64(48), st.Applied.Revision)
-	assert.Equal(t, 1, st.BlockEntries)
+			require.NoError(t, audit.CheckEndpointID(cfg))
+			checkIn, err := audit.NewEndpointIdentityResolver(cfg).Resolve()
+			require.NoError(t, err)
+			assert.Equal(t, want.GetIdentifier(), checkIn.GetIdentifier())
+			assert.Equal(t, want.GetMachineId(), checkIn.GetMachineId())
+
+			st := Load(cfg, testTenant)
+
+			assert.Equal(t, recordv1.ApplyState_APPLY_STATE_APPLIED, st.State)
+			require.NotNil(t, st.Applied, "the cache key is the machine id of the check-in")
+			assert.Equal(t, uint64(48), st.Applied.Revision)
+			assert.Equal(t, 1, st.BlockEntries)
+		})
+	}
 }
 
 func TestLoadFallsBackToThePreviousFile(t *testing.T) {

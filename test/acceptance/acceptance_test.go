@@ -22,6 +22,7 @@ import (
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
 	"github.com/oklog/ulid/v2"
 	"github.com/rogpeppe/go-internal/testscript"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
@@ -202,19 +203,25 @@ const cloudPolicyDir = "cloud/policy"
 var managedConfigSerial sync.Mutex
 
 // isolateManagedConfig runs the cloud policy scripts one at a time and
-// restores the managed config when a script ends, also when it fails. A
-// script that tests global_lockdown writes the managed config, and the file
-// governs every later pmg run on the host.
+// restores the managed config and the endpoint id file when a script ends,
+// also when it fails. A script that tests global_lockdown writes them, and
+// the files govern every later pmg run on the host.
 func isolateManagedConfig(env *testscript.Env) error {
 	managedConfigSerial.Lock()
-	saved, err := saveManagedConfig(config.SystemConfigFilePath())
+	savedConfig, err := saveManagedConfig(config.SystemConfigFilePath())
+	if err != nil {
+		managedConfigSerial.Unlock()
+		return err
+	}
+	savedEndpointID, err := saveManagedConfig(endpointsync.ManagedEndpointIDFilePath())
 	if err != nil {
 		managedConfigSerial.Unlock()
 		return err
 	}
 	env.Defer(func() {
 		defer managedConfigSerial.Unlock()
-		saved.restore()
+		savedConfig.restore()
+		savedEndpointID.restore()
 	})
 	return nil
 }

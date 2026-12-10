@@ -1,9 +1,11 @@
 package setup
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/environment"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/doctor"
@@ -11,12 +13,24 @@ import (
 )
 
 // Each cloud command stops when the endpoint id is not valid. Doctor must
-// fail the Endpoint id check with the cause, so the user sees why.
-func TestEndpointIDResult(t *testing.T) {
+// fail the Endpoint id check with the cause, so the user sees why. Under
+// global_lockdown pmg ignores an id from the environment. Doctor must say so
+// and name the endpoint id file, or a pool of machines that a variable named
+// merges into one endpoint and nobody sees why.
+func TestEndpointIDCheck(t *testing.T) {
+	idFile := endpointsync.ManagedEndpointIDFilePath()
+	lockedFix := fmt.Sprintf("To name this machine, write its endpoint id to %s, or set cloud.endpoint_id in the managed config", idFile)
+	machine := endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine}
+	hostedRunner := environment.CI{Provider: environment.CIProviderGitHubActions, Hosted: true, Repository: "safedep/pmg"}
+
 	tests := []struct {
 		name          string
 		pmgEndpointID string
 		safedepID     string
+		env           *environment.Environment
+		locked        bool
+		file          endpointsync.ResolvedEndpointID
+		fileErr       error
 		wantStatus    doctor.CheckStatus
 		wantMessage   string
 		wantFix       string
@@ -41,6 +55,39 @@ func TestEndpointIDResult(t *testing.T) {
 			wantStatus:    doctor.StatusPass,
 			wantMessage:   "Endpoint id team-service from the PMG configuration",
 		},
+		{
+			name:        "global_lockdown ignores SAFEDEP_ENDPOINT_ID",
+			safedepID:   "runner 7",
+			locked:      true,
+			file:        machine,
+			wantStatus:  doctor.StatusWarn,
+			wantMessage: "Endpoint id from the machine id. global_lockdown ignores the SAFEDEP_ENDPOINT_ID variable",
+			wantFix:     lockedFix,
+		},
+		{
+			name:        "global_lockdown ignores the CI job",
+			env:         environment.New(hostedRunner),
+			locked:      true,
+			file:        machine,
+			wantStatus:  doctor.StatusWarn,
+			wantMessage: "Endpoint id from the machine id. global_lockdown ignores the CI job",
+			wantFix:     lockedFix,
+		},
+		{
+			name:        "global_lockdown takes the endpoint id file",
+			locked:      true,
+			file:        endpointsync.ResolvedEndpointID{ID: "pool-7", Source: endpointsync.EndpointIDSourceFile},
+			wantStatus:  doctor.StatusPass,
+			wantMessage: "Endpoint id pool-7 from the endpoint id file " + idFile,
+		},
+		{
+			name:        "global_lockdown fails on an invalid endpoint id file",
+			locked:      true,
+			fileErr:     fmt.Errorf("%s: %w: it is empty", idFile, endpointsync.ErrInvalidEndpointID),
+			wantStatus:  doctor.StatusFail,
+			wantMessage: idFile,
+			wantFix:     audit.LockedEndpointIDHelp,
+		},
 	}
 
 	for _, tt := range tests {
@@ -50,8 +97,20 @@ func TestEndpointIDResult(t *testing.T) {
 			t.Setenv(endpointsync.EndpointIDEnvVar, tt.safedepID)
 			config.Reload()
 			t.Cleanup(config.Reload)
+			cfg := config.Get()
+			if tt.locked {
+				cfg.LockForTest()
+			}
+			env := tt.env
+			if env == nil {
+				env = environment.New()
+			}
+			t.Cleanup(audit.UseEnvironmentForTest(env))
+			t.Cleanup(audit.UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
+				return tt.file, tt.fileErr
+			}))
 
-			result := endpointIDResult(audit.ResolveEndpointID(config.Get()))
+			result := endpointIDCheck(cfg)
 
 			assert.Equal(t, tt.wantStatus, result.Status, result.Message)
 			assert.Contains(t, result.Message, tt.wantMessage)

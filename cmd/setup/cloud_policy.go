@@ -1,18 +1,17 @@
 package setup
 
 import (
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
-	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/policy/match"
 	"github.com/safedep/dry/policy/project"
+	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
-	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	"github.com/safedep/pmg/internal/doctor"
 )
@@ -47,11 +46,11 @@ func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckRes
 
 	var results []doctor.CheckResult
 	switch {
-	case errors.Is(st.LoadErr, endpointsync.ErrInvalidEndpointID):
+	case invalidEndpointIDHelp(st.LoadErr) != "":
 		results = append(results, doctor.CheckResult{
 			Status:  doctor.StatusFail,
 			Message: "pmg cannot name this endpoint, so the policy cache does not apply. The Endpoint id check names the cause",
-			Fix:     audit.EndpointIDHelp,
+			Fix:     invalidEndpointIDHelp(st.LoadErr),
 		})
 	case st.State == recordv1.ApplyState_APPLY_STATE_NONE:
 		results = append(results, warn(
@@ -315,4 +314,16 @@ func describeCloudPolicy(st *cloudpolicy.Status, now time.Time) map[string]strin
 		entries["Exceptions"] = fmt.Sprintf("%d (run pmg setup doctor)", len(info.Exceptions))
 	}
 	return entries
+}
+
+// invalidEndpointIDHelp returns the fix of an endpoint id that pmg cannot
+// use, or "" when err has another cause. Under global_lockdown an endpoint id
+// file that pmg cannot read stops pmg too, so the check uses the error code
+// and not endpointsync.ErrInvalidEndpointID.
+func invalidEndpointIDHelp(err error) string {
+	usefulErr, ok := usefulerror.AsUsefulError(err)
+	if !ok || usefulErr.Code() != errcodes.InvalidEndpointID {
+		return ""
+	}
+	return usefulErr.Help()
 }

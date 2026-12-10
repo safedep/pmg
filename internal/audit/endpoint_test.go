@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -139,19 +140,24 @@ func TestEndpointIdentityRefusesAnInvalidEndpointID(t *testing.T) {
 // apply and no message says why. pmg's own id wins, so a valid
 // PMG_CLOUD_ENDPOINT_ID hides an invalid SAFEDEP_ENDPOINT_ID. Under
 // global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, so a user value cannot
-// stop pmg on a locked endpoint.
+// stop pmg on a locked endpoint. An endpoint id file that is not valid stops
+// pmg, and the help names the fix that the administrator makes.
 func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
+	fileErr := fmt.Errorf("/etc/safedep/endpoint-id: %w: it is empty", endpointsync.ErrInvalidEndpointID)
+
 	tests := []struct {
 		name          string
 		cloudEnabled  bool
 		locked        bool
+		fileErr       error
 		pmgEndpointID string
-		wantErr       bool
+		wantHelp      string
 	}{
-		{name: "cloud sync on", cloudEnabled: true, wantErr: true},
+		{name: "cloud sync on", cloudEnabled: true, wantHelp: EndpointIDHelp},
 		{name: "cloud sync off", cloudEnabled: false},
 		{name: "PMG_CLOUD_ENDPOINT_ID wins", cloudEnabled: true, pmgEndpointID: "runner-7"},
 		{name: "global_lockdown ignores SAFEDEP_ENDPOINT_ID", cloudEnabled: true, locked: true},
+		{name: "global_lockdown stops on an invalid endpoint id file", cloudEnabled: true, locked: true, fileErr: fileErr, wantHelp: LockedEndpointIDHelp},
 	}
 
 	for _, tt := range tests {
@@ -165,14 +171,21 @@ func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
 			if tt.locked {
 				config.Get().LockForTest()
 			}
+			t.Cleanup(UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
+				return endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine}, tt.fileErr
+			}))
 
 			err := CheckEndpointID(config.Get())
 
-			if !tt.wantErr {
+			if tt.wantHelp == "" {
 				assert.NoError(t, err)
 				return
 			}
 			assert.ErrorIs(t, err, endpointsync.ErrInvalidEndpointID)
+			usefulErr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok)
+			assert.Equal(t, errcodes.InvalidEndpointID, usefulErr.Code())
+			assert.Equal(t, tt.wantHelp, usefulErr.Help())
 		})
 	}
 }

@@ -540,10 +540,10 @@
   guarantee: "With no PMG_CLOUD_ENDPOINT_ID, pmg names its endpoint SAFEDEP_ENDPOINT_ID and applies the policy cache of that endpoint. PMG_CLOUD_ENDPOINT_ID wins over SAFEDEP_ENDPOINT_ID."
   labels: [cloud, policy, endpoint, offline]
 - id: cloud/policy/lockdown-ignores-shared-endpoint-id
-  title: "global_lockdown ignores SAFEDEP_ENDPOINT_ID"
+  title: "global_lockdown takes no endpoint id from the environment"
   category: cloud
   tier: P1
-  guarantee: "Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID. The variable does not move the endpoint, the policy cache of the endpoint that it names does not apply, and a value that is not valid does not stop pmg."
+  guarantee: "Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID and the variables of a CI job. They do not move the endpoint, the policy cache of the endpoint that they name does not apply, and a value that is not valid does not stop pmg. pmg setup doctor warns that lockdown ignores the id. The endpoint id file of the administrator names the endpoint."
   labels: [cloud, policy, endpoint, managed, lockdown]
 - id: cloud/policy/doctor-shows-revision
   title: "doctor shows the applied policy revision"
