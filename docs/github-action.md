@@ -198,6 +198,7 @@ With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.
 When the job sets `SAFEDEP_ENDPOINT_ID` and `endpoint-id` is empty, the action sets no default.
 PMG then uses `SAFEDEP_ENDPOINT_ID`, the endpoint ID that each SafeDep tool of the job uses.
+A `cloud.endpoint_id` in `config-file`, or a `PMG_CLOUD_ENDPOINT_ID` in the job environment, still wins over `SAFEDEP_ENDPOINT_ID`.
 Each workflow on the same repository appears as one endpoint in the
 SafeDep Cloud UI. Override it for per-environment splits:
 

@@ -519,13 +519,15 @@ Precedence (highest to lowest):
 4. A Kubernetes identity.
 5. The machine identity.
 
-An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. With `cloud.enabled: true`, an endpoint
-ID that is not valid stops each PMG command with the error code `InvalidEndpointID`, before PMG
-checks in. This applies to a `SAFEDEP_ENDPOINT_ID` with white space, a control character or more
-than 200 characters, and to a Kubernetes identity with more than 200 characters. The error names
-the variable and the rule. PMG does not fall back to the machine identity, because machines that
-share a cloned machine identity would then report as one endpoint. `pmg setup doctor` still runs,
-and its Endpoint id check shows the cause.
+An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
+the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no
+white space, control character or format character. PMG does not check the configured
+`cloud.endpoint_id` or `PMG_CLOUD_ENDPOINT_ID`. PMG sends that value as written. With
+`cloud.enabled: true`, an ID that fails the check stops each PMG command with the error code
+`InvalidEndpointID`, before PMG checks in. The error names the variable and the rule. PMG does
+not fall back to the machine identity, because machines that share a cloned machine identity would
+then report as one endpoint. `pmg setup doctor` still runs, and its Endpoint id check shows the
+cause.
 
 ### Context of each event
 
@@ -546,7 +548,8 @@ Set an explicit ID for an ephemeral fleet that needs another stable grouping.
 
 The `safedep/pmg` action sets the same `gh:<owner>/<repo>` ID when its cloud credential inputs are set.
 The action also sets this ID on a self-hosted runner.
-When the job sets `SAFEDEP_ENDPOINT_ID`, the action sets no default, and PMG uses `SAFEDEP_ENDPOINT_ID`.
+When the job sets `SAFEDEP_ENDPOINT_ID`, the action sets no default.
+PMG then uses `SAFEDEP_ENDPOINT_ID`, unless `cloud.endpoint_id` in `config-file` or `PMG_CLOUD_ENDPOINT_ID` sets an ID.
 Its `endpoint-id` input overrides that default.
 That exported value overrides `cloud.endpoint_id` in `config-file` unless lockdown ignores overrides.
 Use the action input when configuring this identity.
@@ -554,13 +557,17 @@ See [GitHub Action](github-action.md) to set the input or to keep the old ID aft
 
 ### Kubernetes
 
-PMG derives a stable identity for each workload, so you do not set `cloud.endpoint_id` per workload. The identity has one of these forms:
+PMG derives a stable identity for each workload, so you do not set `cloud.endpoint_id` per workload.
+The identity contains the cluster name from `KUBE_CLUSTER_NAME` when it is set, the namespace and the workload name.
+It has one of these forms:
 
 - `k8s:<namespace>/<workload>`
 - `k8s:<cluster>/<namespace>/<workload>`
 
 A `/` in the cluster, the namespace or the workload name becomes `%2F`, and a `%` becomes `%25`.
-Two different workloads always get two different identities.
+The identity does not contain the workload kind.
+A Deployment and a StatefulSet with the same workload name in one namespace get the same identity.
+To keep two such workloads separate, give each a different `KUBE_WORKLOAD_NAME`, or set an explicit ID on each.
 
 PMG detects Kubernetes from `KUBERNETES_SERVICE_HOST`, the service-account namespace file,
 or `KUBE_NAMESPACE` together with `KUBE_POD_NAME` or `KUBE_WORKLOAD_NAME`.
