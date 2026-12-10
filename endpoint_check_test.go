@@ -8,7 +8,8 @@ import (
 )
 
 // An endpoint id that is not valid must not keep a user from stopping a
-// running proxy. Installs and proxy start still stop before they check in.
+// running proxy or from setting an id that repairs it. Installs and proxy
+// start still stop before they check in.
 func TestEndpointIDCheckWanted(t *testing.T) {
 	root := &cobra.Command{Use: "pmg"}
 	npm := &cobra.Command{Use: "npm"}
@@ -17,10 +18,14 @@ func TestEndpointIDCheckWanted(t *testing.T) {
 	proxyStop := &cobra.Command{Use: "stop"}
 	setup := &cobra.Command{Use: "setup"}
 	setupDoctor := &cobra.Command{Use: "doctor"}
+	config := &cobra.Command{Use: "config"}
+	configSet := &cobra.Command{Use: "set"}
+	configEdit := &cobra.Command{Use: "edit"}
 	internal := &cobra.Command{Use: "sandbox-exec", Hidden: true}
 	proxy.AddCommand(proxyStart, proxyStop)
 	setup.AddCommand(setupDoctor)
-	root.AddCommand(npm, proxy, setup, internal)
+	config.AddCommand(configSet, configEdit)
+	root.AddCommand(npm, proxy, setup, config, internal)
 
 	tests := []struct {
 		name string
@@ -31,6 +36,8 @@ func TestEndpointIDCheckWanted(t *testing.T) {
 		{"proxy start", proxyStart, true},
 		{"proxy stop", proxyStop, false},
 		{"setup subcommand", setupDoctor, false},
+		{"config set", configSet, false},
+		{"config edit", configEdit, false},
 		{"internal command", internal, false},
 	}
 	for _, tt := range tests {

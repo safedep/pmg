@@ -2,7 +2,8 @@
 # before it checks in. pmg names the variable and the rule. The policy cache
 # of the endpoint does not apply, and pmg setup doctor says why. pmg does not
 # continue with no cloud policy and no message. pmg proxy stop still runs, so
-# the id does not keep a user from stopping a running proxy.
+# the id does not keep a user from stopping a running proxy. pmg config set
+# still runs, so a user can set cloud.endpoint_id to repair the id.
 
 env HOME=$WORK/home
 env PMG_CONFIG_DIR=$WORK/config
@@ -29,6 +30,11 @@ exec pmg setup info --json
 stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "fail"'
 stdout '"name": "cloud-policy",\s+"category": "Cloud",\s+"status": "fail"'
 ! stdout '"state": "applied"'
+
+exec pmg config set cloud.endpoint_id runner-7
+! stderr InvalidEndpointID
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "pass"'
 
 -- config/config.yml --
 cloud:

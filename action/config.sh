@@ -98,8 +98,10 @@ if [ -n "$IN_API_KEY" ] || [ -n "$IN_TENANT_ID" ]; then
     export_var PMG_CLOUD_ENDPOINT_ID "$IN_ENDPOINT_ID"
   elif [ -n "${SAFEDEP_ENDPOINT_ID:-}" ]; then
     # The job names one endpoint for each SafeDep tool. PMG_CLOUD_ENDPOINT_ID
-    # wins over it in pmg, so the action does not set a default.
-    :
+    # wins over it in pmg, so the action does not set a default. The env of
+    # the action step does not reach the later steps, so the action exports
+    # the id for them.
+    export_var SAFEDEP_ENDPOINT_ID "$SAFEDEP_ENDPOINT_ID"
   elif [ -n "$GH_REPOSITORY" ]; then
     # The runner hostname changes on every job. A stable id per
     # repository keeps one endpoint in SafeDep Cloud. pmg derives the

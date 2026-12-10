@@ -330,8 +330,12 @@ func isInternalCommand(cmd *cobra.Command) bool {
 
 // isSetupCommand reports whether cmd is `pmg setup` or one of its subcommands.
 func isSetupCommand(cmd *cobra.Command) bool {
+	return isUnder(cmd, "setup")
+}
+
+func isUnder(cmd *cobra.Command, name string) bool {
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "setup" {
+		if c.Name() == name {
 			return true
 		}
 	}
@@ -340,9 +344,10 @@ func isSetupCommand(cmd *cobra.Command) bool {
 
 // endpointIDCheckWanted reports whether cmd stops on an endpoint id that is
 // not valid, before it checks in. pmg setup reports the id as a check result.
-// pmg proxy stop must stop a running proxy whatever the id is.
+// pmg config must set an id that repairs it. pmg proxy stop must stop a
+// running proxy whatever the id is.
 func endpointIDCheckWanted(cmd *cobra.Command) bool {
-	return !isInternalCommand(cmd) && !isSetupCommand(cmd) && !isProxyStopCommand(cmd)
+	return !isInternalCommand(cmd) && !isSetupCommand(cmd) && !isUnder(cmd, "config") && !isProxyStopCommand(cmd)
 }
 
 func isProxyStopCommand(cmd *cobra.Command) bool {
@@ -351,12 +356,7 @@ func isProxyStopCommand(cmd *cobra.Command) bool {
 
 // isProxyCommand reports whether cmd is `pmg proxy` or one of its subcommands.
 func isProxyCommand(cmd *cobra.Command) bool {
-	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "proxy" {
-			return true
-		}
-	}
-	return false
+	return isUnder(cmd, "proxy")
 }
 
 // packageManagerCommands get the update notice. Other commands print their own
