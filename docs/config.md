@@ -538,9 +538,20 @@ lockdown (highest to lowest):
 The endpoint ID file holds one ID. PMG removes white space around it and a leading byte order
 mark. Give each machine of a pool whose machines share a cloned machine identity its own file.
 Otherwise the pool reports as one endpoint. PMG does not check an ignored variable, so a value that
-is not valid does not stop PMG. An endpoint ID file that is not valid, or that PMG cannot read,
-stops each PMG command with the error code `InvalidEndpointID`. The Endpoint id check of
-`pmg setup doctor` warns when lockdown ignores an ID from the environment, and names the file.
+is not valid does not stop PMG.
+
+The administrator account must control the file. On Linux and macOS, root owns the file, its
+folder and each folder above it. No group or other account can write them, except a sticky folder
+above the folder of the file. PMG refuses a file that an account other than root can write, for example a
+root-owned file with mode `0664`. On Windows, Administrators or SYSTEM own the file, its folder and
+the folder above it. No other account can change or delete the file or its folder. The file and
+the two folders are not a link or a junction.
+
+With `cloud.enabled: true`, an endpoint ID file that is not valid, that PMG cannot read, or that
+another account can change stops each PMG command with the error code `InvalidEndpointID`.
+`pmg setup doctor` and `pmg proxy stop` still run. The Endpoint id check of `pmg setup doctor`
+shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
+file.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no
@@ -569,8 +580,11 @@ This is the automatic hosted-CI provider currently supported.
 A self-hosted runner keeps machine identity, or gets Kubernetes workload identity in a Pod.
 Set an explicit ID for an ephemeral fleet that needs another stable grouping.
 
-The `safedep/pmg` action sets the same `gh:<owner>/<repo>` ID when its cloud credential inputs are set.
+With `api-key`, the `safedep/pmg` action sets the same `gh:<owner>/<repo>` ID.
 The action also sets this ID on a self-hosted runner.
+With OIDC, SafeDep Cloud sets the endpoint ID from the claims of the ID token.
+When the exchanged credential names an endpoint ID, the action exports it as `PMG_CLOUD_ENDPOINT_ID`.
+That ID wins over `SAFEDEP_ENDPOINT_ID`.
 When the job sets `SAFEDEP_ENDPOINT_ID`, the action sets no default.
 PMG then uses `SAFEDEP_ENDPOINT_ID`, unless `cloud.endpoint_id` in `config-file` or `PMG_CLOUD_ENDPOINT_ID` sets an ID.
 Its `endpoint-id` input overrides that default.

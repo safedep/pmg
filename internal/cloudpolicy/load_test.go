@@ -188,7 +188,7 @@ func TestLoadUnderLockdownNamesTheEndpointFromTheManagedSourcesOnly(t *testing.T
 		},
 		{
 			name:          "the variables of a Pod",
-			env:           map[string]string{"KUBE_NAMESPACE": "x", "KUBE_WORKLOAD_NAME": "y"},
+			env:           map[string]string{"KUBE_CLUSTER_NAME": "", "KUBE_NAMESPACE": "x", "KUBE_WORKLOAD_NAME": "y"},
 			envEndpointID: "k8s:x/y",
 			file:          endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine},
 		},

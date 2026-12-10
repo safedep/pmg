@@ -264,6 +264,8 @@ The post step removes both files and revokes the credential.
 
 SafeDep Cloud sets the endpoint ID `gh:<owner>/<repo>` from the claims of the ID token.
 The action ignores `endpoint-id` in OIDC mode and prints a warning when you set it.
+When the exchanged credential names an endpoint ID, the action exports it as `PMG_CLOUD_ENDPOINT_ID`.
+That ID wins over `SAFEDEP_ENDPOINT_ID`.
 
 The post step stops the proxy and then revokes the credential on every job outcome: success, failure and cancel.
 When the proxy still runs at the end of the job, the post step fails.

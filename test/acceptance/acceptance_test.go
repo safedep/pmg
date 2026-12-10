@@ -407,12 +407,15 @@ func saveManagedConfig(path string) (managedConfigSnapshot, error) {
 	if path == "" {
 		return s, nil
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return s, nil
 	}
 	if err != nil {
 		return s, fmt.Errorf("acceptance: stat managed config %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return s, fmt.Errorf("acceptance: managed config %s is not a regular file, and the suite does not change it", path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
