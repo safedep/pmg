@@ -50,7 +50,7 @@ func NewInfoCommand() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit setup and protection status as JSON")
-	cmd.Flags().BoolVar(&local, localFlag, false, "Read only local state. Read no keychain, make no network call and start no background sync")
+	cmd.Flags().BoolVar(&local, localFlag, false, "Read only local state. The report reads no keychain and makes no network call, and no background sync starts. Set PMG_DISABLE_TELEMETRY=true to also stop telemetry")
 	return cmd
 }
 
