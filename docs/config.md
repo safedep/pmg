@@ -161,11 +161,19 @@ same place. The SafeDep user cloud file tells where the key is:
   a machine with no OS keychain. PMG does not open the OS keychain.
 - When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
   the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
-  file. An install uses the community malware analysis and logs a warning.
+  file. An install uses the community malware analysis and prints a warning.
 
-`SAFEDEP_TENANT_ID` with no `SAFEDEP_API_KEY` is an error. PMG does not exchange the workload
-identity of a CI job by itself. In GitHub Actions, use the [GitHub Action](github-action.md), which
-exchanges it once for the job.
+`pmg cloud login` says where it saved the key. `pmg setup info` and `pmg setup doctor` name the
+keychain or the key file as the source. `pmg cloud login` warns when `SAFEDEP_API_KEY` or
+`SAFEDEP_TENANT_ID` is set, because PMG reads the environment before the login.
+
+When only one of `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` is set, PMG does not read the login.
+Commands that need the key fail with the error code `IncompleteCloudCredentials` and name the fix.
+An install uses the community malware analysis and prints a warning.
+
+`SAFEDEP_TENANT_ID` with no `SAFEDEP_API_KEY` is an error of this kind. PMG does not exchange the
+workload identity of a CI job by itself. In GitHub Actions, use the
+[GitHub Action](github-action.md), which exchanges it once for the job.
 
 ### API key expiry
 
@@ -511,10 +519,23 @@ Precedence (highest to lowest):
 4. A Kubernetes identity.
 5. The machine identity.
 
-An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. A value with white space, a control
-character or more than 200 characters stops the sync and the policy fetch with an error. PMG does
-not fall back to the machine identity, because machines that share a cloned machine identity would
-then report as one endpoint.
+An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. With `cloud.enabled: true`, an endpoint
+ID that is not valid stops each PMG command with the error code `InvalidEndpointID`, before PMG
+checks in. This applies to a `SAFEDEP_ENDPOINT_ID` with white space, a control character or more
+than 200 characters, and to a Kubernetes identity with more than 200 characters. The error names
+the variable and the rule. PMG does not fall back to the machine identity, because machines that
+share a cloned machine identity would then report as one endpoint. `pmg setup doctor` still runs,
+and its Endpoint id check shows the cause.
+
+### Context of each event
+
+Each cloud event carries the context that PMG detects once for each command:
+
+- In CI: the provider, the run ID, the repository, the branch, the commit, the actor, the pull
+  request number and the other values of the provider, such as the workflow name.
+- In Kubernetes: the cluster, the namespace, the workload name and kind, the Pod name and the Pod UID.
+- In a command that Claude Code starts (`CLAUDECODE=1`): the agent name `claude-code` and the Claude
+  Code session ID from `CLAUDE_CODE_SESSION_ID`.
 
 ### GitHub Actions
 
@@ -525,6 +546,7 @@ Set an explicit ID for an ephemeral fleet that needs another stable grouping.
 
 The `safedep/pmg` action sets the same `gh:<owner>/<repo>` ID when its cloud credential inputs are set.
 The action also sets this ID on a self-hosted runner.
+When the job sets `SAFEDEP_ENDPOINT_ID`, the action sets no default, and PMG uses `SAFEDEP_ENDPOINT_ID`.
 Its `endpoint-id` input overrides that default.
 That exported value overrides `cloud.endpoint_id` in `config-file` unless lockdown ignores overrides.
 Use the action input when configuring this identity.

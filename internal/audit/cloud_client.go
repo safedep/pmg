@@ -85,9 +85,8 @@ func (b *SyncClientBundle) Close() error {
 
 // NewSyncClientBundle creates an authenticated SyncClient connected to SafeDep Cloud.
 func NewSyncClientBundle(cfg *config.RuntimeConfig) (*SyncClientBundle, error) {
-	// Resolve credentials via keychain-first, env fallback chain. The keychain
-	// resolver can be closed immediately because the data plane client extracts
-	// the credential values when it is created.
+	// The resolver can close at once, because the data plane client copies
+	// the credential values when pmg creates it.
 	creds, closeResolver, err := cloudauth.ResolveCredentials()
 	if err != nil {
 		return nil, err
