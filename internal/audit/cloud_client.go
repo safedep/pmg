@@ -130,16 +130,6 @@ func NewSyncClientBundleWithCredentials(cfg *config.RuntimeConfig, creds *cloud.
 	}, nil
 }
 
-// NewEndpointIdentityResolver returns the endpoint identity that the
-// check-in and the policy fetch send, so both name one endpoint.
-func NewEndpointIdentityResolver(cfg *config.RuntimeConfig) endpointsync.EndpointIdentityResolver {
-	var identityOpts []endpointsync.EndpointIdentityOption
-	if endpointID := resolveCloudEndpointID(cfg.Config.Cloud.EndpointID); endpointID != "" {
-		identityOpts = append(identityOpts, endpointsync.WithEndpointID(endpointID))
-	}
-	return endpointsync.NewEndpointIdentityResolver(identityOpts...)
-}
-
 // ToolVersion returns the version of pmg that cloud events and the policy
 // fetch carry.
 func ToolVersion() string {

@@ -495,6 +495,10 @@ See [System Install](system-install.md) for system shims, PATH, permissions, and
 
 PMG groups its cloud events under an endpoint identity. By default PMG uses the machine identity. Set an explicit identity with `cloud.endpoint_id` (or `PMG_CLOUD_ENDPOINT_ID`). PMG also derives a stable identity in CI and Kubernetes.
 
+PMG, vet and the other SafeDep tools use the same rules, so the tools on one host report as one
+endpoint. To name the endpoint of every SafeDep tool at once, set `SAFEDEP_ENDPOINT_ID`, for example
+in the start script of a runner or a VDI pool.
+
 A shared fleet baseline should normally leave `cloud.endpoint_id` empty.
 Set the same value on many hosts only when you want them to be one endpoint.
 To keep hosts separate, leave it empty or set a distinct value on each host.
@@ -502,9 +506,15 @@ To keep hosts separate, leave it empty or set a distinct value on each host.
 Precedence (highest to lowest):
 
 1. The configured `cloud.endpoint_id` or `PMG_CLOUD_ENDPOINT_ID`.
-2. A hosted CI identity.
-3. A Kubernetes identity.
-4. The machine identity.
+2. `SAFEDEP_ENDPOINT_ID`.
+3. A hosted CI identity.
+4. A Kubernetes identity.
+5. The machine identity.
+
+An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. A value with white space, a control
+character or more than 200 characters stops the sync and the policy fetch with an error. PMG does
+not fall back to the machine identity, because machines that share a cloned machine identity would
+then report as one endpoint.
 
 ### GitHub Actions
 
@@ -526,6 +536,9 @@ PMG derives a stable identity for each workload, so you do not set `cloud.endpoi
 
 - `k8s:<namespace>/<workload>`
 - `k8s:<cluster>/<namespace>/<workload>`
+
+A `/` in the cluster, the namespace or the workload name becomes `%2F`, and a `%` becomes `%25`.
+Two different workloads always get two different identities.
 
 PMG detects Kubernetes from `KUBERNETES_SERVICE_HOST`, the service-account namespace file,
 or `KUBE_NAMESPACE` together with `KUBE_POD_NAME` or `KUBE_WORKLOAD_NAME`.
@@ -558,3 +571,14 @@ Set `KUBE_WORKLOAD_NAME` for a stable identity.
 Otherwise PMG derives it from `KUBE_POD_NAME`, or from the Pod hostname.
 If it cannot recognize a generated controller suffix, it uses the full Pod name
 and writes a diagnostic log warning. Normal output does not show that warning.
+
+PMG removes only a suffix that Kubernetes generates. Set `KUBE_WORKLOAD_KIND` to remove the suffix
+of that kind only:
+
+- `DaemonSet` removes the random suffix of five characters.
+- `StatefulSet` removes the ordinal.
+- `Pod` keeps the full Pod name.
+
+A StatefulSet whose name ends in a number or in a segment of 6 to 10 generated characters, such as
+`db-245678`, must set `KUBE_WORKLOAD_KIND` or `KUBE_WORKLOAD_NAME`. A DaemonSet whose name ends in
+such a segment, such as `scanner-2026`, must do the same.

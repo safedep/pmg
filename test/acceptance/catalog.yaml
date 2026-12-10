@@ -527,6 +527,12 @@
   tier: P1
   guarantee: "A config file that pmg wrote from the template applies the cloud policy when cloud.enabled is true. With the cloud off, doctor does not warn about the cloud policy."
   labels: [cloud, policy, offline]
+- id: cloud/policy/shared-endpoint-id
+  title: "SAFEDEP_ENDPOINT_ID names the endpoint of pmg"
+  category: cloud
+  tier: P1
+  guarantee: "With no PMG_CLOUD_ENDPOINT_ID, pmg names its endpoint SAFEDEP_ENDPOINT_ID and applies the policy cache of that endpoint. PMG_CLOUD_ENDPOINT_ID wins over SAFEDEP_ENDPOINT_ID."
+  labels: [cloud, policy, endpoint, offline]
 - id: cloud/policy/doctor-shows-revision
   title: "doctor shows the applied policy revision"
   category: cloud
