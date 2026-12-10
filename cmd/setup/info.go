@@ -23,18 +23,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	localFlag = "local"
+
+	notCheckedLocal = "not checked with --local"
+)
+
 func NewInfoCommand() *cobra.Command {
-	var jsonOut bool
+	var jsonOut, local bool
 
 	cmd := &cobra.Command{
 		Use:   "info",
 		Short: "Show information about PMG setup and configuration.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if jsonOut {
-				return writeStatusJSON(cmd.OutOrStdout(), collectInfoReport(config.Get()))
+				return writeStatusJSON(cmd.OutOrStdout(), collectInfoReport(config.Get(), local))
 			}
 
-			err := executeSetupInfo()
+			err := executeSetupInfo(local)
 			if err != nil {
 				ui.ErrorExit(fmt.Errorf("failed to execute setup info: %w", err))
 			}
@@ -44,10 +50,35 @@ func NewInfoCommand() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit setup and protection status as JSON")
+	cmd.Flags().BoolVar(&local, localFlag, false, "Read only local state. The report reads no keychain and makes no network call")
 	return cmd
 }
 
-func executeSetupInfo() error {
+// LocalOnly reports whether cmd runs with the --local flag of pmg setup info.
+// The root command then loads the cloud policy cache without a keychain read.
+func LocalOnly(cmd *cobra.Command) bool {
+	f := cmd.Flags().Lookup(localFlag)
+	return f != nil && f.Value.String() == "true"
+}
+
+// skipsTrustStore reports whether a --local run must not read the OS trust
+// store. On some platforms the trust store is a keychain.
+func skipsTrustStore(local bool) bool {
+	return local && pmgplatform.Supports(pmgplatform.KeychainTrustStore)
+}
+
+func trustScope(user, system bool) string {
+	switch {
+	case system:
+		return "system"
+	case user:
+		return "user"
+	default:
+		return "none"
+	}
+}
+
+func executeSetupInfo(local bool) error {
 	fmt.Print(ui.GeneratePMGBanner(version.Version, version.Commit))
 
 	// Configuration section
@@ -172,8 +203,6 @@ func executeSetupInfo() error {
 	// Certificate Authority section
 	caDir, caIsSystem := newKeypairLayout(cfg).inspectDir()
 	caStatus, _ := certmanager.InspectCA(caDir)
-	caUser, caSystem, _ := truststore.Status(caDir)
-	caStatus.UserTrusted, caStatus.SystemTrusted = caUser, caSystem
 
 	caEntries := make(map[string]string)
 	caEntries["Installed"] = strconv.FormatBool(caStatus.KeyPresent && caStatus.CertPresent)
@@ -183,13 +212,11 @@ func executeSetupInfo() error {
 			caEntries["Keypair"] = caDir + " (system, used by the enforcing daemon)"
 		}
 	}
-	caScope := "none"
-	if caStatus.SystemTrusted {
-		caScope = "system"
-	} else if caStatus.UserTrusted {
-		caScope = "user"
+	caEntries["Trust Scope"] = notCheckedLocal
+	if !skipsTrustStore(local) {
+		caUser, caSystem, _ := truststore.Status(caDir)
+		caEntries["Trust Scope"] = trustScope(caUser, caSystem)
 	}
-	caEntries["Trust Scope"] = caScope
 	if caStatus.CertPresent {
 		caEntries["Expires"] = caStatus.NotAfter.Format("2006-01-02")
 		caEntries["Fingerprint"] = caStatus.Fingerprint
@@ -203,7 +230,7 @@ func executeSetupInfo() error {
 		if cfg.Config.Cloud.EndpointID != "" {
 			cloudEntries["Endpoint ID"] = cfg.Config.Cloud.EndpointID
 		}
-		cloudEntries["Credentials"] = describeCloudCredentials()
+		cloudEntries["Credentials"] = describeCloudCredentials(local)
 		cloudEntries["Auto Sync"] = describeAutoSync(cfg.Config.Cloud.AutoSync)
 		cloudEntries["Last Sync"] = describeLastSync(cfg.CloudSyncLastRunPath())
 		ui.PrintInfoSection("Cloud Sync", cloudEntries)
@@ -250,8 +277,12 @@ func resolveSandboxDriverName() string {
 
 // describeCloudCredentials reports whether SafeDep Cloud credentials can be
 // resolved, and from where. It resolves them as the sync does, so it names
-// the credentials that the sync uses. No network calls are made.
-func describeCloudCredentials() string {
+// the credentials that the sync uses. No network calls are made. A --local
+// run does not read the keychain, so it does not resolve the credentials.
+func describeCloudCredentials(local bool) string {
+	if local {
+		return notCheckedLocal
+	}
 	status, err := cloudauth.ResolveStatus(time.Now())
 	return credentialsLabel(status, err)
 }

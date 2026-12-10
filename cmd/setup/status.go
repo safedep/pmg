@@ -71,7 +71,7 @@ type sandboxInfo struct {
 
 type caInfo struct {
 	Trusted     bool   `json:"trusted"`
-	Scope       string `json:"scope"` // none | user | system
+	Scope       string `json:"scope"` // none | user | system | unknown (--local did not read the trust store)
 	Expires     string `json:"expires,omitempty"`
 	Installed   bool   `json:"installed"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -207,7 +207,7 @@ type doctorReport struct {
 	Summary doctorSummary `json:"summary"`
 }
 
-func buildStatusReport(cfg *config.RuntimeConfig, checks []doctor.CheckResult, bundle *malysisBundleInfo) statusReport {
+func buildStatusReport(cfg *config.RuntimeConfig, checks []doctor.CheckResult, bundle *malysisBundleInfo, local bool) statusReport {
 	h, protected := deriveStatus(checks, cfg.InsecureInstallation)
 
 	return statusReport{
@@ -219,22 +219,22 @@ func buildStatusReport(cfg *config.RuntimeConfig, checks []doctor.CheckResult, b
 		Config:        collectConfigInfo(cfg),
 		Security:      collectSecurityInfo(cfg),
 		Shell:         collectShellIntegration(checks),
-		Layers:        collectLayers(cfg),
-		Cloud:         collectCloudInfo(cfg, bundle),
+		Layers:        collectLayers(cfg, local),
+		Cloud:         collectCloudInfo(cfg, bundle, local),
 		Checks:        toStatusChecks(checks),
 	}
 }
 
-func collectInfoReport(cfg *config.RuntimeConfig) statusReport {
+func collectInfoReport(cfg *config.RuntimeConfig, local bool) statusReport {
 	bundle := readMalysisBundleInfo(cfg)
-	return buildStatusReport(cfg, runCoreChecks(cfg, bundle), bundle)
+	return buildStatusReport(cfg, runCoreChecks(cfg, bundle, local), bundle, local)
 }
 
 func buildDoctorReport(cfg *config.RuntimeConfig, results []doctor.CheckResult, bundle *malysisBundleInfo) doctorReport {
 	passed, off, warnings, failed := countStatuses(results)
 
 	return doctorReport{
-		statusReport: buildStatusReport(cfg, results, bundle),
+		statusReport: buildStatusReport(cfg, results, bundle, false),
 		Summary:      doctorSummary{Passed: passed, Off: off, Warnings: warnings, Failed: failed},
 	}
 }
@@ -301,7 +301,7 @@ func collectShellIntegration(core []doctor.CheckResult) shellIntegration {
 	return si
 }
 
-func collectLayers(cfg *config.RuntimeConfig) protectionLayers {
+func collectLayers(cfg *config.RuntimeConfig, local bool) protectionLayers {
 	driver := resolveSandboxDriverName()
 
 	layers := protectionLayers{
@@ -318,7 +318,7 @@ func collectLayers(cfg *config.RuntimeConfig) protectionLayers {
 			EnforceAlways: cfg.Config.Sandbox.EnforceAlways,
 			Policies:      collectSandboxPolicies(cfg),
 		},
-		CA:    collectCAInfo(cfg),
+		CA:    collectCAInfo(cfg, local),
 		Proxy: collectProxyInfo(cfg),
 	}
 	return layers
@@ -373,7 +373,7 @@ func collectSecurityInfo(cfg *config.RuntimeConfig) securityInfo {
 	}
 }
 
-func collectCloudInfo(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) *cloudInfo {
+func collectCloudInfo(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local bool) *cloudInfo {
 	if !cfg.Config.Cloud.Enabled {
 		if bundle != nil {
 			return &cloudInfo{MalysisBundle: bundle}
@@ -385,7 +385,7 @@ func collectCloudInfo(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) *clo
 		Enabled:       true,
 		SyncDB:        cfg.CloudSyncDBPath(),
 		EndpointID:    cfg.Config.Cloud.EndpointID,
-		Credentials:   describeCloudCredentials(),
+		Credentials:   describeCloudCredentials(local),
 		AutoSync:      describeAutoSync(cfg.Config.Cloud.AutoSync),
 		LastSync:      describeLastSync(cfg.CloudSyncLastRunPath()),
 		Policy:        collectCloudPolicyInfo(cloudPolicyStatus(cfg)),
@@ -393,7 +393,7 @@ func collectCloudInfo(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) *clo
 	}
 }
 
-func collectCAInfo(cfg *config.RuntimeConfig) caInfo {
+func collectCAInfo(cfg *config.RuntimeConfig, local bool) caInfo {
 	// An unreadable cert makes on-disk expiry/trust untrustworthy; report the
 	// layer as untrusted rather than encode contradictory data.
 	dir, _ := newKeypairLayout(cfg).inspectDir()
@@ -402,13 +402,10 @@ func collectCAInfo(cfg *config.RuntimeConfig) caInfo {
 		log.Debugf("CA inspection failed; reporting CA layer as untrusted: %v", err)
 		return caInfo{Scope: "none"}
 	}
-	st.UserTrusted, st.SystemTrusted, _ = truststore.Status(dir)
-
-	scope := "none"
-	if st.SystemTrusted {
-		scope = "system"
-	} else if st.UserTrusted {
-		scope = "user"
+	scope := "unknown"
+	if !skipsTrustStore(local) {
+		st.UserTrusted, st.SystemTrusted, _ = truststore.Status(dir)
+		scope = trustScope(st.UserTrusted, st.SystemTrusted)
 	}
 
 	ca := caInfo{Trusted: st.Trusted(), Scope: scope, Installed: st.KeyPresent && st.CertPresent}
