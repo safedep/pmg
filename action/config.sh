@@ -57,8 +57,8 @@ case "$(printf '%s' "$IN_PROXY_MODE" | tr '[:upper:]' '[:lower:]')" in
     ;;
 esac
 
-# Cloud credentials. PMG sync reads these directly when no keychain
-# credential is found, so we skip "pmg cloud login" entirely. In OIDC mode
+# Cloud credentials. pmg reads these before the key storage of a login, so
+# the action does not run "pmg cloud login". In OIDC mode
 # IN_API_KEY is the access token of the workload credential. In OIDC server
 # mode IN_EXPORT_CREDENTIAL is false, and only the proxy gets the credential.
 if [ -n "$IN_API_KEY" ] || [ -n "$IN_TENANT_ID" ]; then
@@ -96,6 +96,10 @@ if [ -n "$IN_API_KEY" ] || [ -n "$IN_TENANT_ID" ]; then
 
   if [ -n "$IN_ENDPOINT_ID" ]; then
     export_var PMG_CLOUD_ENDPOINT_ID "$IN_ENDPOINT_ID"
+  elif [ -n "${SAFEDEP_ENDPOINT_ID:-}" ]; then
+    # The job names one endpoint for each SafeDep tool. PMG_CLOUD_ENDPOINT_ID
+    # wins over it in pmg, so the action does not set a default.
+    :
   elif [ -n "$GH_REPOSITORY" ]; then
     # The runner hostname changes on every job. A stable id per
     # repository keeps one endpoint in SafeDep Cloud. pmg derives the

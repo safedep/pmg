@@ -115,7 +115,7 @@ Use exactly lowercase `true` for `cache`, `sandbox`, and `skip-event-logging`. T
 | `version` | PMG release tag (for example `v0.42.0`) or `latest` | `latest` |
 | `api-key` | SafeDep Cloud API key. Set it with `tenant-id`. Use a secret to hold the value. The action then fetches the cloud policy, and the step fails when no cloud policy applies. | unset (cloud sync disabled) |
 | `tenant-id` | SafeDep Cloud tenant ID. Without `api-key` it selects [OIDC mode](#use-github-oidc-instead-of-an-api-key). | unset |
-| `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set |
+| `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set and the job does not set `SAFEDEP_ENDPOINT_ID` |
 | `paranoid` | `PMG_PARANOID`. Blocks suspicious packages, and blocks a package with HTTP 503 when PMG cannot get a malware verdict | `false` |
 | `cooldown-enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` | `true` |
 | `cooldown-days` | `PMG_DEPENDENCY_COOLDOWN_DAYS` | `2` |
@@ -196,6 +196,8 @@ When a download finds that your SafeDep plan does not include the bundle, the st
 
 With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.
+When the job sets `SAFEDEP_ENDPOINT_ID` and `endpoint-id` is empty, the action sets no default.
+PMG then uses `SAFEDEP_ENDPOINT_ID`, the endpoint ID that each SafeDep tool of the job uses.
 Each workflow on the same repository appears as one endpoint in the
 SafeDep Cloud UI. Override it for per-environment splits:
 
