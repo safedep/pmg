@@ -461,7 +461,7 @@ func summarizeSeatbeltViolation(kind, target string) string {
 		return fmt.Sprintf("network bind denied: %s", target)
 	case seatbeltKindNetworkOutbound:
 		if target == seatbeltLockdownTargetDirect {
-			return "direct network access blocked by network_via_proxy_only — traffic must flow through the PMG proxy (a tool may have ignored HTTP_PROXY/HTTPS_PROXY)"
+			return "direct network access blocked by network_via_proxy_only. Traffic must go through the PMG proxy. A tool may have ignored HTTP_PROXY or HTTPS_PROXY"
 		}
 		if target == "" {
 			return "network connect denied"

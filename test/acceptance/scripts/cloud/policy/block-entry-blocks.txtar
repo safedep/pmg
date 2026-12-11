@@ -16,7 +16,7 @@ policy-cache $WORK/config policy.textproto
 exec pmg npm init -y
 ! exec pmg npm --no-cache --prefer-online install left-pad@1.3.0
 stdout 'pmg: blocked pkg:npm/left-pad@1\.3\.0 by the policy of your tenant'
-stdout 'rule r_acceptance_block · policy revision 48 · default policy revision 12 · acceptance block'
+stdout 'rule r_acceptance_block, policy revision 48, default policy revision 12, acceptance block'
 ! exists node_modules/left-pad
 
 -- config/config.yml --

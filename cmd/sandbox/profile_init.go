@@ -120,7 +120,7 @@ func runProfileInit(out io.Writer, name string, opts *profileInitOptions, factor
 func renderScaffold(name, description, inheritsFrom string, pms []string, placeholderPM bool) string {
 	var b strings.Builder
 
-	b.WriteString("# pmg sandbox profile — scaffolded by `pmg sandbox profile init`.\n")
+	b.WriteString("# pmg sandbox profile, scaffolded by `pmg sandbox profile init`.\n")
 	b.WriteString("# Edit this file to fit your workflow, then validate with:\n")
 	b.WriteString("#   pmg sandbox profile show ")
 	b.WriteString(name)
@@ -138,7 +138,7 @@ func renderScaffold(name, description, inheritsFrom string, pms []string, placeh
 
 	if inheritsFrom != "" {
 		b.WriteString("\n# Inherit from a built-in profile. Rules declared below are merged additively\n")
-		b.WriteString("# over the parent — you do not need to repeat the parent's allow-lists.\n")
+		b.WriteString("# over the parent. You do not need to repeat the parent's allow-lists.\n")
 		b.WriteString("inherits: ")
 		b.WriteString(inheritsFrom)
 		b.WriteString("\n")
@@ -146,7 +146,7 @@ func renderScaffold(name, description, inheritsFrom string, pms []string, placeh
 
 	b.WriteString("\n# Package managers this profile applies to.")
 	if placeholderPM {
-		b.WriteString(" Placeholder — update to match your usage.")
+		b.WriteString(" Placeholder. Update it to match your usage.")
 	}
 	b.WriteString("\npackage_managers:\n")
 	for _, pm := range pms {
@@ -155,7 +155,7 @@ func renderScaffold(name, description, inheritsFrom string, pms []string, placeh
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\n# Filesystem access — additive over the parent (if any).\n")
+	b.WriteString("\n# Filesystem access, additive over the parent (if any).\n")
 	b.WriteString("filesystem:\n")
 	if inheritsFrom == "" {
 		b.WriteString("  # Starter rule so the policy validates. Replace with the paths you actually need.\n")
@@ -168,14 +168,14 @@ func renderScaffold(name, description, inheritsFrom string, pms []string, placeh
 	b.WriteString("  deny_read: []\n")
 	b.WriteString("  deny_write: []\n")
 
-	b.WriteString("\n# Network egress rules — additive over the parent (if any).\n")
+	b.WriteString("\n# Network egress rules, additive over the parent (if any).\n")
 	b.WriteString("# Patterns are \"host:port\"; use \"*:443\" or \"registry.npmjs.org:443\".\n")
 	b.WriteString("network:\n")
 	b.WriteString("  allow_outbound: []\n")
 	b.WriteString("  deny_outbound: []\n")
 	b.WriteString("  allow_bind: []\n")
 
-	b.WriteString("\n# Process execution rules — additive over the parent (if any).\n")
+	b.WriteString("\n# Process execution rules, additive over the parent (if any).\n")
 	b.WriteString("process:\n")
 	b.WriteString("  allow_exec: []\n")
 	b.WriteString("  deny_exec: []\n")

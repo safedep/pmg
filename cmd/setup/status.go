@@ -178,7 +178,7 @@ func (b *malysisBundleInfo) summary() string {
 	if !b.Readable {
 		return "No readable local bundle"
 	}
-	return fmt.Sprintf("Rev %d · generated %s", b.Revision, b.GeneratedAt.Format(time.RFC3339))
+	return fmt.Sprintf("Rev %d, generated %s", b.Revision, b.GeneratedAt.Format(time.RFC3339))
 }
 
 type statusReport struct {

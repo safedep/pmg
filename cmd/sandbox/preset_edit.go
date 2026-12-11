@@ -41,7 +41,7 @@ func runPresetEdit(out, errOut io.Writer, name string, factory presetRegistryFac
 
 	if shadowed {
 		if _, err := fmt.Fprintf(errOut,
-			"Warning: user preset %q is shadowed by a built-in preset of the same name — pmg resolves the built-in, so edits here have no effect.\n",
+			"Warning: user preset %q is shadowed by a built-in preset of the same name. pmg resolves the built-in, so edits here have no effect.\n",
 			name); err != nil {
 			return err
 		}

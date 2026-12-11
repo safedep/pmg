@@ -65,7 +65,7 @@ func RunProtectionCheck(tc ProtectionTestCase, pmgBinary string) CheckResult {
 		if !tc.NeedsVenv {
 			return CheckResult{
 				Status:  StatusWarn,
-				Message: fmt.Sprintf("%s not available — skipping protection test for %s", strings.Join(tc.binaries(), "/"), tc.Package),
+				Message: fmt.Sprintf("%s is not available. PMG skips the protection test for %s", strings.Join(tc.binaries(), "/"), tc.Package),
 			}
 		}
 		// Venv-based tests supply their own binary: python -m venv bootstraps
@@ -171,14 +171,14 @@ func evaluateProtectionResult(pm string, pkg string, output string, err error) C
 	if err == nil {
 		return CheckResult{
 			Status:  StatusFail,
-			Message: fmt.Sprintf("Failed to block %s/%s — package was installed instead of blocked", pm, pkg),
+			Message: fmt.Sprintf("PMG did not block %s/%s. The package manager installed it", pm, pkg),
 		}
 	}
 
 	if isExecutableNotFound(err) {
 		return CheckResult{
 			Status:  StatusWarn,
-			Message: fmt.Sprintf("%s not available — skipping protection test for %s", pm, pkg),
+			Message: fmt.Sprintf("%s is not available. PMG skips the protection test for %s", pm, pkg),
 		}
 	}
 

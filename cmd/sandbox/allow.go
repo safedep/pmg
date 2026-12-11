@@ -50,12 +50,12 @@ func newAllowCommand(factory allowFactory) *cobra.Command {
 	opts := &allowOptions{}
 
 	cmd := &cobra.Command{
-		Use:   "allow [type=value …]",
+		Use:   "allow [type=value ...]",
 		Short: "Persist sandbox allowances for the current repository",
 		Long: "Save allowances into the current repo's sandbox project overlay so future PMG runs in this repo apply them automatically.\n\n" +
 			"Use --last to promote the primary violation from the most recent cached report,\n" +
 			"or --last --all to promote every safe FS, exec and env violation from that report.\n" +
-			"Manual entries (type=value …) accept any allow type and persist as-is.",
+			"Manual entries (type=value ...) accept any allow type and persist as-is.",
 		Example: "  pmg sandbox allow write=./.astro net-bind=localhost:4321\n" +
 			"  pmg sandbox allow env=AWS_PROFILE\n" +
 			"  pmg sandbox allow preset=git preset=astro\n" +
