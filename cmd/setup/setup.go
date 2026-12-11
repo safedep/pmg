@@ -123,6 +123,10 @@ func installSystem() error {
 		return fmt.Errorf("failed to install system shims: %w", err)
 	}
 	moved, err := config.PrepareSystemConfigDir()
+	if moved != "" && err != nil {
+		ui.ShowWarning(fmt.Sprintf("Another account controlled the folder of the managed config, so PMG moved it to %s. "+
+			"PMG did not create a new folder. Check the files in the moved folder, such as cloud.yml and endpoint-id", moved))
+	}
 	if err != nil {
 		return fmt.Errorf("failed to prepare the system config directory: %w", err)
 	}

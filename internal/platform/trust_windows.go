@@ -40,12 +40,16 @@ func makeSystemDir(dir string) error {
 	if err := requireNotReparsePoint(dir); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+	info, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		if err := createProtectedDir(dir); err != nil {
 			return err
 		}
-	} else if err != nil {
+	case err != nil:
 		return fmt.Errorf("failed to inspect %s: %w", dir, err)
+	case !info.IsDir():
+		return fmt.Errorf("%s is not a directory", dir)
 	}
 	return protect(dir)
 }

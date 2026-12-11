@@ -1480,6 +1480,9 @@ func WriteSystemTemplateConfig() error {
 	// account controls it.
 	moved, err := platform.PrepareSystemDir(filepath.Dir(path))
 	if err != nil {
+		if moved != "" {
+			return fmt.Errorf("moved %s, which another account controlled, to %s: %w", filepath.Dir(filepath.Dir(path)), moved, err)
+		}
 		return err
 	}
 	if moved != "" {

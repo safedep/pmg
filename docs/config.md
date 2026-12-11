@@ -599,8 +599,8 @@ the install moves that folder, with all that is in it, to
 `%ProgramData%\safedep`. Administrators own the new folder, SYSTEM and Administrators have full
 control, users have read access, and the folder does not inherit entries. PMG does not use the moved
 folder. If an administrator put files there, such as `cloud.yml` or `endpoint-id`, check each file
-and copy it back. If a program keeps the folder open, the install stops and changes nothing. Close
-the program, or delete the folder, and run the install again.
+and copy it back. If a program keeps the folder open, the install stops and does not change the folder.
+Close the program, or delete the folder, and run the install again.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no

@@ -228,6 +228,19 @@ func TestPrepareSystemDirMovesAsideAVendorDirectoryOfAnotherAccount(t *testing.T
 		assert.ErrorContains(t, err, "owned by BUILTIN\\Users, not by Administrators or SYSTEM")
 	})
 
+	t.Run("a file at the managed directory path", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		require.NoError(t, ProtectSystemPath(vendor, 0o755))
+		dir := filepath.Join(vendor, "pmg")
+		require.NoError(t, os.WriteFile(dir, []byte("not a directory\r\n"), 0o644))
+		require.NoError(t, ProtectSystemPath(dir, 0o644))
+
+		_, err := PrepareSystemDir(dir)
+
+		assert.ErrorContains(t, err, "is not a directory")
+	})
+
 	t.Run("a junction at the vendor path", func(t *testing.T) {
 		parent := t.TempDir()
 		target := filepath.Join(parent, "target")
