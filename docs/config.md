@@ -592,24 +592,12 @@ The `pmg setup` and `pmg config` commands still run. The commands that do not ch
 check of `pmg setup doctor` shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
 file.
 
-> [!WARNING]
-> On Windows, every user can create a folder or a file in `%ProgramData%`, and the PMG installers
-> do not restrict `%ProgramData%\safedep`. A standard user can then create
-> `%ProgramData%\safedep\endpoint-id`. PMG refuses that file, and the refusal stops PMG for every
-> account. Before you turn on lockdown on Windows, do one of these:
->
-> - Set `cloud.endpoint_id` in the global config. PMG then does not read the endpoint ID file.
-> - Give `%ProgramData%\safedep` an ACL that only Administrators and SYSTEM control. For example,
->   run this as an administrator:
->
->   ```powershell
->   New-Item -ItemType Directory -Force "$env:ProgramData\safedep" | Out-Null
->   icacls "$env:ProgramData\safedep" /setowner "*S-1-5-32-544"
->   icacls "$env:ProgramData\safedep" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
->   ```
->
->   Administrators then own the folder. Administrators and SYSTEM get full control, and users get
->   read access. Then remove an `endpoint-id` file that an administrator did not write.
+On Windows, every user can create a folder or a file in `%ProgramData%`. The MSI and the MDM
+script run `pmg setup install --system`, which makes Administrators the owner of
+`%ProgramData%\safedep`. The install gives SYSTEM and Administrators full control and users read
+access, and turns off inheritance. It does this also when another account created the folder first.
+A file that another account created in the folder before the install keeps its owner, so PMG
+refuses it. Delete that file, and write the endpoint ID file as an administrator.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no

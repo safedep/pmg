@@ -169,7 +169,7 @@ Use `sudo pmg config set --system <key> <value>` or `sudo pmg config edit --syst
 On Windows, omit sudo and use an administrator terminal.
 You can also redeploy the file through configuration management.
 
-On Windows, the install sets the same security descriptor on `%PROGRAMDATA%\safedep`, `%PROGRAMDATA%\safedep\pmg` and the config file. A `config.yml` that already exists there is kept only when it carries that descriptor. Any other file stops the install with a message that names it. Inspect the file, delete it, and run the install again. For an MDM deployment, run `pmg setup install --system` first, then edit the file it writes.
+On Windows, the install sets the same security descriptor on `%PROGRAMDATA%\safedep`, `%PROGRAMDATA%\safedep\pmg` and the config file. Every user can create `%PROGRAMDATA%\safedep`, so the install sets the owner and the descriptor of that folder also when another account created it. An entry that another account created in it keeps its owner, and the trust checks refuse it. The install refuses a `%PROGRAMDATA%\safedep\pmg` that another account owns. A `config.yml` that already exists there is kept only when it carries that descriptor. Any other file stops the install with a message that names it. Inspect the file, delete it, and run the install again. For an MDM deployment, run `pmg setup install --system` first, then edit the file it writes.
 
 At run time, current PMG obeys the managed file only when its trust check accepts the path.
 The Unix full-path ownership check first appeared in `v0.34.0-edge.2`.

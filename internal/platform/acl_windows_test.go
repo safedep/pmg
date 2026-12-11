@@ -163,6 +163,46 @@ func TestProtectRoundTripAndRepair(t *testing.T) {
 	assert.NoError(t, RequireProtected(file))
 }
 
+// Any user can create %ProgramData%\safedep before the install, take the
+// access of Administrators away, and plant an endpoint id file in it. The
+// install must still make the folder an administrator folder, or the user
+// keeps the control of the file that names the endpoint. The planted file
+// must keep its owner, so the trust checks keep refusing it. The managed
+// directory of PMG gets no such takeover, because a user could have planted
+// a work directory of the MDM script in it.
+func TestPrepareSystemDirTakesOverOnlyTheVendorDirectory(t *testing.T) {
+	if !IsPrivileged() {
+		t.Skip("needs an elevated process")
+	}
+
+	t.Run("a vendor directory that a user owns and closed to Administrators", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		planted := filepath.Join(vendor, "endpoint-id")
+		require.NoError(t, os.WriteFile(planted, []byte("planted\r\n"), 0o644))
+		applySDDL(t, planted, "O:BUD:P(A;;FA;;;BU)(A;;0x1200a9;;;BA)")
+		applySDDL(t, vendor, "O:BUD:P(A;OICI;FA;;;BU)")
+
+		dir := filepath.Join(vendor, "pmg")
+		require.NoError(t, PrepareSystemDir(dir))
+
+		assert.NoError(t, RequireProtected(vendor))
+		assert.NoError(t, RequireProtected(dir))
+		assert.ErrorContains(t, RequireSystemControlled(planted), "owned by BUILTIN\\Users, not by Administrators or SYSTEM")
+	})
+
+	t.Run("a managed directory that a user owns", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		dir := filepath.Join(vendor, "pmg")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		applySDDL(t, dir, "O:BUD:P(A;OICI;FA;;;BU)(A;OICI;FA;;;BA)")
+
+		assert.ErrorContains(t, PrepareSystemDir(dir), "owned by BUILTIN\\Users, not by Administrators or SYSTEM")
+		assert.NoError(t, RequireProtected(vendor))
+	})
+}
+
+// applySDDL runs with the restore privilege, so the SDDL can name any owner.
 func applySDDL(t *testing.T, path, sddl string) {
 	t.Helper()
 	sd, err := windows.SecurityDescriptorFromString(sddl)
@@ -171,7 +211,9 @@ func applySDDL(t *testing.T, path, sddl string) {
 	require.NoError(t, err)
 	dacl, _, err := sd.DACL()
 	require.NoError(t, err)
-	require.NoError(t, windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		owner, nil, dacl, nil))
+	require.NoError(t, withBackupAndRestorePrivileges(func() error {
+		return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+			owner, nil, dacl, nil)
+	}))
 }

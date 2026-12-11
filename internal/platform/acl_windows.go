@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -126,6 +127,33 @@ func protect(path string) error {
 	if err := requireAdministrativeOwner(sd, path); err != nil {
 		return fmt.Errorf("%w. Delete it and run the install again", err)
 	}
+	return o.applyDescriptor()
+}
+
+// reclaim puts the PMG descriptor on a directory whatever its owner and DACL
+// are. Any user can create the vendor directory in ProgramData before the
+// install, and can give Administrators no access to it. The backup and
+// restore privileges let open get the access to replace the owner and the
+// DACL. Entries in the directory keep their owner, so the trust checks still
+// refuse an entry that a user created.
+func reclaim(path string) error {
+	if !IsPrivileged() {
+		return fmt.Errorf("cannot protect %s: the process is not elevated", path)
+	}
+	return withBackupAndRestorePrivileges(func() error {
+		o, err := open(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.WRITE_OWNER)
+		if err != nil {
+			return err
+		}
+		defer o.close()
+		if !o.isDir {
+			return fmt.Errorf("%s is not a directory", path)
+		}
+		return o.applyDescriptor()
+	})
+}
+
+func (o *object) applyDescriptor() error {
 	want, err := o.expected()
 	if err != nil {
 		return err
@@ -134,7 +162,59 @@ func protect(path string) error {
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		want.owner, nil, want.dacl, nil)
 	if err != nil {
-		return fmt.Errorf("failed to protect %s: %w", path, err)
+		return fmt.Errorf("failed to protect %s: %w", o.path, err)
+	}
+	return nil
+}
+
+// withBackupAndRestorePrivileges runs fn on one OS thread whose token has
+// SeBackupPrivilege and SeRestorePrivilege enabled. With
+// FILE_FLAG_BACKUP_SEMANTICS, the two privileges give READ_CONTROL,
+// WRITE_DAC and WRITE_OWNER whatever the DACL grants:
+// https://learn.microsoft.com/windows/win32/secauthz/privilege-constants
+// The privileges apply to an impersonation token of this thread only, so no
+// other goroutine gets them.
+func withBackupAndRestorePrivileges(fn func() error) error {
+	runtime.LockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("failed to impersonate the process token: %w", err)
+	}
+	defer func() {
+		// A thread that still impersonates must not run other goroutines.
+		// Go ends a locked thread when its goroutine exits.
+		if err := windows.RevertToSelf(); err == nil {
+			runtime.UnlockOSThread()
+		}
+	}()
+
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES, true, &token); err != nil {
+		return fmt.Errorf("failed to open the thread token: %w", err)
+	}
+	defer token.Close()
+	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
+		if err := enablePrivilege(token, name); err != nil {
+			return err
+		}
+	}
+	return fn()
+}
+
+// AdjustTokenPrivileges also succeeds when the token does not hold the
+// privilege. open then fails with access denied, which names the path.
+func enablePrivilege(token windows.Token, name string) error {
+	namePtr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return fmt.Errorf("failed to enable %s: %w", name, err)
+	}
+	privileges := windows.Tokenprivileges{PrivilegeCount: 1}
+	privileges.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	if err := windows.LookupPrivilegeValue(nil, namePtr, &privileges.Privileges[0].Luid); err != nil {
+		return fmt.Errorf("failed to look up %s: %w", name, err)
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
+		return fmt.Errorf("failed to enable %s: %w", name, err)
 	}
 	return nil
 }

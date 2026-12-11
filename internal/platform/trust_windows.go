@@ -8,24 +8,29 @@ import (
 
 func protectSystemPath(path string, _ os.FileMode) error { return protect(path) }
 
-// ProgramData permits a standard user to create a directory.
-// PMG therefore checks and protects both managed components.
+// ProgramData permits a standard user to create a directory. PMG therefore
+// takes over the vendor directory, whoever created it, before it creates
+// anything inside. The managed directory of PMG must be one that PMG or an
+// administrator created.
 func prepareSystemDir(dir string) error {
-	components := []string{filepath.Dir(dir), dir}
-	for _, d := range components {
-		if err := requireNotReparsePoint(d); err != nil {
-			return err
-		}
+	if err := makeSystemDir(filepath.Dir(dir), reclaim); err != nil {
+		return err
+	}
+	return makeSystemDir(dir, protect)
+}
+
+// makeSystemDir checks a path before it creates it, because MkdirAll
+// follows a link or a junction. A user can close a vendor directory to
+// Administrators, so the managed directory is checked only after the vendor
+// directory is secure.
+func makeSystemDir(dir string, secure func(string) error) error {
+	if err := requireNotReparsePoint(dir); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
-	for _, d := range components {
-		if err := protect(d); err != nil {
-			return err
-		}
-	}
-	return nil
+	return secure(dir)
 }
 
 // os.Remove deletes by name and can follow a junction in a parent path.

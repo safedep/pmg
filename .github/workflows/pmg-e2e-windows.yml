@@ -481,7 +481,9 @@ jobs:
         shell: pwsh
     env:
       PMG_PRODUCT: C:\Program Files\safedep\pmg
+      PMG_VENDOR: C:\ProgramData\safedep
       PMG_CONFIG: C:\ProgramData\safedep\pmg\config.yml
+      PMG_USER_DIR: C:\Users\Public\pmg-standard-user
     steps:
       - name: Checkout Source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -532,6 +534,22 @@ jobs:
           New-Item -ItemType Directory -Force $env:PMG_PRODUCT | Out-Null
           Copy-Item bin\pmg.exe "$env:PMG_PRODUCT\pmg.exe"
 
+      # The account and its work directory serve every step that acts as a
+      # standard user.
+      - name: Create a standard user
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Fourteen characters at most: for a longer one `net user` asks a
+          # yes/no question, and with no console to answer it, it creates
+          # nothing and exits zero.
+          $password = 'Pmg!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+          Write-Host "::add-mask::$password"
+          $created = net user pmgtest $password /add 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $created -notmatch 'completed successfully') { throw "net user did not create the account: $created" }
+          New-Item -ItemType Directory -Force $env:PMG_USER_DIR | Out-Null
+          icacls $env:PMG_USER_DIR /grant 'BUILTIN\Users:(OI)(CI)F' | Out-Null
+          "PMG_USER_PASSWORD=$password" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       # The file carries the descriptor ProgramData hands out, not PMG's, which
       # is what a file a user dropped in looks like. The install writes the
       # shims and the PATH first, so both are in place afterwards, and the
@@ -547,6 +565,34 @@ jobs:
           if ((Get-Content $env:PMG_CONFIG -Raw) -notmatch 'paranoid: false') { throw "the rejected file was changed" }
           Remove-Item $env:PMG_CONFIG
           exit 0
+
+      # Any user can create a folder in ProgramData. A user who creates
+      # %ProgramData%\safedep first can take the access of Administrators
+      # away and plant the endpoint id file. The install must take the folder
+      # over, and it must not take over the planted file.
+      - name: A standard user creates the vendor folder and an endpoint id file
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -LiteralPath $env:PMG_VENDOR -Recurse -Force
+          $batch = @"
+          @echo off
+          whoami > "%~dp0plant.who"
+          mkdir "$env:PMG_VENDOR" || exit /b 1
+          echo planted-by-a-user> "$env:PMG_VENDOR\endpoint-id" || exit /b 1
+          icacls "$env:PMG_VENDOR" /inheritance:r /grant:r "pmgtest:(OI)(CI)F" || exit /b 1
+          "@
+          Set-Content -Path "$env:PMG_USER_DIR\plant.cmd" -Value (($batch -split "`n" | ForEach-Object { $_.Trim() }) -join "`r`n")
+          $credential = New-Object System.Management.Automation.PSCredential('pmgtest', (ConvertTo-SecureString $env:PMG_USER_PASSWORD -AsPlainText -Force))
+          $process = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d', '/c', "$env:PMG_USER_DIR\plant.cmd" `
+            -WorkingDirectory $env:PMG_USER_DIR -Credential $credential -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "the standard user could not create $env:PMG_VENDOR" }
+          if ((Get-Content "$env:PMG_USER_DIR\plant.who" -Raw) -notmatch '\\pmgtest') { throw "plant.cmd did not run as pmgtest" }
+          try {
+            [IO.Directory]::GetFiles($env:PMG_VENDOR) | Out-Null
+            throw "Administrators can still list $env:PMG_VENDOR, so the step does not test a closed folder"
+          } catch [UnauthorizedAccessException] {
+            Write-Host "Administrators cannot list $env:PMG_VENDOR"
+          }
 
       - name: Install system-wide
         run: |
@@ -586,6 +632,62 @@ jobs:
               if (-not $entry -or $entry.FileSystemRights -ne 'FullControl') { throw "$object does not give $admin full control" }
             }
             Write-Host "ok  $object"
+          }
+
+      - name: A standard user cannot create an entry in the vendor folder
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $batch = @"
+          @echo off
+          whoami > "%~dp0entry.who"
+          echo user> "$env:PMG_VENDOR\user-file"
+          mkdir "$env:PMG_VENDOR\user-folder"
+          exit /b 0
+          "@
+          Set-Content -Path "$env:PMG_USER_DIR\entry.cmd" -Value (($batch -split "`n" | ForEach-Object { $_.Trim() }) -join "`r`n")
+          $credential = New-Object System.Management.Automation.PSCredential('pmgtest', (ConvertTo-SecureString $env:PMG_USER_PASSWORD -AsPlainText -Force))
+          Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d', '/c', "$env:PMG_USER_DIR\entry.cmd" `
+            -WorkingDirectory $env:PMG_USER_DIR -Credential $credential -Wait | Out-Null
+          if ((Get-Content "$env:PMG_USER_DIR\entry.who" -Raw) -notmatch '\\pmgtest') { throw "entry.cmd did not run as pmgtest" }
+          foreach ($entry in 'user-file', 'user-folder') {
+            if (Test-Path -LiteralPath "$env:PMG_VENDOR\$entry") { throw "the standard user created $env:PMG_VENDOR\$entry" }
+          }
+
+      # Under global_lockdown, with cloud.enabled and no cloud.endpoint_id,
+      # PMG reads the endpoint id file. The file that the standard user
+      # planted before the install must stay refused. A file that an
+      # administrator writes must apply. The JSON of `pmg setup info --local`
+      # holds the Endpoint id check, with no network call.
+      - name: Only an endpoint id file that an administrator writes applies
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $endpointFile = "$env:PMG_VENDOR\endpoint-id"
+          function Get-EndpointIdCheck {
+            $json = & "$env:PMG_PRODUCT\pmg.exe" setup info --local --json 2>$null | Out-String
+            $check = ($json | ConvertFrom-Json).checks | Where-Object { $_.name -eq 'endpoint-id' }
+            if (-not $check) { throw "setup info has no endpoint-id check: $json" }
+            Write-Host "$($check.status): $($check.message)"
+            return $check
+          }
+
+          # A write in place keeps the PMG descriptor of the managed config.
+          $template = [IO.File]::ReadAllBytes($env:PMG_CONFIG)
+          [IO.File]::WriteAllText($env:PMG_CONFIG, "global_lockdown: true`ncloud:`n  enabled: true`n")
+          try {
+            $check = Get-EndpointIdCheck
+            if ($check.status -ne 'fail') { throw "PMG accepted the endpoint id file that the standard user planted" }
+            if (-not $check.message.Contains($endpointFile)) { throw "the check does not name $endpointFile" }
+
+            Remove-Item -LiteralPath $endpointFile -Force
+            Set-Content -LiteralPath $endpointFile -Value 'pmg-e2e-admin-endpoint' -Encoding Ascii
+            # The runner is a CI job, so the check can warn that global_lockdown
+            # ignores the CI identity. It must not fail.
+            $check = Get-EndpointIdCheck
+            if ($check.status -eq 'fail') { throw "PMG refused the endpoint id file that an administrator wrote" }
+            if (-not $check.message.StartsWith("Endpoint id pmg-e2e-admin-endpoint from the endpoint id file $endpointFile")) { throw "PMG did not take the endpoint id from $endpointFile" }
+          } finally {
+            [IO.File]::WriteAllBytes($env:PMG_CONFIG, $template)
+            Remove-Item -LiteralPath $endpointFile -Force -ErrorAction SilentlyContinue
           }
 
       # A new process gets the machine PATH, then the user PATH. That PATH,
@@ -628,15 +730,7 @@ jobs:
       - name: Block a package as a standard user
         run: |
           $ErrorActionPreference = 'Stop'
-          # Fourteen characters at most: for a longer one `net user` asks a
-          # yes/no question, and with no console to answer it, it creates
-          # nothing and exits zero.
-          $password = 'Pmg!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
-          $created = net user pmgtest $password /add 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0 -or $created -notmatch 'completed successfully') { throw "net user did not create the account: $created" }
-          $workDir = 'C:\Users\Public\pmg-standard-user'
-          New-Item -ItemType Directory -Force $workDir | Out-Null
-          icacls $workDir /grant 'BUILTIN\Users:(OI)(CI)F' | Out-Null
+          $workDir = $env:PMG_USER_DIR
 
           # Start-Process -Credential hands the child the caller's environment,
           # which predates the install. -UseNewEnvironment builds PATH from the
@@ -658,7 +752,7 @@ jobs:
           "@
           Set-Content -Path "$workDir\block.cmd" -Value (($batch -split "`n" | ForEach-Object { $_.Trim() }) -join "`r`n")
 
-          $credential = New-Object System.Management.Automation.PSCredential('pmgtest', (ConvertTo-SecureString $password -AsPlainText -Force))
+          $credential = New-Object System.Management.Automation.PSCredential('pmgtest', (ConvertTo-SecureString $env:PMG_USER_PASSWORD -AsPlainText -Force))
           $process = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d', '/c', "$workDir\block.cmd" `
             -WorkingDirectory $workDir -Credential $credential -LoadUserProfile -UseNewEnvironment -Wait -PassThru `
             -RedirectStandardOutput "$workDir\block.out" -RedirectStandardError "$workDir\block.err"

@@ -15,6 +15,8 @@ func ProtectSystemPath(path string, mode os.FileMode) error { return protectSyst
 // It leaves existing Unix directories unchanged.
 // On Windows, it protects the directory and its vendor parent.
 // It also protects existing Windows directories.
+// It sets the owner and the DACL of the vendor parent also when another account owns it.
+// It does not change the owner of an entry in the vendor parent.
 // It refuses a Windows directory that a standard user owns, or that is a link or junction.
 func PrepareSystemDir(dir string) error { return prepareSystemDir(dir) }
 
