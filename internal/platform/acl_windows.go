@@ -339,20 +339,32 @@ func (o *object) applyDescriptor() error {
 // FILE_FLAG_BACKUP_SEMANTICS, the two privileges give READ_CONTROL,
 // WRITE_DAC and WRITE_OWNER whatever the DACL grants:
 // https://learn.microsoft.com/windows/win32/secauthz/privilege-constants
-// The privileges apply to an impersonation token of this thread only, so no
-// other goroutine gets them.
+// The privileges apply to an impersonation token of a thread that only a
+// new goroutine uses. The caller never runs on that thread, also when the
+// impersonation does not end.
 func withBackupAndRestorePrivileges(fn func() error) error {
-	runtime.LockOSThread()
+	result := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		result <- impersonateWithBackupAndRestore(fn)
+	}()
+	return <-result
+}
+
+// impersonateWithBackupAndRestore runs on a locked thread. It unlocks the
+// thread only when the impersonation ended. Otherwise the goroutine exits
+// with the thread locked, and Go ends the thread.
+func impersonateWithBackupAndRestore(fn func() error) (err error) {
 	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
 		runtime.UnlockOSThread()
 		return fmt.Errorf("failed to impersonate the process token: %w", err)
 	}
 	defer func() {
-		// A thread that still impersonates must not run other goroutines.
-		// Go ends a locked thread when its goroutine exits.
-		if err := windows.RevertToSelf(); err == nil {
-			runtime.UnlockOSThread()
+		if revertErr := windows.RevertToSelf(); revertErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to end the impersonation of the process token: %w", revertErr))
+			return
 		}
+		runtime.UnlockOSThread()
 	}()
 
 	var token windows.Token

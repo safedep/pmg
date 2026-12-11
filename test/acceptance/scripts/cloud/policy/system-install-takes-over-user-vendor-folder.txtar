@@ -30,6 +30,7 @@ stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "fail",\s+"mes
 
 rm $ProgramData${/}safedep${/}endpoint-id
 cp endpoint-id $ProgramData${/}safedep${/}endpoint-id
+exec icacls $ProgramData${/}safedep${/}endpoint-id /setowner *S-1-5-32-544
 exec pmg setup info --local --json
 stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "pass",\s+"message": "Endpoint id acceptance-admin from the endpoint id file'
 
@@ -45,15 +46,17 @@ foreach ($path in $product, $vendor) {
   if (Test-Path -LiteralPath $path) { throw "$path exists. Run this script on a host with no PMG system install." }
 }
 
-New-Item -ItemType Directory -Path (Join-Path $product 'pmg') | Out-Null
-Copy-Item -LiteralPath (Get-Command pmg -CommandType Application).Source -Destination (Join-Path $product 'pmg\pmg.exe')
-
-# The folder and the file of a standard user: the Users group owns them and
-# has full control.
 function Invoke-Icacls {
   & icacls @args | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "icacls $args failed" }
 }
+
+New-Item -ItemType Directory -Path (Join-Path $product 'pmg') | Out-Null
+Copy-Item -LiteralPath (Get-Command pmg -CommandType Application).Source -Destination (Join-Path $product 'pmg\pmg.exe')
+Invoke-Icacls $product /setowner '*S-1-5-32-544' /T
+
+# The folder and the file of a standard user: the Users group owns them and
+# has full control.
 New-Item -ItemType Directory -Path $vendor | Out-Null
 $planted = Join-Path $vendor 'endpoint-id'
 Set-Content -LiteralPath $planted -Value 'planted-by-a-user' -Encoding Ascii
