@@ -237,6 +237,8 @@ func TestPrepareSystemDirRefusesAnAdministratorEntryThatAnotherAccountCanChange(
 	assert.Equal(t, errcodes.PermissionDenied, usefulErr.Code())
 	assert.Contains(t, usefulErr.HumanError(), written)
 	assert.Contains(t, usefulErr.Help(), "Delete each of these entries, and run the install again")
+	assert.Contains(t, err.Error(), written+" lets BUILTIN\\Users write or delete it. Delete each of these entries",
+		"pmg setup install prints the error text and not the help")
 	assert.Equal(t, before, securityDescriptor(t, vendor), "the owner and the DACL of the vendor directory do not change")
 	assert.NoDirExists(t, dir)
 }

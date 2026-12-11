@@ -254,21 +254,22 @@ func (o *object) requireNoTakeoverOfChangedEntries() error {
 	if len(walk.changeable) == 0 {
 		return nil
 	}
-	reasons := make([]string, 0, len(walk.changeable))
-	for _, err := range walk.changeable {
-		reasons = append(reasons, err.Error())
-	}
+	reasons := strings.Join(walk.changeable, ". ")
+	// The install command prints the error text and not the help, so the
+	// text also says what to do.
 	return usefulerror.NewUsefulError().
 		WithCode(errcodes.PermissionDenied).
 		WithHumanError(fmt.Sprintf("PMG does not take over %s, because another account can change entries in it that Administrators or SYSTEM own. %s",
-			o.path, strings.Join(reasons, ". "))).
-		WithHelp("Delete each of these entries, and run the install again").
-		Wrap(errors.Join(walk.changeable...))
+			o.path, reasons)).
+		WithHelp(deleteChangeableEntries).
+		Wrap(fmt.Errorf("PMG does not take over %s: %s. %s", o.path, reasons, deleteChangeableEntries))
 }
+
+const deleteChangeableEntries = "Delete each of these entries, and run the install again"
 
 type takeoverWalk struct {
 	entries    int
-	changeable []error
+	changeable []string
 }
 
 func (w *takeoverWalk) dir(dir *object, depth int) error {
@@ -308,7 +309,7 @@ func (w *takeoverWalk) entry(dir *object, name string, depth int) error {
 			o.path, maxTakeoverEntries)
 	}
 	if err := requireNoOtherWriter(sd, o.path); err != nil {
-		w.changeable = append(w.changeable, err)
+		w.changeable = append(w.changeable, err.Error())
 	}
 	if !o.isDir || o.isLink {
 		return nil
