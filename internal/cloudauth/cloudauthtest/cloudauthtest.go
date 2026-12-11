@@ -1,6 +1,8 @@
 // Package cloudauthtest runs a stub of the SafeDep Cloud
 // WorkloadIdentityService and of the GitHub Actions ID token endpoint for
-// tests. A test runs the real exchange client of pmg against it.
+// tests. A test runs the real exchange client of pmg against it. The stub
+// also serves an empty cloud policy, because the action requires a cloud
+// policy when SafeDep Cloud is on.
 package cloudauthtest
 
 import (
@@ -14,9 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/controltower/policy/v1/policyv1grpc"
 	"buf.build/gen/go/safedep/api/grpc/go/safedep/services/controltower/v1/controltowerv1grpc"
+	policyv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/policy/v1"
 	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -104,6 +109,30 @@ func (s *Exchange) unknownService(_ any, stream grpc.ServerStream) error {
 	return status.Error(codes.Unimplemented, "the stub serves only the WorkloadIdentityService")
 }
 
+// policySync serves an empty cloud policy for the tenant that the call names.
+// The header has the machine id of the request, so the loader of pmg accepts
+// the policy.
+type policySync struct {
+	policyv1grpc.UnimplementedPolicySyncServiceServer
+}
+
+func (policySync) GetResolvedPolicy(ctx context.Context, req *policyv1.GetResolvedPolicyRequest) (*policyv1.GetResolvedPolicyResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	tenants := md.Get("x-tenant-id")
+	if len(tenants) == 0 {
+		return nil, status.Error(codes.Unauthenticated, "the call names no tenant")
+	}
+	raw, err := cloudpolicytest.Marshal(cloudpolicytest.Policy(), cloudpolicytest.Header{
+		Tenant:    tenants[0],
+		MachineID: req.GetEndpoint().GetMachineId(),
+		Revision:  1,
+	})
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return cloudpolicytest.Response(raw, 1), nil
+}
+
 func (s *Exchange) recordAuth(ctx context.Context) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	s.auth = append(s.auth, md.Get("authorization")...)
@@ -177,6 +206,7 @@ func StartOn(t *testing.T, stub *Exchange, host string) map[string]string {
 	require.NoError(t, err)
 	srv := grpc.NewServer(grpc.UnknownServiceHandler(stub.unknownService))
 	controltowerv1grpc.RegisterWorkloadIdentityServiceServer(srv, stub)
+	policyv1grpc.RegisterPolicySyncServiceServer(srv, policySync{})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(lis) }()
 	t.Cleanup(func() {

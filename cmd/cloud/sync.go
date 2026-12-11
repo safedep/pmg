@@ -42,7 +42,7 @@ func newSyncCommand() *cobra.Command {
 
 	cmd.Flags().DurationVar(&syncTimeout, "timeout", cloudsync.DefaultBundleTimeout, "Maximum time to spend on the sync")
 	cmd.Flags().BoolVar(&requirePolicy, "require-policy", false,
-		"Fetch only the cloud policy, and fail when no cloud policy applies. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
+		"Require a current cloud policy. Fetch only the cloud policy. Fail if policy sync is disabled or the fetch fails. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
 	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
 		"Require a readable Malysis (SafeDep Threat Intel) bundle. Fail if sync is disabled or a required refresh fails.")
@@ -67,11 +67,15 @@ func runSync(cmd *cobra.Command, args []string) error {
 			timeout = syncTimeout
 		}
 		st, key, err := cloudsync.RequirePolicy(ctx, cfg, timeout)
-		warnings, err := requirePolicyOutcome(err, key)
+		var applied uint64
+		if st.Applied != nil {
+			applied = st.Applied.Revision
+		}
+		warning, err := requirePolicyOutcome(err, key, applied)
 		if err != nil {
 			ui.ErrorExit(err)
 		}
-		for _, warning := range warnings {
+		if warning != "" {
 			ui.ShowWarning(warning)
 		}
 		if st.Applied != nil {
@@ -205,20 +209,13 @@ func bundleFailureHelp(err error, dir string) string {
 }
 
 // requirePolicyOutcome maps the result of cloudsync.RequirePolicy to the
-// warnings and the error of pmg cloud sync --require-policy.
-func requirePolicyOutcome(err error, key *cloudauth.KeyStatus) ([]string, error) {
-	var warnings []string
-	var policyWarning *cloudsync.PolicyWarning
-	switch {
-	case errors.As(err, &policyWarning):
-		warnings = append(warnings, policyWarningText(policyWarning, key))
-	case err != nil:
-		return nil, requirePolicyError(err, key)
+// warning and the error of pmg cloud sync --require-policy. applied is the
+// revision of the cloud policy that applies, or 0.
+func requirePolicyOutcome(err error, key *cloudauth.KeyStatus, applied uint64) (string, error) {
+	if err != nil {
+		return "", requirePolicyError(err, key, applied)
 	}
-	if expiry := keyExpiryWarning(key, err); expiry != "" {
-		warnings = append(warnings, expiry)
-	}
-	return warnings, nil
+	return keyExpiryWarning(key, nil), nil
 }
 
 // syncOutcome maps the result of a sync to its warning and its error. applied
@@ -269,39 +266,31 @@ func keyOrigin(key *cloudauth.KeyStatus) cloudauth.KeyOrigin {
 	return key.Origin
 }
 
-// policyWarningText is the warning of a failed policy fetch that does not
-// stop pmg cloud sync --require-policy.
-func policyWarningText(w *cloudsync.PolicyWarning, key *cloudauth.KeyStatus) string {
-	if w.Revision > 0 {
-		text := fmt.Sprintf("Cannot fetch the cloud policy (%v). The last policy still applies (revision %d).", w.Err, w.Revision)
-		switch {
-		case expiredKeyRejected(w.Err, key):
-			text += fmt.Sprintf(" The SafeDep Cloud API key expired on %s. %s.", key.ExpiryText(), cloudauth.CredentialHelp(key.Origin))
-		case isRejection(w.Err):
-			text += " " + cloudauth.CredentialHelp(keyOrigin(key)) + "."
-		case errors.Is(w.Err, cloud.ErrInvalidUserCloudFile):
-			text += " " + cloudauth.UserCloudFileHelp() + "."
-		}
-		return text
-	}
-	return "Your SafeDep plan does not include the cloud policy, so no cloud policy applies. " +
-		"Set 'cloud.policy: false' in the PMG config to turn off this warning."
-}
-
-// requirePolicyError maps the error of pmg cloud sync --require-policy, when
-// no cloud policy applies, to a user-facing error.
-func requirePolicyError(err error, key *cloudauth.KeyStatus) error {
+// requirePolicyError maps the error of pmg cloud sync --require-policy to a
+// user-facing error. applied is the revision of the cloud policy that
+// applies, or 0.
+func requirePolicyError(err error, key *cloudauth.KeyStatus, applied uint64) error {
 	switch {
-	case errors.Is(err, cloudsync.ErrPolicyRejected):
+	case errors.Is(err, cloudsync.ErrPolicySyncDisabled):
 		return usefulerror.NewUsefulError().
 			Wrap(err).
 			WithCode(errcodes.Lifecycle).
-			WithHumanError("No cloud policy applies. pmg did not accept the policy that it fetched").
+			WithHumanError("Cloud policy sync is disabled").
+			WithHelp("Enable cloud.enabled and cloud.policy in the PMG config")
+	case errors.Is(err, cloudsync.ErrPolicyRejected):
+		human := "No cloud policy applies. pmg did not accept the policy that it fetched"
+		if applied > 0 {
+			human = fmt.Sprintf("pmg did not accept the cloud policy that it fetched. The last policy still applies (revision %d)", applied)
+		}
+		return usefulerror.NewUsefulError().
+			Wrap(err).
+			WithCode(errcodes.Lifecycle).
+			WithHumanError(human).
 			WithHelp("Run 'pmg setup doctor' to see why the cloud policy does not apply")
 	case errors.Is(err, audit.ErrSyncInProgress), errors.Is(err, cloud.ErrMissingCredentials):
 		return syncFailureError(err, key)
 	default:
-		return policyFetchFailureError(err, 0, key)
+		return policyFetchFailureError(err, applied, key)
 	}
 }
 

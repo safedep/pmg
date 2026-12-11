@@ -12,7 +12,7 @@ inputs:
     default: latest
 
   api-key:
-    description: SafeDep Cloud API key. When set together with tenant-id, cloud sync is enabled and credentials are passed via env (no keychain needed in CI). The action then fetches the cloud policy, and the step fails when no cloud policy applies.
+    description: SafeDep Cloud API key. When set together with tenant-id, cloud sync is enabled and credentials are passed via env (no keychain needed in CI). The action then requires the cloud policy. The step fails when PMG cannot get a current cloud policy.
     required: false
     default: ""
   tenant-id:
@@ -26,6 +26,14 @@ inputs:
     description: Identifier reported to SafeDep Cloud for this runner. When empty and api-key is set, defaults to "gh:<owner>/<repo>" so events aggregate per repository instead of per ephemeral runner hostname. With OIDC, SafeDep Cloud sets the endpoint id from the ID token, and the action ignores this input.
     required: false
     default: ""
+  malysis-bundle:
+    description: >-
+      true turns on the SafeDep Threat Intel bundle and requires a current bundle before the next step runs.
+      The step fails when PMG cannot get a current bundle. It needs SafeDep Cloud, so set tenant-id.
+      A pull request from a fork runs without SafeDep Cloud and without the bundle.
+      With false, cloud.malysis_bundle in config-file still turns the bundle on, and PMG refreshes it in the background with no check.
+    required: false
+    default: "false"
 
   paranoid:
     description: Treat suspicious packages as malicious, and block a package with no malware verdict (PMG_PARANOID). Empty = use PMG default (false).

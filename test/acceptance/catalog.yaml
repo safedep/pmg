@@ -519,7 +519,7 @@
   title: "pmg cloud sync --require-policy fails when no cloud policy applies"
   category: cloud
   tier: P0
-  guarantee: "With cloud.policy on, no policy cache and an unreachable cloud, pmg cloud sync --require-policy exits with an error that names the cause."
+  guarantee: "With cloud.policy on, no policy cache and an unreachable cloud, pmg cloud sync --require-policy exits with an error that names the cause. With cloud.policy off, it exits with an error before a fetch."
   labels: [cloud, policy, offline]
 - id: cloud/policy/off-behaves-as-today
   title: "cloud.policy off ignores the policy cache"

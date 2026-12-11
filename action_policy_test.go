@@ -42,25 +42,53 @@ esac
 	assert.Equal(t, []string{
 		"false cloud sync --help",
 		"true cloud sync --require-policy --timeout 20s",
-		"false config get cloud.malysis_bundle",
 	}, strings.Split(strings.TrimSpace(string(data)), "\n"))
 }
 
-func TestActionRequiresMalysisBundle(t *testing.T) {
+// With cloud on, the job must get the cloud policy. A release without
+// --require-policy cannot give that check, so the step fails before any sync.
+func TestPolicyScriptFailsWithoutRequirePolicy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the action runs only on Linux")
+	}
+
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	fakePMG := filepath.Join(dir, "pmg")
+	require.NoError(t, os.WriteFile(fakePMG, []byte(`#!/bin/sh
+printf '%s\n' "$*" >> "$PMG_TEST_CALLS"
+`), 0o755))
+
+	cmd := exec.Command("sh", "action/policy.sh", fakePMG)
+	cmd.Env = append(os.Environ(), "PMG_CLOUD_ENABLED=true", "PMG_TEST_CALLS="+calls)
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	assert.Contains(t, string(out), "v0.36.0 or later")
+
+	data, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cloud sync --help"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
+}
+
+func TestActionRequiresMalysisBundleOnlyWithInput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the Action uses POSIX sh")
 	}
 	for _, tt := range []struct {
-		name, cloud, pilot, supported string
-		exit                          int
-		wantStrict, wantError         bool
+		name                  string
+		cloud, input          string
+		supported             bool
+		exit                  int
+		planWarning           bool
+		wantStrict, wantError bool
 	}{
-		{"cold CI", "true", "true", "yes", 0, true, false},
-		{"bundle off", "true", "false", "yes", 0, false, false},
-		{"cold fetch failed", "true", "true", "yes", 1, true, true},
-		{"cloud off", "false", "true", "yes", 1, false, false},
-		{"older PMG with pilot in config", "true", "true", "no", 0, false, true},
-		{"older PMG with pilot off", "true", "false", "no", 0, false, false},
+		{name: "input on", cloud: "true", input: "true", supported: true, wantStrict: true},
+		{name: "input off", cloud: "true", input: "false", supported: true},
+		{name: "input on and the fetch fails", cloud: "true", input: "true", supported: true, exit: 1, wantStrict: true, wantError: true},
+		{name: "input on and an older release only warns about the plan", cloud: "true", input: "true", supported: true, planWarning: true, wantStrict: true, wantError: true},
+		{name: "cloud off", cloud: "false", input: "true", supported: true, exit: 1},
+		{name: "input on with a release without the flag", cloud: "true", input: "true", wantError: true},
+		{name: "input off with a release without the flag", cloud: "true", input: "false"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -69,13 +97,15 @@ func TestActionRequiresMalysisBundle(t *testing.T) {
 			require.NoError(t, os.WriteFile(fake, []byte(`#!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
 case "$*" in
-  'cloud sync --help') printf '%s\n' '--require-policy'; if [ "$SUPPORTED" = yes ]; then echo '--require-malysis-bundle'; fi ;;
-  'config get cloud.malysis_bundle') echo "$PILOT" ;;
-  'cloud sync --require-malysis-bundle --timeout 2m') exit "$STRICT_EXIT" ;;
+  'cloud sync --help') printf '%s\n' '--require-policy'; if [ "$SUPPORTED" = true ]; then echo '--require-malysis-bundle'; fi ;;
+  'cloud sync --require-malysis-bundle --timeout 2m')
+    if [ "$PLAN_WARNING" = true ]; then echo 'The tenant plan does not include the SafeDep Threat Intel bundle.'; fi
+    exit "$STRICT_EXIT" ;;
 esac
 `), 0o755))
 			cmd := exec.Command("sh", "action/policy.sh", fake)
-			cmd.Env = append(os.Environ(), "CALLS="+calls, "PMG_CLOUD_ENABLED="+tt.cloud, "PILOT="+tt.pilot, "SUPPORTED="+tt.supported, "STRICT_EXIT="+strconv.Itoa(tt.exit))
+			cmd.Env = append(os.Environ(), "CALLS="+calls, "PMG_CLOUD_ENABLED="+tt.cloud, "IN_MALYSIS_BUNDLE="+tt.input,
+				"SUPPORTED="+strconv.FormatBool(tt.supported), "PLAN_WARNING="+strconv.FormatBool(tt.planWarning), "STRICT_EXIT="+strconv.Itoa(tt.exit))
 			out, err := cmd.CombinedOutput()
 			if tt.wantError {
 				require.Error(t, err)
@@ -89,6 +119,7 @@ esac
 			data, err := os.ReadFile(calls)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantStrict, strings.Contains(string(data), "cloud sync --require-malysis-bundle --timeout 2m\n"))
+			assert.NotContains(t, string(data), "config get")
 		})
 	}
 }
@@ -104,7 +135,6 @@ func TestActionShimSuppressesDetachedSyncBeforePreflight(t *testing.T) {
 	require.NoError(t, os.WriteFile(bin, []byte(`#!/bin/sh
 printf '%s %s\n' "${PMG_BACKGROUND_SYNC_CHILD:-off}" "$*" >>"$CALLS"
 case "$*" in
-  'config get cloud.malysis_bundle') echo true ;;
   'setup install') test "${PMG_BACKGROUND_SYNC_CHILD:-}" = 1 ;;
   'cloud sync --help') echo '--require-policy --require-malysis-bundle' ;;
 esac
@@ -112,10 +142,10 @@ esac
 	action, err := filepath.Abs("action")
 	require.NoError(t, err)
 	cmd := exec.Command("sh", "action/shim.sh")
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "PMG_CLOUD_ENABLED=true", "PMG_ACTION_DIR="+action, "HOME="+dir, "GITHUB_PATH="+filepath.Join(dir, "path"))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "PMG_CLOUD_ENABLED=true", "IN_MALYSIS_BUNDLE=true", "PMG_ACTION_DIR="+action, "HOME="+dir, "GITHUB_PATH="+filepath.Join(dir, "path"))
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	data, err := os.ReadFile(calls)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"1 setup install", "1 cloud sync --help", "off cloud sync --require-policy --timeout 20s", "1 config get cloud.malysis_bundle", "off cloud sync --require-malysis-bundle --timeout 2m"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
+	assert.Equal(t, []string{"1 setup install", "1 cloud sync --help", "off cloud sync --require-policy --timeout 20s", "off cloud sync --require-malysis-bundle --timeout 2m"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
 }

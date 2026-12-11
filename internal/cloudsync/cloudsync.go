@@ -141,18 +141,19 @@ const (
 	DefaultFetchTimeout = 10 * time.Second
 )
 
-// RequirePolicy is for a CI job that must not install without a cloud policy.
-// It fetches the policy when no cloud policy applies, or when the fetch of the
-// policy that applies is due. The fetch runs for at most timeout, after a
-// wait of at most 5 seconds for the sync lock. It returns the status after
-// the fetch. The error is a *PolicyWarning when the command can go on, and
-// wraps ErrNoPolicy when no cloud policy applies. With cloud or cloud.policy
-// off, it does not fetch and returns no error. The key status is that of the
-// credentials of the fetch, or nil when no fetch ran.
+// RequirePolicy is for a CI job that must not install without a current cloud
+// policy. It fetches the policy when no cloud policy applies, or when the
+// fetch of the policy that applies is due. The fetch runs for at most
+// timeout, after a wait of at most 5 seconds for the sync lock. It returns the
+// status after the fetch. It returns ErrPolicySyncDisabled with cloud or
+// cloud.policy off. A failed fetch is an error also when the last policy
+// still applies. The error wraps ErrNoPolicy when no cloud policy applies.
+// The key status is that of the credentials of the fetch, or nil when no
+// fetch ran.
 func RequirePolicy(ctx context.Context, cfg *config.RuntimeConfig, timeout time.Duration) (*cloudpolicy.Status, *cloudauth.KeyStatus, error) {
 	policy := cloudpolicy.Global()
 	if !cfg.CloudPolicyEnabled() {
-		return policy.Peek(cfg), nil, nil
+		return policy.Peek(cfg), nil, ErrPolicySyncDisabled
 	}
 
 	key, fetchErr := defaultSteps.fetchIfNeeded(ctx, cfg, policy.Status(), timeout)
