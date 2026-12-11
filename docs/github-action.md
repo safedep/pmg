@@ -16,9 +16,14 @@ hung proxy blocks the job until the timeout. See
 [Runner traffic](#runner-traffic).
 
 > **Commit SHA pinning.** The examples use the `v2` tag for readability. Pin
-> the action to a full commit SHA. Also pin the `version` input to a PMG release.
-> A SHA pins only the action code. The default `version: latest` selects a binary on each run. See the
+> the action to a full commit SHA. See the
 > [GitHub security hardening guide](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions).
+
+> **PMG version.** Keep the default `version: latest`. The action then installs
+> the latest PMG release on each run. You can set `version` to a PMG release,
+> but we do not recommend it. Dependabot updates the action SHA and does not
+> update the `version` input. An older binary can apply weaker checks than
+> the action expects.
 
 > **Action version.** Use `safedep/pmg@v2`. Each stable release moves the `v2`
 > tag to that release. The `v1` tag stays on `v0.21.1` and does not move. The
@@ -112,7 +117,7 @@ Use exactly lowercase `true` for `cache`, `sandbox`, and `skip-event-logging`. T
 
 | Input | Effect when set | PMG default if empty |
 |---|---|---|
-| `version` | PMG release tag (for example `v0.42.0`) or `latest` | `latest` |
+| `version` | PMG release tag (for example `v0.42.0`) or `latest`. We recommend `latest`. A pinned release can fall behind the action. | `latest` |
 | `api-key` | SafeDep Cloud API key. Set it with `tenant-id`. Use a secret to hold the value. The action then requires the cloud policy. The step fails when PMG cannot get a current cloud policy. | unset (cloud sync disabled) |
 | `tenant-id` | SafeDep Cloud tenant ID. Without `api-key` it selects [OIDC mode](#use-github-oidc-instead-of-an-api-key). | unset |
 | `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set |
