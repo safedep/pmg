@@ -251,13 +251,43 @@ func TestPolicyFetchFailureError(t *testing.T) {
 
 func TestRequirePolicyError(t *testing.T) {
 	offline := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	noEntitlement := usefulerror.NewUsefulError().
+		WithCode(usefulerror.ErrMissingEntitlements).
+		WithHumanError("Your SafeDep plan does not include this feature")
 
 	tests := []struct {
 		name          string
 		err           error
+		applied       uint64
 		expectedCode  string
 		expectedHuman string
 	}{
+		{
+			name:          "policy sync is disabled",
+			err:           cloudsync.ErrPolicySyncDisabled,
+			expectedCode:  errcodes.Lifecycle,
+			expectedHuman: "Cloud policy sync is disabled",
+		},
+		{
+			name:          "a plan with no policy management",
+			err:           fmt.Errorf("%w: %w", cloudsync.ErrNoPolicy, noEntitlement),
+			expectedCode:  usefulerror.ErrMissingEntitlements,
+			expectedHuman: "Your SafeDep plan does not include this feature",
+		},
+		{
+			name:          "a failed fetch while the last policy applies",
+			err:           offline,
+			applied:       52,
+			expectedCode:  errcodes.Network,
+			expectedHuman: "Cannot fetch the cloud policy from SafeDep Cloud. The last policy still applies (revision 52)",
+		},
+		{
+			name:          "a rejected policy while the last policy applies",
+			err:           fmt.Errorf("%w: %w", cloudsync.ErrPolicyRejected, offline),
+			applied:       52,
+			expectedCode:  errcodes.Lifecycle,
+			expectedHuman: "pmg did not accept the cloud policy that it fetched. The last policy still applies (revision 52)",
+		},
 		{
 			name:          "a cloud that pmg cannot reach",
 			err:           fmt.Errorf("%w: %w", cloudsync.ErrNoPolicy, offline),
@@ -286,58 +316,10 @@ func TestRequirePolicyError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			usefulErr, ok := usefulerror.AsUsefulError(requirePolicyError(tt.err, nil))
+			usefulErr, ok := usefulerror.AsUsefulError(requirePolicyError(tt.err, nil, tt.applied))
 			require.True(t, ok)
 			assert.Equal(t, tt.expectedCode, usefulErr.Code())
 			assert.Equal(t, tt.expectedHuman, usefulErr.HumanError())
-		})
-	}
-}
-
-func TestPolicyWarningText(t *testing.T) {
-	rejected := status.Error(codes.Unauthenticated, "invalid API key")
-
-	tests := []struct {
-		name    string
-		warning *cloudsync.PolicyWarning
-		key     *cloudauth.KeyStatus
-		want    string
-	}{
-		{
-			name:    "a failed fetch names the policy that applies",
-			warning: &cloudsync.PolicyWarning{Revision: 52, Err: errors.New("offline")},
-			want:    "Cannot fetch the cloud policy (offline). The last policy still applies (revision 52).",
-		},
-		{
-			name:    "a rejected expired key gives the date and the fix",
-			warning: &cloudsync.PolicyWarning{Revision: 52, Err: rejected},
-			key:     &expiredKeychainKey,
-			want: "Cannot fetch the cloud policy (" + rejected.Error() + "). The last policy still applies (revision 52). " +
-				"The SafeDep Cloud API key expired on 2026-11-20 09:00 UTC. Run 'pmg cloud login' with a new API key.",
-		},
-		{
-			name:    "a rejected key with no recorded expiry gives the fix",
-			warning: &cloudsync.PolicyWarning{Revision: 52, Err: rejected},
-			want: "Cannot fetch the cloud policy (" + rejected.Error() + "). The last policy still applies (revision 52). " +
-				"Run 'pmg cloud login' to update credentials, or check the SAFEDEP_API_KEY and SAFEDEP_TENANT_ID environment variables.",
-		},
-		{
-			name:    "an expired key does not explain a network failure",
-			warning: &cloudsync.PolicyWarning{Revision: 52, Err: errors.New("offline")},
-			key:     &expiredKeychainKey,
-			want:    "Cannot fetch the cloud policy (offline). The last policy still applies (revision 52).",
-		},
-		{
-			name:    "a plan with no policy management",
-			warning: &cloudsync.PolicyWarning{Err: entitlementStatusErr(t, 0)},
-			want: "Your SafeDep plan does not include the cloud policy, so no cloud policy applies. " +
-				"Set 'cloud.policy: false' in the PMG config to turn off this warning.",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, policyWarningText(tt.warning, tt.key))
 		})
 	}
 }
@@ -404,11 +386,12 @@ func TestRequirePolicyOutcome(t *testing.T) {
 	expiryWarning := "The SafeDep Cloud API key expires on 2026-11-20 09:00 UTC. Replace it before that date. Run 'pmg cloud login' with a new API key."
 
 	tests := []struct {
-		name         string
-		err          error
-		key          *cloudauth.KeyStatus
-		wantWarnings []string
-		wantHuman    string
+		name        string
+		err         error
+		key         *cloudauth.KeyStatus
+		applied     uint64
+		wantWarning string
+		wantHuman   string
 	}{
 		{
 			name:      "no policy and a rejected expired key gives the date",
@@ -417,32 +400,32 @@ func TestRequirePolicyOutcome(t *testing.T) {
 			wantHuman: "SafeDep Cloud rejected the API key. The API key expired on 2026-11-20 09:00 UTC",
 		},
 		{
-			name: "a cached policy and a rejected expired key warn with the date",
-			err:  &cloudsync.PolicyWarning{Revision: 52, Err: rejected},
-			key:  &expiredKeychainKey,
-			wantWarnings: []string{"Cannot fetch the cloud policy (" + rejected.Error() + "). The last policy still applies (revision 52). " +
-				"The SafeDep Cloud API key expired on 2026-11-20 09:00 UTC. Run 'pmg cloud login' with a new API key."},
+			name:      "a cached policy and a rejected expired key fail with the date",
+			err:       rejected,
+			key:       &expiredKeychainKey,
+			applied:   52,
+			wantHuman: "SafeDep Cloud rejected the API key. The API key expired on 2026-11-20 09:00 UTC",
 		},
 		{
-			name:         "a fetch with a key that expires soon warns",
-			key:          expiring,
-			wantWarnings: []string{expiryWarning},
+			name:        "a fetch with a key that expires soon warns",
+			key:         expiring,
+			wantWarning: expiryWarning,
 		},
 		{
-			name:         "a cached policy and a rejected key that expires soon give no expiry warning",
-			err:          &cloudsync.PolicyWarning{Revision: 52, Err: rejected},
-			key:          expiring,
-			wantWarnings: []string{"Cannot fetch the cloud policy (" + rejected.Error() + "). The last policy still applies (revision 52). " +
-				"Run 'pmg cloud login' with a new API key."},
+			name:      "a cached policy and a rejected key that expires soon fail with no expiry warning",
+			err:       rejected,
+			key:       expiring,
+			applied:   52,
+			wantHuman: "SafeDep Cloud rejected your credentials",
 		},
 		{name: "no fetch ran"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warnings, err := requirePolicyOutcome(tt.err, tt.key)
+			warning, err := requirePolicyOutcome(tt.err, tt.key, tt.applied)
 
-			assert.Equal(t, tt.wantWarnings, warnings)
+			assert.Equal(t, tt.wantWarning, warning)
 			if tt.wantHuman == "" {
 				assert.NoError(t, err)
 				return

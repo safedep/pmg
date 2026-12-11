@@ -118,6 +118,12 @@ if [ "${IN_CLOUD_OFF:-false}" = "true" ]; then
   set_var PMG_CLOUD_AUTO_SYNC_ENABLED false
 fi
 
+# malysis-bundle true turns the bundle on for the proxy and the later steps.
+# false exports nothing, so cloud.malysis_bundle in config-file still applies.
+if [ "${IN_MALYSIS_BUNDLE:-false}" = "true" ]; then
+  export_var PMG_CLOUD_MALYSIS_BUNDLE true
+fi
+
 # Only emit PMG_* vars when the user explicitly set the input. This
 # preserves the "config-file overrides PMG defaults" guarantee — env
 # vars take precedence over config.yml in Viper, so empty pass-through

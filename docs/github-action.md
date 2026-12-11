@@ -113,9 +113,10 @@ Use exactly lowercase `true` for `cache`, `sandbox`, and `skip-event-logging`. T
 | Input | Effect when set | PMG default if empty |
 |---|---|---|
 | `version` | PMG release tag (for example `v0.42.0`) or `latest` | `latest` |
-| `api-key` | SafeDep Cloud API key. Set it with `tenant-id`. Use a secret to hold the value. The action then fetches the cloud policy, and the step fails when no cloud policy applies. | unset (cloud sync disabled) |
+| `api-key` | SafeDep Cloud API key. Set it with `tenant-id`. Use a secret to hold the value. The action then requires the cloud policy. The step fails when PMG cannot get a current cloud policy. | unset (cloud sync disabled) |
 | `tenant-id` | SafeDep Cloud tenant ID. Without `api-key` it selects [OIDC mode](#use-github-oidc-instead-of-an-api-key). | unset |
 | `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set |
+| `malysis-bundle` | `true` turns on the [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) and requires a current bundle before the next step runs. The step fails when PMG cannot get one. Needs `tenant-id`. | `false` |
 | `paranoid` | `PMG_PARANOID`. Blocks suspicious packages, and blocks a package with HTTP 503 when PMG cannot get a malware verdict | `false` |
 | `cooldown-enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` | `true` |
 | `cooldown-days` | `PMG_DEPENDENCY_COOLDOWN_DAYS` | `2` |
@@ -178,21 +179,23 @@ The action masks the API key in logs and exports it to later steps.
 Log masking does not isolate the credential from those steps.
 
 With `api-key`, PMG applies the [cloud policy](config.md#cloud-policy) of your tenant.
-The action fetches the policy before the next step runs, so the first install of the job applies it.
+The action requires the policy before the next step runs, so the first install of the job applies it.
 The fetch takes 25 seconds at most.
-When no cloud policy applies after the fetch, the action step fails.
-When your SafeDep plan does not include the cloud policy, the step prints a warning and does not fail.
-Under kernel enforcement on a self-hosted runner, root keeps its policy cache. A failed fetch then prints a warning, and the last policy applies.
-A PMG `version` without `pmg cloud sync --require-policy` does not fail the step.
-The action then runs the full sync and prints a warning only when that sync fails.
-That sync waits up to 30 seconds for the sync lock and then runs for up to 10 seconds.
+The step fails when PMG cannot get a current cloud policy. These cases fail the step:
 
-With `api-key` and the [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) turned on, the action also gets the bundle before the next step runs.
+- The fetch fails. This includes a fetch that fails while the last policy still applies, as on a self-hosted runner where root keeps its policy cache.
+- Your SafeDep plan does not include the cloud policy.
+- `config-file` sets `cloud.policy: false`.
+- The PMG `version` has no `pmg cloud sync --require-policy`. Use `v0.36.0` or later.
+
+The [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) is opt-in.
+Set `malysis-bundle: true` to turn it on and to require a current bundle before the next step runs.
 The action uses the bundle on the runner when the last refresh succeeded within `cloud.malysis_bundle_refresh_interval`, and does not contact SafeDep Cloud for it.
 Otherwise the action downloads the bundle.
-Turn the bundle on with `cloud.malysis_bundle: true` in `config-file`, or with `PMG_CLOUD_MALYSIS_BUNDLE: "true"` in the job environment.
 The download has 2 minutes. If a required refresh fails, the action step fails even when the runner has an older bundle.
 The step also fails if the tenant plan does not include the bundle.
+Without the input, `cloud.malysis_bundle: true` in `config-file` turns the bundle on with no check.
+PMG then refreshes the bundle in the background, and a failed refresh only writes a log line.
 
 With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.

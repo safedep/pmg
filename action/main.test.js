@@ -34,6 +34,30 @@ test('checkInputs fails when enforce true meets shim mode', () => {
   assert.doesNotThrow(() => checkInputs(false, 'auto'));
 });
 
+test('checkInputs fails when malysis-bundle true has no SafeDep Cloud', async (t) => {
+  const fork = path.join(tempDir(t), 'fork.json');
+  fs.writeFileSync(fork, JSON.stringify({ pull_request: { head: { repo: { full_name: 'mallory/app' } }, base: { repo: { full_name: 'acme/app' } } } }));
+  const noCloud = { 'INPUT_API-KEY': undefined, 'INPUT_TENANT-ID': undefined, GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: undefined };
+
+  for (const [name, env, fails] of [
+    ['no cloud input', noCloud, true],
+    ['tenant-id selects OIDC', { ...noCloud, 'INPUT_TENANT-ID': 'acme.safedep.io' }, false],
+    ['api-key and tenant-id', { ...noCloud, 'INPUT_API-KEY': 'key', 'INPUT_TENANT-ID': 'acme.safedep.io' }, false],
+    ['a fork pull request runs without the bundle', { ...noCloud, GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: fork }, false],
+  ]) {
+    await t.test(name, () => {
+      const check = () => withEnv(env, () => checkInputs(true, 'auto', true));
+      if (fails) {
+        assert.throws(check, /malysis-bundle true needs SafeDep Cloud/);
+      } else {
+        assert.doesNotThrow(check);
+      }
+    });
+  }
+  await t.test('malysis-bundle false needs no cloud input', () =>
+    assert.doesNotThrow(() => withEnv(noCloud, () => checkInputs(true, 'auto', false))));
+});
+
 test('enforceMode', async (t) => {
   const hosted = { RUNNER_ENVIRONMENT: 'github-hosted' };
   for (const [name, env, enforce, jobContainer, want] of [
@@ -181,7 +205,7 @@ test('refuseSecondProxy passes when no proxy runs', (t) => {
 function runConfigScript(dir, env) {
   const envFile = path.join(dir, 'env');
   fs.writeFileSync(envFile, '');
-  const inputs = ['IN_API_KEY', 'IN_TENANT_ID', 'IN_ENDPOINT_ID', 'IN_PROXY_MODE', 'IN_PARANOID', 'IN_COOLDOWN_ENABLED',
+  const inputs = ['IN_API_KEY', 'IN_TENANT_ID', 'IN_ENDPOINT_ID', 'IN_MALYSIS_BUNDLE', 'IN_PROXY_MODE', 'IN_PARANOID', 'IN_COOLDOWN_ENABLED',
     'IN_COOLDOWN_DAYS', 'IN_SANDBOX', 'IN_SANDBOX_DRIVER', 'IN_VERBOSITY', 'IN_DISABLE_TELEMETRY', 'IN_SKIP_EVENT_LOGGING'];
   const res = spawnSync('sh', [path.join(lib.actionDir, 'config.sh')], {
     encoding: 'utf8',
@@ -215,6 +239,15 @@ test('config.sh exports the endpoint id of the repository', async (t) => {
         IN_ENDPOINT_ID: endpointID,
       });
       assert.strictEqual(exported.get('PMG_CLOUD_ENDPOINT_ID'), want);
+    });
+  }
+});
+
+test('config.sh turns the bundle on only for malysis-bundle true', async (t) => {
+  for (const [input, want] of [['true', 'true'], ['false', undefined]]) {
+    await t.test(input, (t) => {
+      const exported = runConfigScript(tempDir(t), { IN_API_KEY: 'key', IN_TENANT_ID: 'tenant', IN_MALYSIS_BUNDLE: input });
+      assert.strictEqual(exported.get('PMG_CLOUD_MALYSIS_BUNDLE'), want);
     });
   }
 });
