@@ -109,31 +109,21 @@ func (s *Exchange) unknownService(_ any, stream grpc.ServerStream) error {
 	return status.Error(codes.Unimplemented, "the stub serves only the WorkloadIdentityService")
 }
 
-// tenant is the tenant of the last exchange, or "" when no exchange ran.
-func (s *Exchange) tenant() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.exchanges) == 0 {
-		return ""
-	}
-	return s.exchanges[len(s.exchanges)-1].GetTenantDomain()
-}
-
-// policySync serves an empty cloud policy for the tenant of the last
-// exchange. The header has the machine id of the request, so the loader of
-// pmg accepts the policy.
+// policySync serves an empty cloud policy for the tenant that the call names.
+// The header has the machine id of the request, so the loader of pmg accepts
+// the policy.
 type policySync struct {
 	policyv1grpc.UnimplementedPolicySyncServiceServer
-	stub *Exchange
 }
 
-func (p policySync) GetResolvedPolicy(_ context.Context, req *policyv1.GetResolvedPolicyRequest) (*policyv1.GetResolvedPolicyResponse, error) {
-	tenant := p.stub.tenant()
-	if tenant == "" {
-		return nil, status.Error(codes.FailedPrecondition, "the stub serves a policy only after an exchange")
+func (policySync) GetResolvedPolicy(ctx context.Context, req *policyv1.GetResolvedPolicyRequest) (*policyv1.GetResolvedPolicyResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	tenants := md.Get("x-tenant-id")
+	if len(tenants) == 0 {
+		return nil, status.Error(codes.Unauthenticated, "the call names no tenant")
 	}
 	raw, err := cloudpolicytest.Marshal(cloudpolicytest.Policy(), cloudpolicytest.Header{
-		Tenant:    tenant,
+		Tenant:    tenants[0],
 		MachineID: req.GetEndpoint().GetMachineId(),
 		Revision:  1,
 	})
@@ -216,7 +206,7 @@ func StartOn(t *testing.T, stub *Exchange, host string) map[string]string {
 	require.NoError(t, err)
 	srv := grpc.NewServer(grpc.UnknownServiceHandler(stub.unknownService))
 	controltowerv1grpc.RegisterWorkloadIdentityServiceServer(srv, stub)
-	policyv1grpc.RegisterPolicySyncServiceServer(srv, policySync{stub: stub})
+	policyv1grpc.RegisterPolicySyncServiceServer(srv, policySync{})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(lis) }()
 	t.Cleanup(func() {
