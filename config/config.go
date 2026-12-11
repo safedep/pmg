@@ -1448,6 +1448,19 @@ func RemoveUserConfigFile() error {
 	return removeFileIfExists(path)
 }
 
+// PrepareSystemConfigDir creates the directories of the managed config. On
+// Windows it returns the path to which it moved a vendor directory that
+// another account controlled, or an empty string. `pmg setup install
+// --system` runs it before WriteSystemTemplateConfig to tell the
+// administrator.
+func PrepareSystemConfigDir() (string, error) {
+	path := globalConfigFilePath()
+	if path == "" {
+		return "", fmt.Errorf("system config is not supported on %s", platform.OSName())
+	}
+	return platform.PrepareSystemDir(filepath.Dir(path))
+}
+
 // WriteSystemTemplateConfig writes the template configuration to the OS-level
 // managed config path (e.g. /etc/safedep/pmg/config.yml on Linux). Used by
 // `pmg setup install --system`.
@@ -1465,8 +1478,15 @@ func WriteSystemTemplateConfig() error {
 	// in and that ProtectSystemPath would then make root owned. An existing
 	// config file is merged only when PMG wrote it and only the system
 	// account controls it.
-	if err := platform.PrepareSystemDir(filepath.Dir(path)); err != nil {
+	moved, err := platform.PrepareSystemDir(filepath.Dir(path))
+	if err != nil {
+		if moved != "" {
+			return fmt.Errorf("moved %s, which another account controlled, to %s: %w", filepath.Dir(filepath.Dir(path)), moved, err)
+		}
 		return err
+	}
+	if moved != "" {
+		log.Warnf("moved %s, which another account controlled, to %s", filepath.Dir(filepath.Dir(path)), moved)
 	}
 	if err := requireTrustedManagedFile(path); err != nil {
 		return err

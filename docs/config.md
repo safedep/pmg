@@ -592,24 +592,15 @@ The `pmg setup` and `pmg config` commands still run. The commands that do not ch
 check of `pmg setup doctor` shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
 file.
 
-> [!WARNING]
-> On Windows, every user can create a folder or a file in `%ProgramData%`, and the PMG installers
-> do not restrict `%ProgramData%\safedep`. A standard user can then create
-> `%ProgramData%\safedep\endpoint-id`. PMG refuses that file, and the refusal stops PMG for every
-> account. Before you turn on lockdown on Windows, do one of these:
->
-> - Set `cloud.endpoint_id` in the global config. PMG then does not read the endpoint ID file.
-> - Give `%ProgramData%\safedep` an ACL that only Administrators and SYSTEM control. For example,
->   run this as an administrator:
->
->   ```powershell
->   New-Item -ItemType Directory -Force "$env:ProgramData\safedep" | Out-Null
->   icacls "$env:ProgramData\safedep" /setowner "*S-1-5-32-544"
->   icacls "$env:ProgramData\safedep" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
->   ```
->
->   Administrators then own the folder. Administrators and SYSTEM get full control, and users get
->   read access. Then remove an `endpoint-id` file that an administrator did not write.
+On Windows, every user can create a folder or a file in `%ProgramData%`. The MSI and the MDM
+script run `pmg setup install --system`. When another account controls `%ProgramData%\safedep`,
+the install moves that folder, with all that is in it, to
+`%ProgramData%\safedep.untrusted-<UTC time>`, and says so. Then it creates a new
+`%ProgramData%\safedep`. Administrators own the new folder, SYSTEM and Administrators have full
+control, users have read access, and the folder does not inherit entries. PMG does not use the moved
+folder. If an administrator put files there, such as `cloud.yml` or `endpoint-id`, check each file
+and copy it back. If a program keeps the folder open, the install stops and does not change the folder.
+Close the program, or delete the folder, and run the install again.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no
