@@ -44,8 +44,8 @@ func useGlobalConfigDir(t *testing.T) string {
 // A junction in place of the managed directory would send the writes and
 // the descriptor changes to a target of the user's choosing. It is rejected
 // before anything is protected or written. The vendor directory carries the
-// PMG descriptor, as after an earlier install, so the junction is the only
-// cause to refuse.
+// PMG descriptor, as after an earlier install, so the install does not move
+// it aside with the junction in it.
 func TestWriteSystemTemplateConfigRejectsAJunction(t *testing.T) {
 	if !platform.IsPrivileged() {
 		t.Skip("securing the vendor directory needs an elevated process")
@@ -69,8 +69,8 @@ func TestWriteSystemTemplateConfigRejectsAJunction(t *testing.T) {
 // are secured first, then the file is rejected before it is read, and left
 // in place. The vendor directory carries the PMG descriptor already, as
 // after an earlier install. A temp directory gives the account of the test
-// write access to each new entry, and the install refuses to take over a
-// vendor directory that holds such an entry of an administrator.
+// write access, so the install would move a vendor directory with the
+// default entries aside, with the file in it.
 func TestWriteSystemTemplateConfigRejectsAnUntrustedExistingFile(t *testing.T) {
 	if !platform.IsPrivileged() {
 		t.Skip("securing the directories needs an elevated process")

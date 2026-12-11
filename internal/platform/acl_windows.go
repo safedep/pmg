@@ -3,11 +3,12 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/safedep/dry/usefulerror"
@@ -137,24 +138,6 @@ func newObject(handle windows.Handle, path string) (*object, error) {
 
 func (o *object) close() { windows.CloseHandle(o.handle) }
 
-// names lists the directory that o holds open. A second handle to the same
-// directory reads the list, and the os.File owns and closes it.
-func (o *object) names() ([]string, error) {
-	listing, err := openAt(o, "", windows.FILE_LIST_DIRECTORY)
-	if err != nil {
-		return nil, err
-	}
-	dir := os.NewFile(uintptr(listing.handle), o.path)
-	names, err := dir.Readdirnames(-1)
-	if closeErr := dir.Close(); err == nil && closeErr != nil {
-		err = closeErr
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to list %s: %w", o.path, err)
-	}
-	return names, nil
-}
-
 func (o *object) security(what windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	sd, err := windows.GetSecurityInfo(o.handle, windows.SE_FILE_OBJECT, what)
 	if err != nil {
@@ -192,21 +175,23 @@ func protect(path string) error {
 	return o.applyDescriptor()
 }
 
-// reclaim puts the PMG descriptor on a directory whatever its owner and DACL
-// are. Any user can create the vendor directory in ProgramData before the
-// install, and can give Administrators no access to it. The backup and
-// restore privileges let open get the access to replace the owner and the
-// DACL. Entries in the directory keep their owner, so the trust checks still
-// refuse an entry that a user created. The protected DACL also removes from
-// each entry below the directory the entries that it inherited, so the
-// install first refuses an entry that would then pass the trust checks with
-// content that another account could change.
-func reclaim(path string) error {
-	if !IsPrivileged() {
-		return fmt.Errorf("cannot protect %s: the process is not elevated", path)
+// moveAsideUntrustedDir renames a directory that an account other than
+// Administrators and SYSTEM controls to <name>.untrusted-<UTC time> and
+// returns the new path. Any user can create the vendor directory in
+// ProgramData before the install, plant files in it, and keep a handle to
+// it. The install creates a new directory in its place, so nothing that the
+// user created or still holds open is trusted. The backup and restore
+// privileges give the access when the DACL of the user gives Administrators
+// none. The rename goes through the handle that the check used.
+func moveAsideUntrustedDir(path string) (string, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("failed to inspect %s: %w", path, err)
 	}
-	return withBackupAndRestorePrivileges(func() error {
-		o, err := open(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.WRITE_OWNER)
+	var moved string
+	err := withBackupAndRestorePrivileges(func() error {
+		o, err := open(path, windows.READ_CONTROL)
 		if err != nil {
 			return err
 		}
@@ -214,110 +199,106 @@ func reclaim(path string) error {
 		if !o.isDir {
 			return fmt.Errorf("%s is not a directory", path)
 		}
-		if err := o.requireNoTakeoverOfChangedEntries(); err != nil {
+		sd, err := o.security(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
 			return err
 		}
-		return o.applyDescriptor()
+		if requireDirectoryControl(sd, path) == nil {
+			return nil
+		}
+		name := filepath.Base(path) + ".untrusted-" + time.Now().UTC().Format("20060102T150405Z")
+		if err := o.rename(name); err != nil {
+			return usefulerror.NewUsefulError().
+				WithCode(errcodes.PermissionDenied).
+				WithHumanError(fmt.Sprintf("PMG cannot move %s aside. Another account controls it, and PMG does not use it", path)).
+				WithHelp(fmt.Sprintf("Close the programs that use %s, or delete it, and run the install again", path)).
+				Wrap(fmt.Errorf("failed to rename %s to %s: %w. Close the programs that use it, or delete it, and run the install again",
+					path, name, err))
+		}
+		moved = filepath.Join(filepath.Dir(path), name)
+		return nil
 	})
+	return moved, err
 }
 
-// A user cannot create an entry that Administrators or SYSTEM own, so a user
-// cannot make the walk exceed these limits.
-const (
-	maxTakeoverDepth   = 16
-	maxTakeoverEntries = 10000
-)
-
-// requireNoTakeoverOfChangedEntries refuses the takeover of the directory o
-// when Administrators or SYSTEM own an entry below it that another account
-// may write. A file that an administrator writes into a directory of a user
-// inherits the entries of the user. The walk does not enter a directory
-// that another account owns. That account controls the directory, and the
-// trust checks refuse it.
-func (o *object) requireNoTakeoverOfChangedEntries() error {
-	sd, err := o.security(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+// requireDirectoryControl is the rule of requireSystemControlled plus: no
+// inheritable allow entry gives another account a write right. Such an entry
+// reaches the entries in the directory, and the PMG descriptor would remove
+// it from them, so an entry that the account changed would pass the trust
+// checks. CREATOR OWNER stands for the account that creates an entry, and
+// only Administrators and SYSTEM can create one in such a directory.
+func requireDirectoryControl(sd *windows.SECURITY_DESCRIPTOR, path string) error {
+	if err := validateAdministrativeControl(sd, path); err != nil {
+		return err
+	}
+	entries, err := daclEntries(sd)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	want, err := dirDescriptor()
-	if err != nil {
-		return err
-	}
-	if compare(sd, want) == nil {
-		return nil
-	}
-
-	walk := takeoverWalk{}
-	if err := walk.dir(o, 1); err != nil {
-		return err
-	}
-	if len(walk.changeable) == 0 {
-		return nil
-	}
-	reasons := strings.Join(walk.changeable, ". ")
-	// The install command prints the error text and not the help, so the
-	// text also says what to do.
-	return usefulerror.NewUsefulError().
-		WithCode(errcodes.PermissionDenied).
-		WithHumanError(fmt.Sprintf("PMG does not take over %s, because another account can change entries in it that Administrators or SYSTEM own. %s",
-			o.path, reasons)).
-		WithHelp(deleteChangeableEntries).
-		Wrap(fmt.Errorf("PMG does not take over %s: %s. %s", o.path, reasons, deleteChangeableEntries))
-}
-
-const deleteChangeableEntries = "Delete each of these entries, and run the install again"
-
-type takeoverWalk struct {
-	entries    int
-	changeable []string
-}
-
-func (w *takeoverWalk) dir(dir *object, depth int) error {
-	names, err := dir.names()
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := w.entry(dir, name, depth); err != nil {
-			return err
+	for _, ace := range entries {
+		if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE == 0 {
+			continue
 		}
+		sid := aceSid(ace)
+		if isAdministrativeSid(sid) || sid.IsWellKnown(windows.WinCreatorOwnerSid) || ace.Mask&writeRights == 0 {
+			continue
+		}
+		return fmt.Errorf("%s lets %s write or delete the entries in it", path, accountName(sid))
 	}
 	return nil
 }
 
-func (w *takeoverWalk) entry(dir *object, name string, depth int) error {
-	o, err := openAt(dir, name, windows.READ_CONTROL)
-	if err != nil {
-		return err
-	}
-	defer o.close()
-	sd, err := o.security(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return err
-	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		return fmt.Errorf("failed to read the owner of %s: %w", o.path, err)
-	}
-	if owner == nil || !isAdministrativeSid(owner) {
-		return nil
-	}
+// fileRenameInformation is FILE_RENAME_INFORMATION:
+// https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
+type fileRenameInformation struct {
+	ReplaceIfExists uint32
+	RootDirectory   windows.Handle
+	FileNameLength  uint32
+	FileName        [1]uint16
+}
 
-	w.entries++
-	if w.entries > maxTakeoverEntries {
-		return fmt.Errorf("%s holds more than %d entries that Administrators or SYSTEM own, which the install does not check",
-			o.path, maxTakeoverEntries)
+// rename gives the object that o holds open the new name in the same
+// directory. It does not replace an entry of that name. It opens o again
+// with DELETE, which fails while another handle to the object does not
+// share delete.
+func (o *object) rename(name string) error {
+	target, err := openAt(o, "", windows.DELETE)
+	if err != nil {
+		return err
 	}
-	if err := requireNoOtherWriter(sd, o.path); err != nil {
-		w.changeable = append(w.changeable, err.Error())
+	defer target.close()
+	newName, err := windows.UTF16FromString(name)
+	if err != nil {
+		return err
 	}
-	if !o.isDir || o.isLink {
-		return nil
+	newName = newName[:len(newName)-1]
+	var info fileRenameInformation
+	size := int(unsafe.Offsetof(info.FileName)) + 2*len(newName)
+	buffer := make([]byte, int(unsafe.Sizeof(info))+2*len(newName))
+	request := (*fileRenameInformation)(unsafe.Pointer(&buffer[0]))
+	request.FileNameLength = uint32(2 * len(newName))
+	copy(unsafe.Slice(&request.FileName[0], len(newName)), newName)
+	var status windows.IO_STATUS_BLOCK
+	return windows.NtSetInformationFile(target.handle, &status, &buffer[0], uint32(size), windows.FileRenameInformation)
+}
+
+// createProtectedDir creates path with the PMG directory descriptor, so the
+// directory never carries the entries that ProgramData hands out.
+func createProtectedDir(path string) error {
+	sd, err := windows.SecurityDescriptorFromString(protectedDirSDDL)
+	if err != nil {
+		return fmt.Errorf("failed to build the PMG descriptor: %w", err)
 	}
-	if depth >= maxTakeoverDepth {
-		return fmt.Errorf("%s is more than %d directories deep, which the install does not check", o.path, maxTakeoverDepth)
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return fmt.Errorf("failed to create directory %s: %w", path, err)
 	}
-	return w.dir(o, depth+1)
+	attributes := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attributes.Length = uint32(unsafe.Sizeof(attributes))
+	if err := windows.CreateDirectory(name, &attributes); err != nil {
+		return fmt.Errorf("failed to create directory %s: %w", path, err)
+	}
+	return nil
 }
 
 func (o *object) applyDescriptor() error {

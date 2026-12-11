@@ -550,34 +550,33 @@ jobs:
           icacls $env:PMG_USER_DIR /grant 'BUILTIN\Users:(OI)(CI)F' | Out-Null
           "PMG_USER_PASSWORD=$password" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # Folders that an administrator creates in ProgramData get the entries
-      # that ProgramData hands out, and Users can create entries in each of
-      # them. The takeover of the vendor folder would remove that right from
-      # the managed folder, and the folder would then pass the trust checks.
-      # The install refuses and changes nothing. It writes the shims and the
-      # PATH first, so both are in place afterwards.
-      - name: Refuse to take over an administrator folder that Users can change
+      # Folders that an administrator creates in ProgramData by hand get the
+      # entries that ProgramData hands out, and Users can create entries in
+      # them. The install moves such a vendor folder aside with all that is
+      # in it, says where, and creates a new one.
+      - name: Move aside a vendor folder that an administrator created by hand
         run: |
-          $managedDir = Split-Path $env:PMG_CONFIG
-          New-Item -ItemType Directory -Force $managedDir | Out-Null
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force (Split-Path $env:PMG_CONFIG) | Out-Null
           Set-Content -Path $env:PMG_CONFIG -Value "paranoid: false"
-          $vendorDescriptor = (Get-Acl $env:PMG_VENDOR).Sddl
-          # The files keep each line of the error whole for the match.
+          # The files keep each line of the output whole for the match.
           $process = Start-Process -FilePath "$env:PMG_PRODUCT\pmg.exe" -ArgumentList 'setup', 'install', '--system' -NoNewWindow -Wait -PassThru `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\takeover.out" -RedirectStandardError "$env:RUNNER_TEMP\takeover.err"
-          $output = (Get-Content -Raw "$env:RUNNER_TEMP\takeover.out") + (Get-Content -Raw "$env:RUNNER_TEMP\takeover.err")
+            -RedirectStandardOutput "$env:RUNNER_TEMP\moveaside.out" -RedirectStandardError "$env:RUNNER_TEMP\moveaside.err"
+          $output = (Get-Content -Raw "$env:RUNNER_TEMP\moveaside.out") + (Get-Content -Raw "$env:RUNNER_TEMP\moveaside.err")
           Write-Host $output
-          if ($process.ExitCode -eq 0) { throw "the install took over a vendor folder with a folder that Users can change" }
-          if (-not $output.Contains("$managedDir lets BUILTIN\Users write or delete it")) { throw "the error does not name $managedDir" }
-          if ($output -notmatch 'Delete each of these entries, and run the install again') { throw "the error does not say what to do" }
-          if ((Get-Acl $env:PMG_VENDOR).Sddl -ne $vendorDescriptor) { throw "the install changed the descriptor of $env:PMG_VENDOR" }
-          if ((Get-Content $env:PMG_CONFIG -Raw) -notmatch 'paranoid: false') { throw "the install changed $env:PMG_CONFIG" }
-          exit 0
+          if ($process.ExitCode -ne 0) { throw "the install failed" }
+          $moved = @(Get-ChildItem -Directory -LiteralPath $env:ProgramData -Filter 'safedep.untrusted-*')
+          if ($moved.Count -ne 1) { throw "the install did not move $env:PMG_VENDOR aside once: $($moved.Count) folders" }
+          $movedPath = $moved[0].FullName
+          if (-not $output.Contains($movedPath)) { throw "the install does not name $movedPath" }
+          if ((Get-Content -Raw "$movedPath\pmg\config.yml") -notmatch 'paranoid: false') { throw "the moved folder does not hold the old config" }
+          if ((Get-Content -Raw $env:PMG_CONFIG) -match 'paranoid: false') { throw "the install took the config of the moved folder" }
+          Remove-Item -LiteralPath $movedPath -Recurse -Force
 
       # Any user can create a folder in ProgramData. A user who creates
       # %ProgramData%\safedep first can take the access of Administrators
-      # away and plant the endpoint id file. The install must take the folder
-      # over, and it must not take over the planted file.
+      # away and plant the endpoint id file. The install must move the folder
+      # aside with the planted file, and create a new folder.
       - name: A standard user creates the vendor folder and an endpoint id file
         run: |
           $ErrorActionPreference = 'Stop'
@@ -663,8 +662,9 @@ jobs:
 
       # Under global_lockdown, with cloud.enabled and no cloud.endpoint_id,
       # PMG reads the endpoint id file. The file that the standard user
-      # planted before the install must stay refused. A file that an
-      # administrator writes must apply. The JSON of `pmg setup info --local`
+      # planted before the install must have moved aside with the folder,
+      # and PMG must not read it. A file that an administrator writes must
+      # apply. The JSON of `pmg setup info --local`
       # holds the Endpoint id check, with no network call.
       - name: Only an endpoint id file that an administrator writes applies
         run: |
@@ -682,11 +682,12 @@ jobs:
           $template = [IO.File]::ReadAllBytes($env:PMG_CONFIG)
           [IO.File]::WriteAllText($env:PMG_CONFIG, "global_lockdown: true`ncloud:`n  enabled: true`n")
           try {
+            $moved = @(Get-ChildItem -Directory -LiteralPath $env:ProgramData -Filter 'safedep.untrusted-*')
+            if ($moved.Count -ne 1) { throw "the install did not move the folder of the standard user aside once: $($moved.Count) folders" }
+            if (Test-Path -LiteralPath $endpointFile) { throw "the endpoint id file that the standard user planted is still in $env:PMG_VENDOR" }
             $check = Get-EndpointIdCheck
-            if ($check.status -ne 'fail') { throw "PMG accepted the endpoint id file that the standard user planted" }
-            if (-not $check.message.Contains($endpointFile)) { throw "the check does not name $endpointFile" }
+            if ($check.status -eq 'fail' -or -not $check.message.StartsWith('Endpoint id from the machine id')) { throw "PMG did not fall back to the machine id" }
 
-            Remove-Item -LiteralPath $endpointFile -Force
             Set-Content -LiteralPath $endpointFile -Value 'pmg-e2e-admin-endpoint' -Encoding Ascii
             # The runner is a CI job, so the check can warn that global_lockdown
             # ignores the CI identity. It must not fail.

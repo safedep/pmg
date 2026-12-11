@@ -593,15 +593,14 @@ check of `pmg setup doctor` shows the cause. It also warns when lockdown ignores
 file.
 
 On Windows, every user can create a folder or a file in `%ProgramData%`. The MSI and the MDM
-script run `pmg setup install --system`, which makes Administrators the owner of
-`%ProgramData%\safedep`. The install gives SYSTEM and Administrators full control and users read
-access, and turns off inheritance. It does this also when another account created the folder first.
-A file that another account created in the folder before the install keeps its owner, so PMG
-refuses it. Delete that file, and write the endpoint ID file as an administrator. The install
-refuses to take over the folder when it holds a file or a folder that Administrators or SYSTEM own
-and another account can write. An endpoint ID file that an administrator wrote into a folder of a
-user is such a file, because the user can change it. The message names each entry. Delete each
-one, and run the install again.
+script run `pmg setup install --system`. When another account controls `%ProgramData%\safedep`,
+the install moves that folder, with all that is in it, to
+`%ProgramData%\safedep.untrusted-<UTC time>`, and says so. Then it creates a new
+`%ProgramData%\safedep`. Administrators own the new folder, SYSTEM and Administrators have full
+control, users have read access, and the folder does not inherit entries. PMG does not use the moved
+folder. If an administrator put files there, such as `cloud.yml` or `endpoint-id`, check each file
+and copy it back. If a program keeps the folder open, the install stops and changes nothing. Close
+the program, or delete the folder, and run the install again.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no

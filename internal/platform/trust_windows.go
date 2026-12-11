@@ -1,7 +1,9 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -9,28 +11,43 @@ import (
 func protectSystemPath(path string, _ os.FileMode) error { return protect(path) }
 
 // ProgramData permits a standard user to create a directory. PMG therefore
-// takes over the vendor directory, whoever created it, before it creates
-// anything inside. The managed directory of PMG must be one that PMG or an
-// administrator created.
-func prepareSystemDir(dir string) error {
-	if err := makeSystemDir(filepath.Dir(dir), reclaim); err != nil {
-		return err
+// moves aside a vendor directory that another account controls, with all
+// that is in it, and creates a new one before it creates anything inside.
+// The managed directory of PMG must be one that PMG or an administrator
+// created.
+func prepareSystemDir(dir string) (string, error) {
+	if !IsPrivileged() {
+		return "", fmt.Errorf("cannot protect %s: the process is not elevated", dir)
 	}
-	return makeSystemDir(dir, protect)
+	vendor := filepath.Dir(dir)
+	if err := requireNotReparsePoint(vendor); err != nil {
+		return "", err
+	}
+	moved, err := moveAsideUntrustedDir(vendor)
+	if err != nil {
+		return "", err
+	}
+	if err := makeSystemDir(vendor); err != nil {
+		return moved, err
+	}
+	return moved, makeSystemDir(dir)
 }
 
-// makeSystemDir checks a path before it creates it, because MkdirAll
-// follows a link or a junction. A user can close a vendor directory to
-// Administrators, so the managed directory is checked only after the vendor
-// directory is secure.
-func makeSystemDir(dir string, secure func(string) error) error {
+// makeSystemDir checks a path before it creates it, and creates it with the
+// PMG descriptor. protect then refuses an existing directory that another
+// account owns, and sets the descriptor on one of an administrator.
+func makeSystemDir(dir string) error {
 	if err := requireNotReparsePoint(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("failed to create directory %s: %w", dir, err)
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		if err := createProtectedDir(dir); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return fmt.Errorf("failed to inspect %s: %w", dir, err)
 	}
-	return secure(dir)
+	return protect(dir)
 }
 
 // os.Remove deletes by name and can follow a junction in a parent path.

@@ -48,7 +48,7 @@ func protectSystemPath(path string, mode os.FileMode) error {
 
 // A standard user cannot create an entry under /etc.
 // PMG therefore leaves existing directories unchanged.
-func prepareSystemDir(dir string) error { return mkdirAllRootOwned(dir, 0o755) }
+func prepareSystemDir(dir string) (string, error) { return "", mkdirAllRootOwned(dir, 0o755) }
 
 // mkdirAllRootOwned creates dir and any missing parents like os.MkdirAll,
 // forcing root ownership and mode on every component this call creates.

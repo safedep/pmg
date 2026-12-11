@@ -13,13 +13,12 @@ func ProtectSystemPath(path string, mode os.FileMode) error { return protectSyst
 // PrepareSystemDir creates a system directory that PMG manages.
 // On Unix, a privileged process applies root ownership and mode 0755 to each directory it creates.
 // It leaves existing Unix directories unchanged.
-// On Windows, it protects the directory and its vendor parent.
-// It also protects existing Windows directories.
-// It sets the owner and the DACL of the vendor parent also when another account owns it.
-// It does not change the owner of an entry in the vendor parent.
-// It refuses to take over a vendor parent that holds an entry that Administrators or SYSTEM own and another account can write.
+// On Windows, it protects the directory and its vendor parent, and it also protects existing ones.
+// It moves a vendor parent that another account controls to <name>.untrusted-<UTC time>,
+// with all that is in it, and returns the new path. Then it creates a new vendor parent.
+// It refuses when it cannot move the vendor parent.
 // It refuses a Windows directory that a standard user owns, or that is a link or junction.
-func PrepareSystemDir(dir string) error { return prepareSystemDir(dir) }
+func PrepareSystemDir(dir string) (movedAside string, err error) { return prepareSystemDir(dir) }
 
 // RequireTrustedSystemFile returns nil on Unix.
 // On Windows, it accepts a path that does not exist.
