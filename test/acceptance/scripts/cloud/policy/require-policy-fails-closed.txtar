@@ -1,5 +1,6 @@
 # guarantee: with cloud.policy on, no policy cache and an unreachable cloud,
-# pmg cloud sync --require-policy fails and names the cause.
+# pmg cloud sync --require-policy fails and names the cause. With cloud.policy
+# off, it fails before a fetch.
 
 env HOME=$WORK/home
 env PMG_CONFIG_DIR=$WORK/config
@@ -12,6 +13,10 @@ mkdir $WORK/home
 
 ! exec pmg cloud sync --require-policy
 stderr 'No cloud policy applies yet'
+
+env PMG_CLOUD_POLICY=false
+! exec pmg cloud sync --require-policy
+stderr 'Cloud policy sync is disabled'
 
 -- config/config.yml --
 cloud:

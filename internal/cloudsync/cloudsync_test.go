@@ -238,7 +238,7 @@ func TestRunRefusesWhileAnotherSyncHoldsTheLock(t *testing.T) {
 	}
 }
 
-func TestRequirePolicyWithCloudOrPolicyOff(t *testing.T) {
+func TestRequirePolicyFailsWithCloudOrPolicyOff(t *testing.T) {
 	for _, off := range []string{"cloud", "policy"} {
 		t.Run(off, func(t *testing.T) {
 			cfg := newSyncConfig(t)
@@ -250,7 +250,7 @@ func TestRequirePolicyWithCloudOrPolicyOff(t *testing.T) {
 
 			st, key, err := RequirePolicy(context.Background(), cfg, DefaultFetchTimeout)
 
-			assert.NoError(t, err)
+			assert.ErrorIs(t, err, ErrPolicySyncDisabled)
 			require.NotNil(t, st)
 			assert.Nil(t, st.Applied)
 			assert.Nil(t, key)
@@ -385,40 +385,33 @@ func TestCheckPolicy(t *testing.T) {
 		name         string
 		fetchErr     error
 		st           *cloudpolicy.Status
-		warns        bool
-		wantRevision uint64
+		wantPass     bool
+		wantNoPolicy bool
 		wantRejected bool
 		wantCause    error
 	}{
-		{name: "a fetched policy that applies passes", st: applied},
-		{name: "a failed fetch warns when the last policy applies", fetchErr: offline, st: applied, warns: true, wantRevision: 52, wantCause: offline},
-		{name: "a plan without policy management warns", fetchErr: noEntitlement, st: none, warns: true, wantCause: noEntitlement},
-		{name: "a failed fetch with no policy fails", fetchErr: offline, st: none, wantCause: offline},
-		{name: "missing credentials with no policy fail", fetchErr: cloud.ErrMissingCredentials, st: none, wantCause: cloud.ErrMissingCredentials},
-		{name: "a busy sync lock with no policy fails", fetchErr: audit.ErrSyncInProgress, st: none, wantCause: audit.ErrSyncInProgress},
-		{name: "a fetched policy that pmg rejects fails", fetchErr: rejected, st: none, wantRejected: true, wantCause: rejected},
-		{name: "a fetch with no policy after it fails as rejected", st: none, wantRejected: true},
-		{name: "no status fails as rejected", wantRejected: true},
+		{name: "a fetched policy that applies passes", st: applied, wantPass: true},
+		{name: "a failed fetch fails when the last policy applies", fetchErr: offline, st: applied, wantCause: offline},
+		{name: "a rejected fetch fails when the last policy applies", fetchErr: rejected, st: applied, wantRejected: true, wantCause: rejected},
+		{name: "a plan without policy management fails", fetchErr: noEntitlement, st: none, wantNoPolicy: true, wantCause: noEntitlement},
+		{name: "a failed fetch with no policy fails", fetchErr: offline, st: none, wantNoPolicy: true, wantCause: offline},
+		{name: "missing credentials with no policy fail", fetchErr: cloud.ErrMissingCredentials, st: none, wantNoPolicy: true, wantCause: cloud.ErrMissingCredentials},
+		{name: "a busy sync lock with no policy fails", fetchErr: audit.ErrSyncInProgress, st: none, wantNoPolicy: true, wantCause: audit.ErrSyncInProgress},
+		{name: "a fetched policy that pmg rejects fails", fetchErr: rejected, st: none, wantNoPolicy: true, wantRejected: true, wantCause: rejected},
+		{name: "a fetch with no policy after it fails as rejected", st: none, wantNoPolicy: true, wantRejected: true},
+		{name: "no status fails as rejected", wantNoPolicy: true, wantRejected: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := checkPolicy(tt.fetchErr, tt.st)
 
-			if tt.st == applied && !tt.warns {
+			if tt.wantPass {
 				assert.NoError(t, err)
 				return
 			}
-			var warning *PolicyWarning
-			if tt.warns {
-				require.ErrorAs(t, err, &warning)
-				assert.Equal(t, tt.wantRevision, warning.Revision)
-				assert.ErrorIs(t, warning, tt.wantCause)
-				assert.NotErrorIs(t, err, ErrNoPolicy)
-				return
-			}
-			assert.False(t, errors.As(err, &warning))
-			assert.ErrorIs(t, err, ErrNoPolicy)
+			require.Error(t, err)
+			assert.Equal(t, tt.wantNoPolicy, errors.Is(err, ErrNoPolicy))
 			assert.Equal(t, tt.wantRejected, errors.Is(err, ErrPolicyRejected))
 			if tt.wantCause != nil {
 				assert.ErrorIs(t, err, tt.wantCause)
