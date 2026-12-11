@@ -558,7 +558,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force (Split-Path $env:PMG_CONFIG) | Out-Null
-          Set-Content -Path $env:PMG_CONFIG -Value "paranoid: false"
+          # The template sets paranoid: false, so the marker is a comment.
+          Set-Content -Path $env:PMG_CONFIG -Value "# written-by-hand`nparanoid: true"
           # The files keep each line of the output whole for the match.
           $process = Start-Process -FilePath "$env:PMG_PRODUCT\pmg.exe" -ArgumentList 'setup', 'install', '--system' -NoNewWindow -Wait -PassThru `
             -RedirectStandardOutput "$env:RUNNER_TEMP\moveaside.out" -RedirectStandardError "$env:RUNNER_TEMP\moveaside.err"
@@ -569,8 +570,8 @@ jobs:
           if ($moved.Count -ne 1) { throw "the install did not move $env:PMG_VENDOR aside once: $($moved.Count) folders" }
           $movedPath = $moved[0].FullName
           if (-not $output.Contains($movedPath)) { throw "the install does not name $movedPath" }
-          if ((Get-Content -Raw "$movedPath\pmg\config.yml") -notmatch 'paranoid: false') { throw "the moved folder does not hold the old config" }
-          if ((Get-Content -Raw $env:PMG_CONFIG) -match 'paranoid: false') { throw "the install took the config of the moved folder" }
+          if ((Get-Content -Raw "$movedPath\pmg\config.yml") -notmatch 'written-by-hand') { throw "the moved folder does not hold the old config" }
+          if ((Get-Content -Raw $env:PMG_CONFIG) -match 'written-by-hand|paranoid: true') { throw "the install took the config of the moved folder" }
           Remove-Item -LiteralPath $movedPath -Recurse -Force
 
       # Any user can create a folder in ProgramData. A user who creates
