@@ -183,10 +183,16 @@ type reply struct {
 }
 
 func (r reply) GetResolvedPolicy(context.Context, *policyv1.GetResolvedPolicyRequest) (*policyv1.GetResolvedPolicyResponse, error) {
+	return Response(r.raw, r.revision), nil
+}
+
+// Response is the answer of SafeDep Cloud that sends the policy raw at
+// revision.
+func Response(raw []byte, revision uint64) *policyv1.GetResolvedPolicyResponse {
 	return policyv1.GetResolvedPolicyResponse_builder{
 		Status:         policyv1.ResolvedPolicyStatus_RESOLVED_POLICY_STATUS_MODIFIED,
-		ResolvedPolicy: r.raw,
-		Digest:         configsync.Digest(r.raw),
-		Revision:       r.revision,
-	}.Build(), nil
+		ResolvedPolicy: raw,
+		Digest:         configsync.Digest(raw),
+		Revision:       revision,
+	}.Build()
 }
