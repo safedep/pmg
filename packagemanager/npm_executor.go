@@ -114,6 +114,10 @@ func (n *npmPackageExecutor) ParseCommand(args []string) (*ParsedCommand, error)
 	var installTargets []*PackageInstallTarget
 
 	for _, pkg := range packages {
+		if npmIsAliasSpec(pkg) {
+			continue
+		}
+
 		packageName, version, err := npmParsePackageInfo(pkg)
 		if err != nil {
 			return nil, ErrFailedToParsePackage.Wrap(err)
