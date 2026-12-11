@@ -104,6 +104,7 @@ Cloud inputs are an exception.
 With `api-key`, or with `tenant-id` in [OIDC mode](#use-github-oidc-instead-of-an-api-key), the action exports `PMG_CLOUD_ENABLED=true`.
 It sets `PMG_CLOUD_AUTO_SYNC_ENABLED=true` in server mode and `false` in shim mode.
 It also exports `PMG_CLOUD_ENDPOINT_ID`, with `gh:<owner>/<repo>` as its default.
+When the job sets `SAFEDEP_ENDPOINT_ID`, the action exports no default.
 These variables override the corresponding `config-file` values.
 Use `endpoint-id` to set another identity.
 With `sandbox: true` and an empty `sandbox-driver`, the action also exports `PMG_SANDBOX_DRIVER=landlock`.
@@ -120,7 +121,7 @@ Use exactly lowercase `true` for `cache`, `sandbox`, and `skip-event-logging`. T
 | `version` | PMG release tag (for example `v0.42.0`) or `latest`. We recommend `latest`. A pinned release can fall behind the action. | `latest` |
 | `api-key` | SafeDep Cloud API key. Set it with `tenant-id`. Use a secret to hold the value. The action then requires the cloud policy. The step fails when PMG cannot get a current cloud policy. | unset (cloud sync disabled) |
 | `tenant-id` | SafeDep Cloud tenant ID. Without `api-key` it selects [OIDC mode](#use-github-oidc-instead-of-an-api-key). | unset |
-| `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set |
+| `endpoint-id` | Identifier that SafeDep Cloud reports as the machine name. OIDC mode ignores it. | `gh:<owner>/<repo>` when `api-key` is set and the job does not set `SAFEDEP_ENDPOINT_ID` |
 | `malysis-bundle` | `true` turns on the [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) and requires a current bundle before the next step runs. The step fails when PMG cannot get one. Needs `tenant-id`. | `false` |
 | `paranoid` | `PMG_PARANOID`. Blocks suspicious packages, and blocks a package with HTTP 503 when PMG cannot get a malware verdict | `false` |
 | `cooldown-enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` | `true` |
@@ -204,6 +205,16 @@ PMG then refreshes the bundle in the background, and a failed refresh only write
 
 With `api-key`, `endpoint-id` defaults to `gh:${{ github.repository }}`.
 PMG without the action derives the same ID on a GitHub-hosted runner.
+When the job sets `SAFEDEP_ENDPOINT_ID` and `endpoint-id` is empty, the action sets no default.
+PMG then uses `SAFEDEP_ENDPOINT_ID`, the endpoint ID that each SafeDep tool of the job uses.
+The action exports `SAFEDEP_ENDPOINT_ID` to the later steps, also when the env of the action step sets it.
+A `PMG_CLOUD_ENDPOINT_ID` in the job environment still wins over `SAFEDEP_ENDPOINT_ID`.
+A `cloud.endpoint_id` in `config-file` also wins, when PMG loads `config-file`.
+On a runner with a [managed config](config.md#globally-managed-configuration), PMG loads the managed config and not `config-file`.
+Under a global config with `global_lockdown: true`, PMG takes no endpoint ID from the job.
+It ignores `SAFEDEP_ENDPOINT_ID`, the `endpoint-id` input and the `gh:<owner>/<repo>` ID.
+It uses `cloud.endpoint_id` of the global config, then the endpoint ID file, then the machine ID.
+See [Endpoint identity](config.md#endpoint-identity).
 Each workflow on the same repository appears as one endpoint in the
 SafeDep Cloud UI. Override it for per-environment splits:
 
@@ -265,6 +276,8 @@ The post step removes both files and revokes the credential.
 
 SafeDep Cloud sets the endpoint ID `gh:<owner>/<repo>` from the claims of the ID token.
 The action ignores `endpoint-id` in OIDC mode and prints a warning when you set it.
+When the exchanged credential names an endpoint ID, the action exports it as `PMG_CLOUD_ENDPOINT_ID`.
+That ID wins over `SAFEDEP_ENDPOINT_ID`.
 
 The post step stops the proxy and then revokes the credential on every job outcome: success, failure and cancel.
 When the proxy still runs at the end of the job, the post step fails.

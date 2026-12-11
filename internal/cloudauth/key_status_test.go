@@ -59,6 +59,17 @@ func TestStatusOfOrigin(t *testing.T) {
 
 		assert.Equal(t, KeyOriginCredentialFile, StatusOf(creds, time.Now()).Origin)
 	})
+
+	// dry gives the source keychain also for the key file. pmg setup must not
+	// say keychain for a key that is in a plaintext file.
+	t.Run("key file", func(t *testing.T) {
+		saveKeyInFile(t, cloudauthtest.IsolateKeyStorage(t), "sk-file")
+
+		status, err := ResolveStatus(time.Now())
+		require.NoError(t, err)
+
+		assert.Equal(t, KeyOriginKeyFile, status.Origin)
+	})
 }
 
 func TestResolveStatusWithACredentialFileThatPmgCannotUse(t *testing.T) {

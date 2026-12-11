@@ -131,6 +131,12 @@ func main() {
 				ui.ErrorExit(eventlogInitError(eventlogErr))
 			}
 
+			if endpointIDCheckWanted(cmd) {
+				if err := audit.CheckEndpointID(config.Get()); err != nil {
+					ui.ErrorExit(err)
+				}
+			}
+
 			if err := audit.Initialize(config.Get()); err != nil {
 				ui.ErrorExit(err)
 			}
@@ -322,14 +328,44 @@ func isInternalCommand(cmd *cobra.Command) bool {
 	return false
 }
 
-// isProxyCommand reports whether cmd is `pmg proxy` or one of its subcommands.
-func isProxyCommand(cmd *cobra.Command) bool {
+// isSetupCommand reports whether cmd is `pmg setup` or one of its subcommands.
+func isSetupCommand(cmd *cobra.Command) bool {
+	return isUnder(cmd, "setup")
+}
+
+func isUnder(cmd *cobra.Command, name string) bool {
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "proxy" {
+		if c.Name() == name {
 			return true
 		}
 	}
 	return false
+}
+
+// endpointIDCheckWanted reports whether cmd stops on an endpoint id that is
+// not valid, before it checks in. pmg setup reports the id as a check result.
+// pmg config must set an id that repairs it. The commands in noCheckInCommands
+// and pmg completion do not send the id, so a bad id must not stop them.
+func endpointIDCheckWanted(cmd *cobra.Command) bool {
+	return !isInternalCommand(cmd) && !isSetupCommand(cmd) && !isUnder(cmd, "config") &&
+		!isUnder(cmd, "completion") && !noCheckInCommands[subcommandPath(cmd)]
+}
+
+var noCheckInCommands = map[string]bool{
+	"version":      true,
+	"cloud login":  true,
+	"cloud logout": true,
+	"proxy stop":   true,
+	"proxy status": true,
+}
+
+func subcommandPath(cmd *cobra.Command) string {
+	return strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
+}
+
+// isProxyCommand reports whether cmd is `pmg proxy` or one of its subcommands.
+func isProxyCommand(cmd *cobra.Command) bool {
+	return isUnder(cmd, "proxy")
 }
 
 // packageManagerCommands get the update notice. Other commands print their own

@@ -14,6 +14,7 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/doctor"
 	pmgplatform "github.com/safedep/pmg/internal/platform"
 	"github.com/stretchr/testify/assert"
@@ -50,11 +51,11 @@ func TestCloudCredentialsResult(t *testing.T) {
 			wantFix:     "Run the job again to get a new credential in the file that PMG_CLOUD_CREDENTIAL_FILE names",
 		},
 		{
-			name:        "a keychain that pmg cannot read",
-			resolveErr:  errors.New("no credential resolvers available"),
-			wantStatus:  doctor.StatusWarn,
-			wantMessage: "pmg cannot read the SafeDep Cloud credentials (no credential resolvers available)",
-			wantFix:     "Run 'pmg cloud login' to update credentials, or check the SAFEDEP_API_KEY and SAFEDEP_TENANT_ID environment variables",
+			name:        "an invalid user cloud file fails and names the fix of the file",
+			resolveErr:  fmt.Errorf("cloud: no credentials in the environment, and the key storage is unknown: %w", cloud.ErrInvalidUserCloudFile),
+			wantStatus:  doctor.StatusFail,
+			wantMessage: "pmg cannot read the key storage from the SafeDep user cloud file (cloud: no credentials in the environment, and the key storage is unknown: cloud: invalid user cloud file)",
+			wantFix:     cloudauth.UserCloudFileHelp(),
 		},
 		{
 			name:        "expired key",
@@ -77,6 +78,12 @@ func TestCloudCredentialsResult(t *testing.T) {
 			wantMessage: "API key from the keychain, expires on 2026-11-20 09:00 UTC",
 		},
 		{
+			name:        "key in the key file",
+			status:      cloudauth.KeyStatus{Origin: cloudauth.KeyOriginKeyFile},
+			wantStatus:  doctor.StatusPass,
+			wantMessage: "Credentials from the key file",
+		},
+		{
 			name:        "key with no recorded expiry",
 			status:      cloudauth.KeyStatus{Origin: cloudauth.KeyOriginEnvironment},
 			wantStatus:  doctor.StatusPass,
@@ -89,6 +96,43 @@ func TestCloudCredentialsResult(t *testing.T) {
 			got := cloudCredentialsResult(tt.status, tt.resolveErr)
 			assert.Equal(t, tt.wantStatus, got.Status)
 			assert.Equal(t, tt.wantMessage, got.Message)
+			assert.Equal(t, tt.wantFix, got.Fix)
+		})
+	}
+}
+
+// One half of the credentials stops the credential chain, so a login does
+// not help. Doctor must fail the check and name the fix of that source.
+func TestCloudCredentialsResultOfIncompleteCredentials(t *testing.T) {
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T)
+		wantMessage string
+		wantFix     string
+	}{
+		{
+			name:        "a tenant with no API key",
+			setup:       func(t *testing.T) { cloudauthtest.SetTenantWithoutAPIKey(t, "acme.safedep.io") },
+			wantMessage: "SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not",
+			wantFix:     cloudauth.WorkloadIdentityHelp,
+		},
+		{
+			name:        "an API key with no tenant",
+			setup:       func(t *testing.T) { t.Setenv("SAFEDEP_API_KEY", "sfd_test_key") },
+			wantMessage: "The SafeDep Cloud credentials are incomplete",
+			wantFix:     "Set both SAFEDEP_API_KEY and SAFEDEP_TENANT_ID, or unset both and run 'pmg cloud login'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cloudauthtest.IsolateKeyStorage(t)
+			tt.setup(t)
+
+			got := cloudCredentialsResult(cloudauth.ResolveStatus(time.Now()))
+
+			assert.Equal(t, doctor.StatusFail, got.Status)
+			assert.Contains(t, got.Message, tt.wantMessage)
 			assert.Equal(t, tt.wantFix, got.Fix)
 		})
 	}
@@ -110,6 +154,8 @@ func TestCredentialsLabel(t *testing.T) {
 		{name: "keychain key that expires soon", status: keychain(cloudauth.KeyStateExpiring), want: "keychain (API key expires on 2026-11-20 09:00 UTC)"},
 		{name: "valid keychain key", status: keychain(cloudauth.KeyStateValid), want: "keychain (API key expires on 2026-11-20 09:00 UTC)"},
 		{name: "keychain key with no recorded expiry", status: keychain(cloudauth.KeyStateUnknown), want: "keychain"},
+		{name: "key file", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginKeyFile}, want: "key file"},
+		{name: "expired key in the key file", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginKeyFile, State: cloudauth.KeyStateExpired, ExpiresAt: day}, want: "key file (API key expired on 2026-11-20 09:00 UTC)"},
 		{name: "environment", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginEnvironment}, want: "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID)"},
 		{name: "credential file", status: cloudauth.KeyStatus{Origin: cloudauth.KeyOriginCredentialFile}, want: "credential file (PMG_CLOUD_CREDENTIAL_FILE)"},
 		{
@@ -117,6 +163,16 @@ func TestCredentialsLabel(t *testing.T) {
 			status:     cloudauth.KeyStatus{Origin: cloudauth.KeyOriginCredentialFile},
 			resolveErr: errors.New("open the credential file"),
 			want:       "credential file (PMG_CLOUD_CREDENTIAL_FILE), not usable. Run 'pmg setup doctor' for the error",
+		},
+		{
+			name:       "invalid user cloud file",
+			resolveErr: fmt.Errorf("key storage: %w", cloud.ErrInvalidUserCloudFile),
+			want:       "unknown, the SafeDep user cloud file is not valid. Run 'pmg setup doctor' for the error",
+		},
+		{
+			name:       "only one of the environment pair",
+			resolveErr: cloudauth.IncompleteCredentialsError(fmt.Errorf("%w: SAFEDEP_API_KEY is set but SAFEDEP_TENANT_ID is not", cloud.ErrIncompleteCredentials)),
+			want:       "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID), not usable. Set both or unset both",
 		},
 		{
 			name:       "no credentials",

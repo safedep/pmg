@@ -40,6 +40,14 @@ type MalysisQueryAnalyzerConfig struct {
 
 	// RetryWait maps the base wait of a retry to the real wait. Nil adds jitter.
 	RetryWait func(base time.Duration) time.Duration
+
+	// CloudEnabled is cloud.enabled. The analyzer warns only then, because a
+	// user without SafeDep Cloud expects the community analysis.
+	CloudEnabled bool
+
+	// Warn shows the user why the analyzer uses the community analysis. Nil
+	// shows nothing.
+	Warn func(message string)
 }
 
 type malysisQueryAnalyzer struct {

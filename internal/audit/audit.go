@@ -30,7 +30,7 @@ func Initialize(cfg *config.RuntimeConfig) error {
 	sinks = append(sinks, newEventlogSink())
 
 	if cfg.Config.Cloud.Enabled {
-		cs, err := newCloudSink(cfg, newCloudSinkCIResolver())
+		cs, err := newCloudSink(cfg, detectEnvironment())
 		if err != nil {
 			log.Warnf("Cloud sync initialization failed: %v", err)
 		} else {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/safedep/dry/cloud/malysisbundle"
+	"github.com/safedep/dry/safefile"
 )
 
 // Publish writes the object first and then replaces the publication state,
@@ -37,5 +38,5 @@ func Publish(dir string, writer *malysisbundle.Writer, revision uint64, generate
 	if err := os.WriteFile(tmp, state, 0o600); err != nil {
 		return "", err
 	}
-	return path, os.Rename(tmp, filepath.Join(dir, "state.json"))
+	return path, safefile.RenameReplace(tmp, filepath.Join(dir, "state.json"))
 }

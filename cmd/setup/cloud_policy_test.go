@@ -2,6 +2,7 @@ package setup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,9 @@ import (
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
 	"github.com/safedep/dry/cloud/configsync"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	cpt "github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/safedep/pmg/internal/doctor"
@@ -79,6 +82,8 @@ func TestCloudPolicyResults(t *testing.T) {
 
 		// wantInLast is more text that the last line holds.
 		wantInLast string
+		// wantFix is the fix of the first line.
+		wantFix string
 	}{
 		{
 			name:  "cloud.policy off runs no check",
@@ -126,6 +131,31 @@ func TestCloudPolicyResults(t *testing.T) {
 			},
 		},
 		{
+			name: "an endpoint id that is not valid fails and keeps the cache from applying",
+			setup: func(t *testing.T, cfg *config.RuntimeConfig) {
+				writeDoctorCache(t, cfg, cpt.Policy(block), 52, "")
+				cfg.Config.Cloud.EndpointID = ""
+				t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
+			},
+			want: []doctorLine{{doctor.StatusFail,
+				"pmg cannot name this endpoint, so the policy cache does not apply"}},
+			wantFix: audit.EndpointIDHelp,
+		},
+		{
+			name: "under global_lockdown an endpoint id file that pmg cannot read fails",
+			setup: func(t *testing.T, cfg *config.RuntimeConfig) {
+				writeDoctorCache(t, cfg, cpt.Policy(block), 52, "")
+				cfg.Config.Cloud.EndpointID = ""
+				cfg.LockForTest()
+				t.Cleanup(audit.UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
+					return endpointsync.ResolvedEndpointID{}, errors.New("endpointsync: failed to read /etc/safedep/endpoint-id: is a symbolic link")
+				}))
+			},
+			want: []doctorLine{{doctor.StatusFail,
+				"pmg cannot name this endpoint, so the policy cache does not apply"}},
+			wantFix: audit.LockedEndpointIDHelp,
+		},
+		{
 			name: "dropped trust entries warn with their ids",
 			setup: func(t *testing.T, cfg *config.RuntimeConfig) {
 				writeDoctorCache(t, cfg, cpt.Policy(
@@ -156,6 +186,9 @@ func TestCloudPolicyResults(t *testing.T) {
 			}
 			if tt.wantInLast != "" {
 				assert.Contains(t, results[len(results)-1].Message, tt.wantInLast)
+			}
+			if tt.wantFix != "" {
+				assert.Equal(t, tt.wantFix, results[0].Fix)
 			}
 		})
 	}

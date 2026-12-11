@@ -85,9 +85,8 @@ func (b *SyncClientBundle) Close() error {
 
 // NewSyncClientBundle creates an authenticated SyncClient connected to SafeDep Cloud.
 func NewSyncClientBundle(cfg *config.RuntimeConfig) (*SyncClientBundle, error) {
-	// Resolve credentials via keychain-first, env fallback chain. The keychain
-	// resolver can be closed immediately because the data plane client extracts
-	// the credential values when it is created.
+	// The resolver can close at once, because the data plane client copies
+	// the credential values when pmg creates it.
 	creds, closeResolver, err := cloudauth.ResolveCredentials()
 	if err != nil {
 		return nil, err
@@ -128,16 +127,6 @@ func NewSyncClientBundleWithCredentials(cfg *config.RuntimeConfig, creds *cloud.
 		cloudClient: cloudClient,
 		cfg:         cfg,
 	}, nil
-}
-
-// NewEndpointIdentityResolver returns the endpoint identity that the
-// check-in and the policy fetch send, so both name one endpoint.
-func NewEndpointIdentityResolver(cfg *config.RuntimeConfig) endpointsync.EndpointIdentityResolver {
-	var identityOpts []endpointsync.EndpointIdentityOption
-	if endpointID := resolveCloudEndpointID(cfg.Config.Cloud.EndpointID); endpointID != "" {
-		identityOpts = append(identityOpts, endpointsync.WithEndpointID(endpointID))
-	}
-	return endpointsync.NewEndpointIdentityResolver(identityOpts...)
 }
 
 // ToolVersion returns the version of pmg that cloud events and the policy

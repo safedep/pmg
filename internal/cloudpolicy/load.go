@@ -8,6 +8,7 @@ import (
 
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/configsync"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/policy/match"
@@ -23,8 +24,7 @@ import (
 var errNoConfigDir = errors.New("cloud policy: the config folder is not known")
 
 // StaleAfter is the age of the last successful fetch after which pmg reports
-// the cache as stale. It still applies a stale cache. From M2, cloud.yml sets
-// it.
+// the cache as stale. It still applies a stale cache.
 const StaleAfter = 7 * 24 * time.Hour
 
 // Status is what pmg knows about its cloud policy after a load.
@@ -412,6 +412,10 @@ func cacheDirs(cfg *config.RuntimeConfig) []string {
 
 func loginTenant() string {
 	creds, closeResolver, err := cloudauth.ResolveCredentials()
+	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
+		log.Warnf("cloud policy: cannot read the key storage: %v", err)
+		return ""
+	}
 	if err != nil {
 		log.Debugf("cloud policy: no cloud login: %v", err)
 		return ""

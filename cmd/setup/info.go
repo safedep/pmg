@@ -1,12 +1,14 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
@@ -295,18 +297,25 @@ func credentialsLabel(status cloudauth.KeyStatus, resolveErr error) string {
 		if status.Origin == cloudauth.KeyOriginCredentialFile {
 			return "credential file (" + cloudauth.CredentialFileEnv + "), not usable. Run 'pmg setup doctor' for the error"
 		}
+		if errors.Is(resolveErr, cloud.ErrInvalidUserCloudFile) {
+			return "unknown, the SafeDep user cloud file is not valid. Run 'pmg setup doctor' for the error"
+		}
+		if errors.Is(resolveErr, cloud.ErrIncompleteCredentials) {
+			return "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID), not usable. Set both or unset both"
+		}
 		return "not configured (run 'pmg cloud login' or set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID)"
 	}
 
 	switch status.Origin {
-	case cloudauth.KeyOriginKeychain:
+	case cloudauth.KeyOriginKeychain, cloudauth.KeyOriginKeyFile:
+		storage := originName(status.Origin)
 		switch status.State {
 		case cloudauth.KeyStateExpired:
-			return "keychain (API key expired on " + status.ExpiryText() + ")"
+			return storage + " (API key expired on " + status.ExpiryText() + ")"
 		case cloudauth.KeyStateExpiring, cloudauth.KeyStateValid:
-			return "keychain (API key expires on " + status.ExpiryText() + ")"
+			return storage + " (API key expires on " + status.ExpiryText() + ")"
 		default:
-			return "keychain"
+			return storage
 		}
 	case cloudauth.KeyOriginEnvironment:
 		return "environment (SAFEDEP_API_KEY, SAFEDEP_TENANT_ID)"

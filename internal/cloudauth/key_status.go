@@ -19,6 +19,9 @@ const (
 	KeyOriginKeychain
 	KeyOriginEnvironment
 	KeyOriginCredentialFile
+	// KeyOriginKeyFile is the plaintext key file that the user cloud file
+	// selects with cloud.key_storage: file.
+	KeyOriginKeyFile
 )
 
 // KeyState is the expiry state of an API key. The keychain records the
@@ -90,7 +93,7 @@ func (s KeyStatus) ExpiryText() string {
 // CredentialHelp says how the user fixes the credentials of origin.
 func CredentialHelp(origin KeyOrigin) string {
 	switch origin {
-	case KeyOriginKeychain:
+	case KeyOriginKeychain, KeyOriginKeyFile:
 		return "Run 'pmg cloud login' with a new API key"
 	case KeyOriginEnvironment:
 		return "Set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID to a valid API key and its tenant"
@@ -103,10 +106,13 @@ func CredentialHelp(origin KeyOrigin) string {
 
 // originOf returns where creds came from. ResolveCredentials reads only the
 // credential file when CredentialFileEnv is set, and the credentials of that
-// file carry no source.
+// file carry no source. dry gives the source keychain also for the key file.
 func originOf(creds *cloud.Credentials) KeyOrigin {
 	switch creds.Source() {
 	case cloud.CredentialSourceKeychain:
+		if storage, err := cloud.ReadKeyStorage(); err == nil && storage == cloud.KeyStorageFile {
+			return KeyOriginKeyFile
+		}
 		return KeyOriginKeychain
 	case cloud.CredentialSourceEnvironment:
 		return KeyOriginEnvironment

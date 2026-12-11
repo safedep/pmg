@@ -440,6 +440,18 @@
   tier: P2
   guarantee: "With cloud sync on, pmg setup doctor fails the Cloud credentials check when PMG_CLOUD_CREDENTIAL_FILE names a file that pmg cannot use, also when SAFEDEP_API_KEY is set, and names the fix. pmg setup info names the credential file, not the environment key."
   labels: [cloud, doctor, offline]
+- id: cloud/credentials/key-storage-file
+  title: "pmg finds the API key in the key file that the user cloud file names"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud.key_storage set to file in the SafeDep user cloud file, pmg cloud login saves the API key in the plaintext key file, and pmg finds the key there with no OS keychain. After a switch of cloud.key_storage to keychain, pmg cloud logout still removes the key from the plaintext key file."
+  labels: [cloud, credentials, offline]
+- id: cloud/credentials/invalid-user-cloud-file
+  title: "an invalid user cloud file is reported, not hidden"
+  category: cloud
+  tier: P1
+  guarantee: "When the SafeDep user cloud file names an unknown key storage, pmg cloud sync fails with the code InvalidUserCloudFile and names the file, and pmg setup doctor fails the Cloud credentials check."
+  labels: [cloud, credentials, offline]
 - id: cloud/credentials/setup-info-local-starts-no-sync
   title: "setup info --local reads no credentials and starts no background sync"
   category: cloud
@@ -521,6 +533,24 @@
   tier: P1
   guarantee: "A config file that pmg wrote from the template applies the cloud policy when cloud.enabled is true. With the cloud off, doctor does not warn about the cloud policy."
   labels: [cloud, policy, offline]
+- id: cloud/policy/invalid-endpoint-id
+  title: "an endpoint id that is not valid stops pmg"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud sync on and a SAFEDEP_ENDPOINT_ID that is not valid, pmg fails with the code InvalidEndpointID and names the variable and the rule. pmg setup doctor fails the Endpoint id check and the Cloud policy check. pmg proxy stop still runs. pmg version, pmg completion, pmg proxy status and pmg cloud logout still run, because they do not check in. pmg config set cloud.endpoint_id still runs and repairs the id."
+  labels: [cloud, policy, endpoint, offline]
+- id: cloud/policy/shared-endpoint-id
+  title: "SAFEDEP_ENDPOINT_ID names the endpoint of pmg"
+  category: cloud
+  tier: P1
+  guarantee: "With no PMG_CLOUD_ENDPOINT_ID, pmg names its endpoint SAFEDEP_ENDPOINT_ID and applies the policy cache of that endpoint. PMG_CLOUD_ENDPOINT_ID wins over SAFEDEP_ENDPOINT_ID."
+  labels: [cloud, policy, endpoint, offline]
+- id: cloud/policy/lockdown-ignores-shared-endpoint-id
+  title: "global_lockdown takes no endpoint id from the environment"
+  category: cloud
+  tier: P1
+  guarantee: "Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, PMG_CLOUD_ENDPOINT_ID and the variables of a CI job. They do not move the endpoint, the policy cache of the endpoint that they name does not apply, and a value that is not valid does not stop pmg. pmg setup doctor warns that lockdown ignores the id. The endpoint id file of the administrator names the endpoint."
+  labels: [cloud, policy, endpoint, managed, lockdown]
 - id: cloud/policy/doctor-shows-revision
   title: "doctor shows the applied policy revision"
   category: cloud
@@ -538,6 +568,12 @@
   category: cloud
   tier: P1
   guarantee: "When the API rejects the credentials, pmg falls back to community analysis instead of failing open."
+  labels: [cloud, fallback]
+- id: cloud/analyzer/no-credentials-warns-once
+  title: "cloud on with no credentials warns once"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud.enabled and no SafeDep Cloud credentials, pmg installs with the community analysis and prints one warning on stderr for the run. With cloud.enabled false, pmg prints no warning."
   labels: [cloud, fallback]
 - id: cloud/analyzer/tenant-exclusion-honored
   title: "a tenant exclusion is honored on the authenticated path"

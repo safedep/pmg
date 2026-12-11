@@ -1,0 +1,69 @@
+# guarantee: with cloud sync on, an endpoint id that is not valid stops pmg
+# before it checks in. pmg names the variable and the rule. The policy cache
+# of the endpoint does not apply, and pmg setup doctor says why. pmg does not
+# continue with no cloud policy and no message. pmg proxy stop still runs, so
+# the id does not keep a user from stopping a running proxy. The commands that
+# do not check in still run: version, completion, proxy status and cloud
+# logout. pmg config set still runs, so a user can set cloud.endpoint_id to
+# repair the id.
+
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env SAFEDEP_API_KEY=
+env SAFEDEP_TENANT_ID=
+env PMG_CLOUD_ENABLED=
+env XDG_STATE_HOME=$WORK/state
+env SAFEDEP_PROFILE=pmg-acceptance-invalid-endpoint-id
+mkdir $WORK/home
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+policy-cache $WORK/config policy.textproto
+
+env PMG_CLOUD_ENDPOINT_ID=
+env SAFEDEP_ENDPOINT_ID='runner 7'
+! exec pmg cloud sync
+stderr InvalidEndpointID
+stderr 'SAFEDEP_ENDPOINT_ID'
+stderr 'white space'
+
+exec pmg proxy stop --if-running
+stdout 'Nothing to stop'
+! stderr InvalidEndpointID
+
+exec pmg version
+! stderr InvalidEndpointID
+exec pmg completion bash
+! stderr InvalidEndpointID
+exec pmg proxy status
+! stderr InvalidEndpointID
+exec pmg cloud logout
+! stderr InvalidEndpointID
+
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "fail"'
+stdout '"name": "cloud-policy",\s+"category": "Cloud",\s+"status": "fail"'
+! stdout '"state": "applied"'
+
+exec pmg config set cloud.endpoint_id runner-7
+! stderr InvalidEndpointID
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "pass"'
+
+-- config/config.yml --
+cloud:
+  enabled: true
+  policy: true
+  malysis_bundle: false
+  auto_sync:
+    enabled: false
+-- policy.textproto --
+spec {
+  core {
+    package_rules {
+      rule_id: "r_acceptance_block"
+      selector { purl: "pkg:npm/left-pad" }
+      effect: EFFECT_BLOCK
+      reason: "acceptance block"
+    }
+  }
+}

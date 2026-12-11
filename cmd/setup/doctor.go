@@ -275,6 +275,10 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local b
 				status, err := cloudauth.ResolveStatus(time.Now())
 				return cloudCredentialsResult(status, err)
 			},
+		}, doctor.Check{
+			Name:     checkEndpointID,
+			Category: categoryCloud,
+			Run:      func() doctor.CheckResult { return endpointIDCheck(cfg) },
 		})
 	}
 
@@ -627,6 +631,7 @@ var checkDisplayNames = map[string]string{
 	checkCloudPolicy:        "Cloud policy",
 	checkMalysisBundle:      "Threat Intel bundle",
 	checkCloudCredentials:   "Cloud credentials",
+	checkEndpointID:         "Endpoint id",
 }
 
 var checkFixes = map[string]string{

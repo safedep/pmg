@@ -2,12 +2,14 @@ package flows
 
 import (
 	"context"
+	"sync"
 
 	"github.com/safedep/dry/localdb"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/analyzer"
 	"github.com/safedep/pmg/analyzer/malysiscache"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/ui"
 )
 
 // BuildMalysisAnalyzer constructs the malysis analyzer with its optional
@@ -15,8 +17,18 @@ import (
 // lifecycle. Cache failures degrade to an uncached analyzer and never abort.
 func BuildMalysisAnalyzer(ctx context.Context, cfg *config.RuntimeConfig, db localdb.Manager) (analyzer.PackageVersionAnalyzer, error) {
 	return analyzer.NewMalysisAnalyzer(analyzer.MalysisQueryAnalyzerConfig{
-		Cache: buildMalysisCache(ctx, db, cfg.Config.AnalysisCache.Malysis),
+		Cache:        buildMalysisCache(ctx, db, cfg.Config.AnalysisCache.Malysis),
+		CloudEnabled: cfg.Config.Cloud.Enabled,
+		Warn:         warnOnce,
 	})
+}
+
+var credentialWarning sync.Once
+
+// warnOnce shows the first warning of the analyzer. A run can build the
+// analyzer more than one time, and the cause stays the same.
+func warnOnce(message string) {
+	credentialWarning.Do(func() { ui.ShowWarning(message) })
 }
 
 func buildMalysisCache(ctx context.Context, db localdb.Manager, cacheCfg config.MalysisCacheConfig) analyzer.MalysisCache {

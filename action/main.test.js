@@ -225,11 +225,17 @@ function runConfigScript(dir, env) {
   return new Map(lib.parseKeyValues(fs.readFileSync(envFile, 'utf8')));
 }
 
+// SAFEDEP_ENDPOINT_ID names one endpoint for each SafeDep tool of the job.
+// PMG_CLOUD_ENDPOINT_ID wins over it in pmg, so a default would hide it. A
+// SAFEDEP_ENDPOINT_ID in the env of the action step must reach the later
+// steps, or a later install names another endpoint than the policy cache.
 test('config.sh exports the endpoint id of the repository', async (t) => {
-  for (const [name, repository, endpointID, want] of [
-    ['the default uses the form of pmg', 'octo-org/octo-repo', '', 'gh:octo-org/octo-repo'],
-    ['the endpoint-id input overrides the default', 'octo-org/octo-repo', 'gha/octo-org/octo-repo', 'gha/octo-org/octo-repo'],
-    ['no repository leaves the id to pmg', '', '', undefined],
+  for (const [name, repository, endpointID, sharedID, want, wantShared] of [
+    ['the default uses the form of pmg', 'octo-org/octo-repo', '', '', 'gh:octo-org/octo-repo', undefined],
+    ['the endpoint-id input overrides the default', 'octo-org/octo-repo', 'gha/octo-org/octo-repo', '', 'gha/octo-org/octo-repo', undefined],
+    ['no repository leaves the id to pmg', '', '', '', undefined, undefined],
+    ['SAFEDEP_ENDPOINT_ID leaves the id to pmg', 'octo-org/octo-repo', '', 'runner-7', undefined, 'runner-7'],
+    ['the endpoint-id input wins over SAFEDEP_ENDPOINT_ID', 'octo-org/octo-repo', 'gha/octo-org/octo-repo', 'runner-7', 'gha/octo-org/octo-repo', undefined],
   ]) {
     await t.test(name, (t) => {
       const exported = runConfigScript(tempDir(t), {
@@ -237,8 +243,10 @@ test('config.sh exports the endpoint id of the repository', async (t) => {
         IN_API_KEY: 'key',
         IN_TENANT_ID: 'tenant',
         IN_ENDPOINT_ID: endpointID,
+        SAFEDEP_ENDPOINT_ID: sharedID,
       });
       assert.strictEqual(exported.get('PMG_CLOUD_ENDPOINT_ID'), want);
+      assert.strictEqual(exported.get('SAFEDEP_ENDPOINT_ID'), wantShared);
     });
   }
 });
