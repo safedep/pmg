@@ -547,13 +547,20 @@ Precedence (highest to lowest):
 
 1. The configured `cloud.endpoint_id` or `PMG_CLOUD_ENDPOINT_ID`.
 2. `SAFEDEP_ENDPOINT_ID`.
-3. A hosted CI identity.
-4. A Kubernetes identity.
-5. The machine identity.
+3. `cloud.endpoint_id` in the SafeDep user cloud file, which the SafeDep CLI writes.
+4. A hosted CI identity.
+5. A Kubernetes identity.
+6. The machine identity.
+
+The user cloud file names the endpoint for every shell and scheduled job of the user, also with no
+`SAFEDEP_ENDPOINT_ID`. When PMG cannot read the file, or its `cloud.endpoint_id` is not valid, each
+PMG command that checks in stops with the error code `InvalidUserCloudFile`. The error names the
+file. PMG does not read the file when `PMG_CLOUD_ENDPOINT_ID` or `SAFEDEP_ENDPOINT_ID` is set.
 
 Under [lockdown](#lockdown), PMG takes no endpoint ID from the environment. The user sets the
 environment, so it must not move a locked endpoint to the policy of another endpoint. PMG ignores
-`PMG_CLOUD_ENDPOINT_ID`, `SAFEDEP_ENDPOINT_ID` and the CI and Kubernetes identities. Precedence under
+`PMG_CLOUD_ENDPOINT_ID`, `SAFEDEP_ENDPOINT_ID`, the user cloud file and the CI and Kubernetes
+identities. Precedence under
 lockdown (highest to lowest):
 
 1. `cloud.endpoint_id` in the global config.
@@ -616,6 +623,12 @@ then report as one endpoint. The `pmg setup` and `pmg config` commands still run
 `pmg completion`, `pmg cloud login`, `pmg cloud logout`, `pmg proxy stop` and `pmg proxy status`.
 The Endpoint id
 check of `pmg setup doctor` shows the cause.
+
+A host with no machine identity, such as a container with no `/etc/machine-id`, needs an endpoint
+ID. With `cloud.enabled: true` and no ID, each PMG command that checks in stops with the error code
+`InvalidEndpointID`. Set `SAFEDEP_ENDPOINT_ID` or `PMG_CLOUD_ENDPOINT_ID` to the name of the
+endpoint, or set `cloud.endpoint_id` in the SafeDep user cloud file. Under `global_lockdown`, the
+administrator sets `cloud.endpoint_id` in the managed config or writes the endpoint ID file.
 
 ### Context of each event
 

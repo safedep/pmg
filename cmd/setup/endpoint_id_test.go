@@ -8,6 +8,7 @@ import (
 	"github.com/safedep/dry/environment"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/doctor"
 	"github.com/stretchr/testify/assert"
 )
@@ -31,6 +32,8 @@ func TestEndpointIDCheck(t *testing.T) {
 		locked        bool
 		file          endpointsync.ResolvedEndpointID
 		fileErr       error
+		noMachineID   bool
+		cloudFile     string
 		wantStatus    doctor.CheckStatus
 		wantMessage   string
 		wantFix       string
@@ -41,6 +44,20 @@ func TestEndpointIDCheck(t *testing.T) {
 			wantStatus:  doctor.StatusFail,
 			wantMessage: "pmg cannot name this endpoint for SafeDep Cloud. SAFEDEP_ENDPOINT_ID",
 			wantFix:     audit.EndpointIDHelp,
+		},
+		{
+			name:        "a host with no machine id fails",
+			noMachineID: true,
+			wantStatus:  doctor.StatusFail,
+			wantMessage: "pmg cannot name this endpoint for SafeDep Cloud. endpointsync: the host has no machine id",
+			wantFix:     audit.NoMachineIDHelp(),
+		},
+		{
+			name:        "SAFEDEP_ENDPOINT_ID names a host with no machine id",
+			safedepID:   "runner-7",
+			noMachineID: true,
+			wantStatus:  doctor.StatusPass,
+			wantMessage: "Endpoint id runner-7 from the SAFEDEP_ENDPOINT_ID variable",
 		},
 		{
 			name:        "SAFEDEP_ENDPOINT_ID passes",
@@ -74,6 +91,21 @@ func TestEndpointIDCheck(t *testing.T) {
 			wantFix:       lockedFix,
 		},
 		{
+			name:        "the user cloud file names the endpoint",
+			cloudFile:   "cloud:\n  endpoint_id: dev-box\n",
+			wantStatus:  doctor.StatusPass,
+			wantMessage: "Endpoint id dev-box from the SafeDep user cloud file ",
+		},
+		{
+			name:        "global_lockdown ignores the user cloud file",
+			cloudFile:   "cloud:\n  endpoint_id: dev-box\n",
+			locked:      true,
+			file:        machine,
+			wantStatus:  doctor.StatusWarn,
+			wantMessage: "Endpoint id from the machine id. global_lockdown ignores the SafeDep user cloud file ",
+			wantFix:     lockedFix,
+		},
+		{
 			name:        "global_lockdown ignores the CI job",
 			env:         environment.New(hostedRunner),
 			locked:      true,
@@ -101,6 +133,10 @@ func TestEndpointIDCheck(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.cloudFile != "" {
+				cloudauthtest.SkipOnManagedEndpoint(t)
+				cloudauthtest.WriteUserCloudFileContent(t, cloudauthtest.IsolateKeyStorage(t), tt.cloudFile)
+			}
 			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
 			t.Setenv("PMG_CLOUD_ENDPOINT_ID", "")
 			t.Setenv(endpointsync.EndpointIDEnvVar, tt.safedepID)
@@ -123,6 +159,9 @@ func TestEndpointIDCheck(t *testing.T) {
 			t.Cleanup(audit.UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
 				return tt.file, tt.fileErr
 			}))
+			if tt.noMachineID {
+				t.Cleanup(audit.UseHostWithoutMachineIDForTest())
+			}
 
 			result := endpointIDCheck(cfg)
 

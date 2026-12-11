@@ -6,12 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointidentity"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/environment"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -182,6 +184,105 @@ func TestCheckEndpointIDStopsACloudCommand(t *testing.T) {
 				return
 			}
 			assert.ErrorIs(t, err, endpointsync.ErrInvalidEndpointID)
+			usefulErr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok)
+			assert.Equal(t, errcodes.InvalidEndpointID, usefulErr.Code())
+			assert.Equal(t, tt.wantHelp, usefulErr.Help())
+		})
+	}
+}
+
+// The SafeDep CLI stores the endpoint id in the user cloud file, so a shell
+// or a scheduled job with no SAFEDEP_ENDPOINT_ID names the same endpoint. A
+// file that pmg cannot read, or whose id is not valid, stops a cloud command
+// and names the file. The variables come first. global_lockdown ignores the
+// file, because the user can write it.
+func TestEndpointIDFromTheUserCloudFile(t *testing.T) {
+	tests := []struct {
+		name       string
+		content    string
+		safedepID  string
+		locked     bool
+		wantID     string
+		wantSource endpointsync.EndpointIDSource
+		wantCode   string
+	}{
+		{name: "the file names the endpoint", content: "cloud:\n  endpoint_id: dev-box\n", wantID: "dev-box", wantSource: endpointsync.EndpointIDSourceUserCloudFile},
+		{name: "SAFEDEP_ENDPOINT_ID wins over the file", content: "cloud:\n  endpoint_id: dev-box\n", safedepID: "runner-7", wantID: "runner-7", wantSource: endpointsync.EndpointIDSourceVariable},
+		{name: "an invalid id in the file stops", content: "cloud:\n  endpoint_id: \"dev box\"\n", wantCode: errcodes.InvalidUserCloudFile},
+		{name: "a file that pmg cannot read stops", content: "cloud:\n  key_storage: vault\n", wantCode: errcodes.InvalidUserCloudFile},
+		{name: "global_lockdown ignores the file", content: "cloud:\n  endpoint_id: dev-box\n", locked: true, wantSource: endpointsync.EndpointIDSourceMachine},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cloudauthtest.SkipOnManagedEndpoint(t)
+			path := cloudauthtest.IsolateKeyStorage(t)
+			cloudauthtest.WriteUserCloudFileContent(t, path, tt.content)
+			t.Setenv(endpointsync.EndpointIDEnvVar, tt.safedepID)
+			t.Cleanup(UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
+				return endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine}, nil
+			}))
+
+			resolved, err := resolveEndpointID("", tt.locked, environment.New())
+
+			if tt.wantCode != "" {
+				assert.ErrorIs(t, err, cloud.ErrInvalidUserCloudFile)
+				usefulErr, ok := usefulerror.AsUsefulError(err)
+				require.True(t, ok)
+				assert.Equal(t, tt.wantCode, usefulErr.Code())
+				assert.Contains(t, usefulErr.Help(), path)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantID, resolved.ID)
+			assert.Equal(t, tt.wantSource, resolved.Source)
+		})
+	}
+}
+
+// A container with no /etc/machine-id has no identity when no endpoint id
+// names it. The cached cloud policy then cannot apply, so a cloud command
+// stops and names the variable that fixes it. Under global_lockdown only the
+// administrator can name the endpoint.
+func TestCheckEndpointIDStopsWithNoMachineID(t *testing.T) {
+	tests := []struct {
+		name         string
+		cloudEnabled bool
+		locked       bool
+		safedepID    string
+		wantHelp     string
+	}{
+		{name: "cloud sync on", cloudEnabled: true, wantHelp: NoMachineIDHelp()},
+		{name: "cloud sync off", cloudEnabled: false},
+		{name: "SAFEDEP_ENDPOINT_ID names the endpoint", cloudEnabled: true, safedepID: "runner-7"},
+		{name: "global_lockdown names the administrator", cloudEnabled: true, locked: true, safedepID: "runner-7", wantHelp: LockedEndpointIDHelp},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+			t.Setenv("PMG_CLOUD_ENDPOINT_ID", "")
+			t.Setenv(endpointsync.EndpointIDEnvVar, tt.safedepID)
+			config.Reload()
+			t.Cleanup(config.Reload)
+			config.Get().Config.Cloud.Enabled = tt.cloudEnabled
+			if tt.locked {
+				config.Get().LockForTest()
+			}
+			t.Cleanup(UseEnvironmentForTest(environment.New()))
+			t.Cleanup(UseManagedEndpointIDForTest(func() (endpointsync.ResolvedEndpointID, error) {
+				return endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine}, nil
+			}))
+			t.Cleanup(UseHostWithoutMachineIDForTest())
+
+			err := CheckEndpointID(config.Get())
+
+			if tt.wantHelp == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, endpointsync.ErrNoMachineID)
 			usefulErr, ok := usefulerror.AsUsefulError(err)
 			require.True(t, ok)
 			assert.Equal(t, errcodes.InvalidEndpointID, usefulErr.Code())

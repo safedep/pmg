@@ -7,6 +7,7 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/cloudauth"
 	"github.com/safedep/pmg/internal/doctor"
 )
 
@@ -20,6 +21,9 @@ const checkEndpointID = "endpoint-id"
 // endpoint, and nothing tells the administrator.
 func endpointIDCheck(cfg *config.RuntimeConfig) doctor.CheckResult {
 	resolved, err := audit.ResolveEndpointID(cfg)
+	if err == nil && resolved.ID == "" {
+		_, err = audit.NewEndpointIdentityResolver(cfg).Resolve()
+	}
 	if err != nil {
 		message, fix := err.Error(), audit.EndpointIDHelp
 		if usefulErr, ok := usefulerror.AsUsefulError(err); ok {
@@ -59,6 +63,8 @@ func endpointIDSourceName(source endpointsync.EndpointIDSource) string {
 		return "PMG configuration"
 	case endpointsync.EndpointIDSourceVariable:
 		return endpointsync.EndpointIDEnvVar + " variable"
+	case endpointsync.EndpointIDSourceUserCloudFile:
+		return "SafeDep user cloud file " + cloudauth.UserCloudFileName()
 	case endpointsync.EndpointIDSourceCI:
 		return "CI job"
 	case endpointsync.EndpointIDSourceKubernetes:
