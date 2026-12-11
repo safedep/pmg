@@ -17,8 +17,9 @@ import (
 // lifecycle. Cache failures degrade to an uncached analyzer and never abort.
 func BuildMalysisAnalyzer(ctx context.Context, cfg *config.RuntimeConfig, db localdb.Manager) (analyzer.PackageVersionAnalyzer, error) {
 	return analyzer.NewMalysisAnalyzer(analyzer.MalysisQueryAnalyzerConfig{
-		Cache: buildMalysisCache(ctx, db, cfg.Config.AnalysisCache.Malysis),
-		Warn:  warnOnce,
+		Cache:        buildMalysisCache(ctx, db, cfg.Config.AnalysisCache.Malysis),
+		CloudEnabled: cfg.Config.Cloud.Enabled,
+		Warn:         warnOnce,
 	})
 }
 

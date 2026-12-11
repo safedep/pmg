@@ -181,15 +181,22 @@ same place. The SafeDep user cloud file tells where the key is:
   a machine with no OS keychain. PMG does not open the OS keychain.
 - When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
   the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
-  file. An install uses the community malware analysis and prints a warning.
+  file. An install uses the community malware analysis. With `cloud.enabled: true`, it prints a
+  warning.
 
 `pmg cloud login` says where it saved the key. `pmg setup info` and `pmg setup doctor` name the
 keychain or the key file as the source. `pmg cloud login` warns when `SAFEDEP_API_KEY` or
 `SAFEDEP_TENANT_ID` is set, because PMG reads the environment before the login.
+`pmg cloud logout` clears the login of the keychain profile from the OS keychain and from the
+plaintext key file, whatever `cloud.key_storage` says. A key saved before a change of
+`cloud.key_storage` does not stay on disk.
 
 When only one of `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` is set, PMG does not read the login.
 Commands that need the key fail with the error code `IncompleteCloudCredentials` and name the fix.
-An install uses the community malware analysis and prints a warning.
+An install uses the community malware analysis. With `cloud.enabled: true`, it prints a warning.
+
+With `cloud.enabled: true` and no credentials, an install uses the community malware analysis and
+prints one warning for each run.
 
 `SAFEDEP_TENANT_ID` with no `SAFEDEP_API_KEY` is an error of this kind. PMG does not exchange the
 workload identity of a CI job by itself. In GitHub Actions, use the
@@ -572,7 +579,9 @@ the two folders are not a link or a junction. On macOS, PMG does not read access
 Under lockdown with `cloud.enabled: true` and no `cloud.endpoint_id`, an endpoint ID file that is
 not valid, that PMG cannot read, or that another account can change stops each PMG command with the
 error code `InvalidEndpointID`.
-The `pmg setup` commands, the `pmg config` commands and `pmg proxy stop` still run. The Endpoint id
+The `pmg setup` and `pmg config` commands still run. The commands that do not check in also run:
+`pmg version`, `pmg completion`, `pmg cloud login`, `pmg cloud logout`, `pmg proxy stop` and
+`pmg proxy status`. The Endpoint id
 check of `pmg setup doctor` shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
 file.
 
@@ -583,8 +592,10 @@ white space, control character or format character. PMG does not check the confi
 `cloud.enabled: true`, an ID that fails the check stops each PMG command with the error code
 `InvalidEndpointID`, before PMG checks in. The error names the variable and the rule. PMG does
 not fall back to the machine identity, because machines that share a cloned machine identity would
-then report as one endpoint. The `pmg setup` commands, the `pmg config` commands and
-`pmg proxy stop` still run, so you can set `cloud.endpoint_id` to repair the ID. The Endpoint id
+then report as one endpoint. The `pmg setup` and `pmg config` commands still run, so you can set
+`cloud.endpoint_id` to repair the ID. The commands that do not check in also run: `pmg version`,
+`pmg completion`, `pmg cloud login`, `pmg cloud logout`, `pmg proxy stop` and `pmg proxy status`.
+The Endpoint id
 check of `pmg setup doctor` shows the cause.
 
 ### Context of each event

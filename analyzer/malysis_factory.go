@@ -29,16 +29,8 @@ func newMalysisAnalyzer(config MalysisQueryAnalyzerConfig,
 	}
 
 	creds, closeResolver, err := resolveCredentials()
-	if isCloudSetupError(err) {
-		message := "PMG uses the community malware analysis, because the SafeDep Cloud login does not apply. " + setupErrorText(err)
-		log.Warnf("%s: %v", message, err)
-		if config.Warn != nil {
-			config.Warn(message)
-		}
-		return withCache(community, config), nil
-	}
 	if err != nil {
-		log.Debugf("SafeDep Cloud credentials unavailable, using community malysis analyzer: %v", err)
+		warnCommunity(config, err)
 		return withCache(community, config), nil
 	}
 	defer func() {
@@ -64,11 +56,30 @@ func withCache(a PackageVersionAnalyzer, config MalysisQueryAnalyzerConfig) Pack
 	return newMalysisCachingAnalyzer(a, config.Cache)
 }
 
-// isCloudSetupError reports whether the credentials exist but a setup error
-// hides them. The user must see it, because the tenant exclusions of the login
-// do not apply.
-func isCloudSetupError(err error) bool {
-	return errors.Is(err, cloud.ErrInvalidUserCloudFile) || errors.Is(err, cloud.ErrIncompleteCredentials)
+// warnCommunity tells a user with cloud.enabled why the tenant exclusions of
+// SafeDep Cloud do not apply to this run.
+func warnCommunity(config MalysisQueryAnalyzerConfig, err error) {
+	message := communityReason(err)
+	if !config.CloudEnabled || message == "" {
+		log.Debugf("SafeDep Cloud credentials unavailable, using community malysis analyzer: %v", err)
+		return
+	}
+	message = "PMG uses the community malware analysis, because " + message
+	log.Warnf("%s: %v", message, err)
+	if config.Warn != nil {
+		config.Warn(message)
+	}
+}
+
+func communityReason(err error) string {
+	switch {
+	case errors.Is(err, cloud.ErrInvalidUserCloudFile), errors.Is(err, cloud.ErrIncompleteCredentials):
+		return "the SafeDep Cloud login does not apply. " + setupErrorText(err)
+	case errors.Is(err, cloud.ErrMissingCredentials):
+		return "PMG finds no SafeDep Cloud credentials. Run 'pmg cloud login', or set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID"
+	default:
+		return ""
+	}
 }
 
 func setupErrorText(err error) string {

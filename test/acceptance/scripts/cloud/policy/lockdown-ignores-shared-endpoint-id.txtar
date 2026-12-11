@@ -1,7 +1,7 @@
 # guarantee: under global_lockdown, pmg takes no endpoint id from the
-# environment. SAFEDEP_ENDPOINT_ID and the variables of a CI job do not move
-# the endpoint, and pmg does not apply the policy cache of the endpoint that
-# they name. A value there that is not valid does not stop pmg. pmg setup
+# environment. SAFEDEP_ENDPOINT_ID, PMG_CLOUD_ENDPOINT_ID and the variables of
+# a CI job do not move the endpoint, and pmg does not apply the policy cache
+# of the endpoint that they name. A value there that is not valid does not stop pmg. pmg setup
 # doctor warns that lockdown ignores the id. The endpoint id file of the
 # administrator names the endpoint.
 
@@ -31,6 +31,12 @@ stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "warn"'
 stdout 'global_lockdown ignores the SAFEDEP_ENDPOINT_ID variable'
 ! stdout 'Endpoint id runner-7'
 ! stdout '"state": "applied"'
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+exec pmg setup info --json
+stdout 'global_lockdown ignores the PMG_CLOUD_ENDPOINT_ID variable'
+! stdout 'Endpoint id runner-7'
+env PMG_CLOUD_ENDPOINT_ID=
 
 env SAFEDEP_ENDPOINT_ID='runner 7'
 exec pmg config path

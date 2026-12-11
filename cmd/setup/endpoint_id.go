@@ -38,10 +38,19 @@ func endpointIDCheck(cfg *config.RuntimeConfig) doctor.CheckResult {
 	}
 	return doctor.CheckResult{
 		Status:  doctor.StatusWarn,
-		Message: fmt.Sprintf("%s. global_lockdown ignores the %s", message, endpointIDSourceName(ignored)),
+		Message: fmt.Sprintf("%s. global_lockdown ignores the %s", message, ignoredSourceName(ignored)),
 		Fix: fmt.Sprintf("To name this machine, write its endpoint id to %s, or set cloud.endpoint_id in the managed config",
 			endpointsync.ManagedEndpointIDFilePath()),
 	}
+}
+
+// ignoredSourceName names the variable, because under global_lockdown
+// cloud.endpoint_id comes only from the managed config.
+func ignoredSourceName(source endpointsync.EndpointIDSource) string {
+	if source == endpointsync.EndpointIDSourceTool {
+		return audit.ToolEndpointIDEnvVar + " variable"
+	}
+	return endpointIDSourceName(source)
 }
 
 func endpointIDSourceName(source endpointsync.EndpointIDSource) string {

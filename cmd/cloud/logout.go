@@ -1,7 +1,8 @@
 package cloud
 
 import (
-	"github.com/safedep/dry/log"
+	"strings"
+
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/cloudauth"
@@ -18,30 +19,25 @@ func newLogoutCommand() *cobra.Command {
 }
 
 func runLogout(cmd *cobra.Command, args []string) error {
-	if err := clearLogin(); err != nil {
+	message, err := clearLogin()
+	if err != nil {
 		ui.ErrorExit(err)
 	}
 
-	ui.Successf("Credentials cleared")
+	ui.Successf("%s", message)
 	return nil
 }
 
-func clearLogin() error {
-	store, err := cloudauth.NewCredentialStore()
-	if err != nil {
-		return credentialStoreError(err)
+func clearLogin() (string, error) {
+	cleared, err := cloudauth.ClearLogin()
+	if usefulErr, ok := usefulerror.AsUsefulError(err); ok {
+		return "", usefulErr
 	}
-	defer func() {
-		if err := store.Close(); err != nil {
-			log.Warnf("failed to close credential store: %v", err)
-		}
-	}()
-
-	if err := store.Clear(); err != nil {
-		return usefulerror.NewUsefulError().
+	if err != nil {
+		return "", usefulerror.NewUsefulError().
 			Wrap(err).
 			WithCode(errcodes.Lifecycle).
 			WithHumanError("Failed to clear credentials")
 	}
-	return nil
+	return "Credentials cleared from " + strings.Join(cleared, " and "), nil
 }

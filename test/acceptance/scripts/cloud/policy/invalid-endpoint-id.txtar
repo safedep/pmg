@@ -2,14 +2,18 @@
 # before it checks in. pmg names the variable and the rule. The policy cache
 # of the endpoint does not apply, and pmg setup doctor says why. pmg does not
 # continue with no cloud policy and no message. pmg proxy stop still runs, so
-# the id does not keep a user from stopping a running proxy. pmg config set
-# still runs, so a user can set cloud.endpoint_id to repair the id.
+# the id does not keep a user from stopping a running proxy. The commands that
+# do not check in still run: version, completion, proxy status and cloud
+# logout. pmg config set still runs, so a user can set cloud.endpoint_id to
+# repair the id.
 
 env HOME=$WORK/home
 env PMG_CONFIG_DIR=$WORK/config
 env SAFEDEP_API_KEY=
 env SAFEDEP_TENANT_ID=
 env PMG_CLOUD_ENABLED=
+env XDG_STATE_HOME=$WORK/state
+env SAFEDEP_PROFILE=pmg-acceptance-invalid-endpoint-id
 mkdir $WORK/home
 
 env PMG_CLOUD_ENDPOINT_ID=runner-7
@@ -24,6 +28,15 @@ stderr 'white space'
 
 exec pmg proxy stop --if-running
 stdout 'Nothing to stop'
+! stderr InvalidEndpointID
+
+exec pmg version
+! stderr InvalidEndpointID
+exec pmg completion bash
+! stderr InvalidEndpointID
+exec pmg proxy status
+! stderr InvalidEndpointID
+exec pmg cloud logout
 ! stderr InvalidEndpointID
 
 exec pmg setup info --json

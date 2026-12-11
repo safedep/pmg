@@ -83,14 +83,17 @@ func invalidEndpointIDError(err error, help string) error {
 }
 
 // EndpointIDHelp says how the user fixes an endpoint id that is not valid.
-const EndpointIDHelp = "Set " + endpointsync.EndpointIDEnvVar + " or PMG_CLOUD_ENDPOINT_ID to an id of 1 to 200 characters " +
+const EndpointIDHelp = "Set " + endpointsync.EndpointIDEnvVar + " or " + ToolEndpointIDEnvVar + " to an id of 1 to 200 characters " +
 	"with no white space, control character or format character, or unset " + endpointsync.EndpointIDEnvVar
 
 // LockedEndpointIDHelp says how to fix the endpoint id under global_lockdown.
 // pmg ignores the variables there, so only the administrator can fix it.
 const LockedEndpointIDHelp = "Ask the administrator to write an id of 1 to 200 characters with no white space, " +
 	"control character or format character to the endpoint id file, or to set cloud.endpoint_id in the managed config. " +
-	"global_lockdown ignores " + endpointsync.EndpointIDEnvVar + " and PMG_CLOUD_ENDPOINT_ID"
+	"global_lockdown ignores " + endpointsync.EndpointIDEnvVar + " and " + ToolEndpointIDEnvVar
+
+// ToolEndpointIDEnvVar sets cloud.endpoint_id when the config is not locked.
+const ToolEndpointIDEnvVar = "PMG_CLOUD_ENDPOINT_ID"
 
 // LockdownIgnoredEndpointIDSource returns the source of the endpoint id that
 // the environment gives and that global_lockdown ignores. ok is false when
@@ -99,6 +102,9 @@ const LockedEndpointIDHelp = "Ask the administrator to write an id of 1 to 200 c
 func LockdownIgnoredEndpointIDSource(cfg *config.RuntimeConfig) (endpointsync.EndpointIDSource, bool) {
 	if !cfg.IsLocked() || cfg.Config.Cloud.EndpointID != "" {
 		return "", false
+	}
+	if os.Getenv(ToolEndpointIDEnvVar) != "" {
+		return endpointsync.EndpointIDSourceTool, true
 	}
 	if os.Getenv(endpointsync.EndpointIDEnvVar) != "" {
 		return endpointsync.EndpointIDSourceVariable, true

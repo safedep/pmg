@@ -68,18 +68,28 @@ func ResolveCredentials() (*cloud.Credentials, func() error, error) {
 // until it expires, because pmg has no step that revokes it. The PMG GitHub
 // Action exchanges once for the job and gives pmg the credential in
 // CredentialFileEnv.
+//
+// A tenant with no workload identity gets the same error. The error of the
+// shared resolver tells the user to add "id-token: write", which pmg refuses.
 func resolveDefault(resolver cloud.CredentialResolver) (*cloud.Credentials, error) {
 	creds, err := resolver.Resolve()
+	if errors.Is(err, cloud.ErrNoWorkloadIdentity) {
+		return nil, tenantWithoutAPIKeyError(err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if creds.Source() == cloud.CredentialSourceWorkloadIdentity {
-		return nil, incompleteCredentialsError(
-			fmt.Errorf("%w: SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not", cloud.ErrIncompleteCredentials),
-			"SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not. pmg does not exchange the workload identity of the job itself",
-			WorkloadIdentityHelp)
+		return nil, tenantWithoutAPIKeyError(cloud.ErrIncompleteCredentials)
 	}
 	return creds, nil
+}
+
+func tenantWithoutAPIKeyError(err error) usefulerror.UsefulError {
+	return incompleteCredentialsError(
+		fmt.Errorf("SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not: %w", err),
+		"SAFEDEP_TENANT_ID is set but SAFEDEP_API_KEY is not. pmg does not exchange the workload identity of the job itself",
+		WorkloadIdentityHelp)
 }
 
 // WorkloadIdentityHelp says how a job gives pmg a workload credential.

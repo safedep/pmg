@@ -65,6 +65,15 @@ func TestEndpointIDCheck(t *testing.T) {
 			wantFix:     lockedFix,
 		},
 		{
+			name:          "global_lockdown ignores PMG_CLOUD_ENDPOINT_ID",
+			pmgEndpointID: "runner-9",
+			locked:        true,
+			file:          machine,
+			wantStatus:    doctor.StatusWarn,
+			wantMessage:   "Endpoint id from the machine id. global_lockdown ignores the PMG_CLOUD_ENDPOINT_ID variable",
+			wantFix:       lockedFix,
+		},
+		{
 			name:        "global_lockdown ignores the CI job",
 			env:         environment.New(hostedRunner),
 			locked:      true,
@@ -93,13 +102,18 @@ func TestEndpointIDCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
-			t.Setenv("PMG_CLOUD_ENDPOINT_ID", tt.pmgEndpointID)
+			t.Setenv("PMG_CLOUD_ENDPOINT_ID", "")
 			t.Setenv(endpointsync.EndpointIDEnvVar, tt.safedepID)
+			if !tt.locked {
+				t.Setenv("PMG_CLOUD_ENDPOINT_ID", tt.pmgEndpointID)
+			}
 			config.Reload()
 			t.Cleanup(config.Reload)
 			cfg := config.Get()
 			if tt.locked {
+				// A locked config does not read the PMG variables.
 				cfg.LockForTest()
+				t.Setenv("PMG_CLOUD_ENDPOINT_ID", tt.pmgEndpointID)
 			}
 			env := tt.env
 			if env == nil {

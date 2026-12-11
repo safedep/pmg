@@ -23,7 +23,10 @@ func TestLoginAndLogoutNameAnInvalidUserCloudFile(t *testing.T) {
 			_, err := saveLogin("sk-test", "acme.safedep.io")
 			return err
 		},
-		"logout": clearLogin,
+		"logout": func() error {
+			_, err := clearLogin()
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := run()
@@ -54,8 +57,29 @@ func TestSaveLoginNamesThePlaintextKeyFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sk-test", apiKey)
 
-	require.NoError(t, clearLogin())
+	_, err = clearLogin()
+	require.NoError(t, err)
 	_, closeFn, err = cloudauth.ResolveCredentials()
+	require.NoError(t, closeFn())
+	assert.ErrorIs(t, err, cloud.ErrMissingCredentials)
+}
+
+// A user can change cloud.key_storage after a login. Logout must still clear
+// the plaintext key file, or the API key stays on disk after a message that
+// says it is gone.
+func TestLogoutClearsTheKeyFileAfterASwitchToTheKeychain(t *testing.T) {
+	path := cloudauthtest.IsolateKeyStorage(t)
+	cloudauthtest.WriteUserCloudFile(t, path, "file")
+	_, err := saveLogin("sk-test", "acme.safedep.io")
+	require.NoError(t, err)
+
+	cloudauthtest.WriteUserCloudFile(t, path, "keychain")
+	message, err := clearLogin()
+	require.NoError(t, err)
+	assert.Contains(t, message, "the plaintext key file")
+
+	cloudauthtest.WriteUserCloudFile(t, path, "file")
+	_, closeFn, err := cloudauth.ResolveCredentials()
 	require.NoError(t, closeFn())
 	assert.ErrorIs(t, err, cloud.ErrMissingCredentials)
 }

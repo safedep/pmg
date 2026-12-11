@@ -119,6 +119,16 @@ func TestResolveCredentialsRefusesIncompleteCredentials(t *testing.T) {
 			wantHelp:  WorkloadIdentityHelp,
 		},
 		{
+			name: "a tenant with no API key and no workload identity",
+			setup: func(t *testing.T) {
+				cloudauthtest.SetTenantWithoutAPIKey(t, testTenant)
+				t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+				t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+			},
+			wantHuman: "pmg does not exchange the workload identity of the job itself",
+			wantHelp:  WorkloadIdentityHelp,
+		},
+		{
 			name:      "an API key with no tenant",
 			setup:     func(t *testing.T) { t.Setenv("SAFEDEP_API_KEY", "sfd_test_key") },
 			wantHuman: "SAFEDEP_API_KEY is set but SAFEDEP_TENANT_ID is not",
@@ -140,6 +150,7 @@ func TestResolveCredentialsRefusesIncompleteCredentials(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, errcodes.IncompleteCloudCredentials, usefulErr.Code())
 			assert.Contains(t, usefulErr.HumanError(), tt.wantHuman)
+			assert.NotContains(t, usefulErr.HumanError(), "id-token")
 			assert.Equal(t, tt.wantHelp, usefulErr.Help())
 		})
 	}
