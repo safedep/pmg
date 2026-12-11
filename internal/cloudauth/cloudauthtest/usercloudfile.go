@@ -6,8 +6,30 @@ import (
 	"testing"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/cloud/managed"
 	"github.com/stretchr/testify/require"
 )
+
+// SkipOnManagedEndpoint skips a test that reads the user cloud file on a
+// machine with a managed source, such as /etc/safedep/cloud.yml. dry ignores
+// the user cloud file there, and a test cannot remove a system file.
+func SkipOnManagedEndpoint(t *testing.T) {
+	t.Helper()
+	sources, err := managed.Sources()
+	require.NoError(t, err)
+	for _, source := range sources {
+		if _, err := os.Lstat(source); err == nil {
+			t.Skipf("%s makes a managed endpoint, so dry ignores the user cloud file", source)
+		}
+	}
+}
+
+// WriteUserCloudFileContent writes content as the user cloud file at path.
+func WriteUserCloudFileContent(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
 
 // IsolateKeyStorage points the user config and state directories of every OS
 // at a temp folder, and selects a keychain profile that no real login uses.
@@ -40,8 +62,7 @@ func IsolateKeyStorage(t *testing.T) string {
 // cloud.key_storage set to storage, as the SafeDep CLI writes it.
 func WriteUserCloudFile(t *testing.T, path, storage string) {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte("cloud:\n  key_storage: "+storage+"\n"), 0o600))
+	WriteUserCloudFileContent(t, path, "cloud:\n  key_storage: "+storage+"\n")
 }
 
 // SetTenantWithoutAPIKey sets SAFEDEP_TENANT_ID and the token endpoint of a

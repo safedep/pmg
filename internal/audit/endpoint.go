@@ -6,11 +6,13 @@ import (
 	"sync"
 
 	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
+	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/environment"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
+	"github.com/safedep/pmg/internal/cloudauth"
 )
 
 // detectEnvironment runs environment.Detect one time for the process. The
@@ -30,7 +32,7 @@ func CheckEndpointID(cfg *config.RuntimeConfig) error {
 	if !cfg.Config.Cloud.Enabled {
 		return nil
 	}
-	_, err := ResolveEndpointID(cfg)
+	_, err := NewEndpointIdentityResolver(cfg).Resolve()
 	return err
 }
 
@@ -57,10 +59,26 @@ func resolveEndpointID(toolID string, locked bool, env *environment.Environment)
 		return resolveLockedEndpointID(toolID)
 	}
 	resolved, err := endpointsync.ResolveEndpointID(toolID, env)
-	if errors.Is(err, endpointsync.ErrInvalidEndpointID) {
+	switch {
+	case errors.Is(err, cloud.ErrInvalidUserCloudFile):
+		return resolved, userCloudFileEndpointError(err)
+	case errors.Is(err, endpointsync.ErrInvalidEndpointID):
 		return resolved, invalidEndpointIDError(err, EndpointIDHelp)
 	}
 	return resolved, err
+}
+
+// userCloudFileEndpointError is the error of a user cloud file that pmg
+// cannot read, or whose cloud.endpoint_id is not valid. The variables come
+// before the file, so they name the endpoint until the user corrects it.
+func userCloudFileEndpointError(err error) error {
+	file := cloudauth.UserCloudFileName()
+	return usefulerror.NewUsefulError().
+		Wrap(err).
+		WithCode(errcodes.InvalidUserCloudFile).
+		WithHumanError("pmg cannot read the endpoint id from " + file).
+		WithHelp("Correct or remove " + file + ", or set " + endpointsync.EndpointIDEnvVar + " or " +
+			ToolEndpointIDEnvVar + " to the name of this endpoint")
 }
 
 func resolveLockedEndpointID(toolID string) (endpointsync.ResolvedEndpointID, error) {
@@ -92,6 +110,13 @@ const LockedEndpointIDHelp = "Ask the administrator to write an id of 1 to 200 c
 	"control character or format character to the endpoint id file, or to set cloud.endpoint_id in the managed config. " +
 	"global_lockdown ignores " + endpointsync.EndpointIDEnvVar + " and " + ToolEndpointIDEnvVar
 
+// NoMachineIDHelp says how the user names an endpoint whose host has no
+// machine id, such as a container with no /etc/machine-id.
+func NoMachineIDHelp() string {
+	return "Set " + endpointsync.EndpointIDEnvVar + " or " + ToolEndpointIDEnvVar +
+		" to the name of this endpoint, or set cloud.endpoint_id in " + cloudauth.UserCloudFileName()
+}
+
 // ToolEndpointIDEnvVar sets cloud.endpoint_id when the config is not locked.
 const ToolEndpointIDEnvVar = "PMG_CLOUD_ENDPOINT_ID"
 
@@ -108,6 +133,9 @@ func LockdownIgnoredEndpointIDSource(cfg *config.RuntimeConfig) (endpointsync.En
 	}
 	if os.Getenv(endpointsync.EndpointIDEnvVar) != "" {
 		return endpointsync.EndpointIDSourceVariable, true
+	}
+	if id, err := cloud.ReadUserEndpointID(); err == nil && id != "" {
+		return endpointsync.EndpointIDSourceUserCloudFile, true
 	}
 	for _, host := range detectEnvironment().Hosts() {
 		if host.EndpointID() != "" {
@@ -133,10 +161,27 @@ type endpointIdentityResolver struct {
 	env    *environment.Environment
 }
 
+// hostEndpointIdentity is a variable so that a test can stand in for a host
+// with no machine id.
+var hostEndpointIdentity = func(endpointID string) (*controltowerv1.EndpointIdentity, error) {
+	return endpointsync.NewEndpointIdentityResolver(endpointsync.WithEndpointID(endpointID)).Resolve()
+}
+
+// Resolve falls back to the machine id when no endpoint id names the
+// endpoint. A host with no machine id then has no identity, and the cached
+// cloud policy cannot apply. The error names the fix, as for an invalid id.
 func (r endpointIdentityResolver) Resolve() (*controltowerv1.EndpointIdentity, error) {
 	resolved, err := resolveEndpointID(r.toolID, r.locked, r.env)
 	if err != nil {
 		return nil, err
 	}
-	return endpointsync.NewEndpointIdentityResolver(endpointsync.WithEndpointID(resolved.ID)).Resolve()
+	identity, err := hostEndpointIdentity(resolved.ID)
+	if errors.Is(err, endpointsync.ErrNoMachineID) {
+		help := NoMachineIDHelp()
+		if r.locked {
+			help = LockedEndpointIDHelp
+		}
+		return nil, invalidEndpointIDError(err, help)
+	}
+	return identity, err
 }

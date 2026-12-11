@@ -1,11 +1,30 @@
 package audit
 
 import (
+	"fmt"
 	"testing"
 
+	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/environment"
 )
+
+// UseHostWithoutMachineIDForTest makes the host have no machine id, as a
+// container with no /etc/machine-id has, until the returned function restores
+// it. An endpoint id still names the endpoint.
+func UseHostWithoutMachineIDForTest() (restore func()) {
+	if !testing.Testing() {
+		panic("audit: UseHostWithoutMachineIDForTest called outside a test")
+	}
+	previous := hostEndpointIdentity
+	hostEndpointIdentity = func(endpointID string) (*controltowerv1.EndpointIdentity, error) {
+		if endpointID == "" {
+			return nil, fmt.Errorf("%w: open /etc/machine-id: no such file or directory", endpointsync.ErrNoMachineID)
+		}
+		return previous(endpointID)
+	}
+	return func() { hostEndpointIdentity = previous }
+}
 
 // UseSinksForTest sends the audit events of this process to sinks until the
 // returned function restores the previous auditor. A test outside this
