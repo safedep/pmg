@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/safedep/dry/usefulerror"
+	"github.com/safedep/pmg/errcodes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -200,6 +202,51 @@ func TestPrepareSystemDirTakesOverOnlyTheVendorDirectory(t *testing.T) {
 		assert.ErrorContains(t, PrepareSystemDir(dir), "owned by BUILTIN\\Users, not by Administrators or SYSTEM")
 		assert.NoError(t, RequireProtected(vendor))
 	})
+}
+
+// A user can create %ProgramData%\safedep with an entry that gives Users
+// write access to each new entry. A file that an administrator then writes
+// there has an administrator owner and the inherited write entry of Users,
+// so the user can change its content. The takeover removes the inherited
+// entry, and the file would then pass the trust checks with the content of
+// the user. The install must refuse, name the file, and change nothing.
+func TestPrepareSystemDirRefusesAnAdministratorEntryThatAnotherAccountCanChange(t *testing.T) {
+	if !IsPrivileged() {
+		t.Skip("needs an elevated process")
+	}
+	vendor := filepath.Join(t.TempDir(), "safedep")
+	require.NoError(t, os.Mkdir(vendor, 0o755))
+	applySDDL(t, vendor, "O:BUD:P(A;OICI;FA;;;BU)(A;OICI;FA;;;BA)")
+	written := filepath.Join(vendor, "endpoint-id")
+	require.NoError(t, os.WriteFile(written, []byte("written-by-an-administrator\r\n"), 0o644))
+	administrators, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	require.NoError(t, err)
+	require.NoError(t, withBackupAndRestorePrivileges(func() error {
+		return windows.SetNamedSecurityInfo(written, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION,
+			administrators, nil, nil, nil)
+	}))
+	require.ErrorContains(t, RequireSystemControlled(written), "lets BUILTIN\\Users write or delete it")
+	before := securityDescriptor(t, vendor)
+
+	dir := filepath.Join(vendor, "pmg")
+	err = PrepareSystemDir(dir)
+
+	require.Error(t, err)
+	usefulErr, ok := usefulerror.AsUsefulError(err)
+	require.True(t, ok)
+	assert.Equal(t, errcodes.PermissionDenied, usefulErr.Code())
+	assert.Contains(t, usefulErr.HumanError(), written)
+	assert.Contains(t, usefulErr.Help(), "Delete each of these entries, and run the install again")
+	assert.Equal(t, before, securityDescriptor(t, vendor), "the owner and the DACL of the vendor directory do not change")
+	assert.NoDirExists(t, dir)
+}
+
+func securityDescriptor(t *testing.T, path string) string {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	return sd.String()
 }
 
 // applySDDL runs with the restore privilege, so the SDDL can name any owner.

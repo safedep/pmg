@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
+	"github.com/safedep/dry/usefulerror"
+	"github.com/safedep/pmg/errcodes"
 	"golang.org/x/sys/windows"
 )
 
@@ -58,6 +62,7 @@ type object struct {
 	handle windows.Handle
 	path   string
 	isDir  bool
+	isLink bool
 }
 
 // open opens path without following a link or a junction and refuses one.
@@ -75,23 +80,80 @@ func open(path string, access uint32) (*object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open %s: %w", path, err)
 	}
+	o, err := newObject(handle, path)
+	if err != nil {
+		return nil, err
+	}
+	if o.isLink {
+		o.close()
+		return nil, fmt.Errorf("%s is a link or a junction, which PMG does not follow in a system path", path)
+	}
+	return o, nil
+}
+
+// openAt opens name in the directory that dir holds open, or dir itself
+// again when name is empty. The open goes through the handle, so a user
+// who renames an entry of the path cannot send it to another object. It
+// opens a link or a junction itself, not its target. Backup intent lets
+// the backup privilege of the thread give the access whatever the DACL
+// grants. NtCreateFile, unlike CreateFile, does not add the access that
+// GetFileInformationByHandle needs:
+// https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntcreatefile
+func openAt(dir *object, name string, access uint32) (*object, error) {
+	path := dir.path
+	if name != "" {
+		path = filepath.Join(dir.path, name)
+	}
+	objectName, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open %s: %w", path, err)
+	}
+	attributes := windows.OBJECT_ATTRIBUTES{RootDirectory: dir.handle, ObjectName: objectName}
+	attributes.Length = uint32(unsafe.Sizeof(attributes))
+	var handle windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&handle, access|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, &attributes, &status, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open %s: %w", path, err)
+	}
+	return newObject(handle, path)
+}
+
+func newObject(handle windows.Handle, path string) (*object, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		windows.CloseHandle(handle)
 		return nil, fmt.Errorf("failed to inspect %s: %w", path, err)
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		windows.CloseHandle(handle)
-		return nil, fmt.Errorf("%s is a link or a junction, which PMG does not follow in a system path", path)
-	}
 	return &object{
 		handle: handle,
 		path:   path,
 		isDir:  info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0,
+		isLink: info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0,
 	}, nil
 }
 
 func (o *object) close() { windows.CloseHandle(o.handle) }
+
+// names lists the directory that o holds open. A second handle to the same
+// directory reads the list, and the os.File owns and closes it.
+func (o *object) names() ([]string, error) {
+	listing, err := openAt(o, "", windows.FILE_LIST_DIRECTORY)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(listing.handle), o.path)
+	names, err := dir.Readdirnames(-1)
+	if closeErr := dir.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to list %s: %w", o.path, err)
+	}
+	return names, nil
+}
 
 func (o *object) security(what windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	sd, err := windows.GetSecurityInfo(o.handle, windows.SE_FILE_OBJECT, what)
@@ -135,7 +197,10 @@ func protect(path string) error {
 // install, and can give Administrators no access to it. The backup and
 // restore privileges let open get the access to replace the owner and the
 // DACL. Entries in the directory keep their owner, so the trust checks still
-// refuse an entry that a user created.
+// refuse an entry that a user created. The protected DACL also removes from
+// each entry below the directory the entries that it inherited, so the
+// install first refuses an entry that would then pass the trust checks with
+// content that another account could change.
 func reclaim(path string) error {
 	if !IsPrivileged() {
 		return fmt.Errorf("cannot protect %s: the process is not elevated", path)
@@ -149,8 +214,109 @@ func reclaim(path string) error {
 		if !o.isDir {
 			return fmt.Errorf("%s is not a directory", path)
 		}
+		if err := o.requireNoTakeoverOfChangedEntries(); err != nil {
+			return err
+		}
 		return o.applyDescriptor()
 	})
+}
+
+// A user cannot create an entry that Administrators or SYSTEM own, so a user
+// cannot make the walk exceed these limits.
+const (
+	maxTakeoverDepth   = 16
+	maxTakeoverEntries = 10000
+)
+
+// requireNoTakeoverOfChangedEntries refuses the takeover of the directory o
+// when Administrators or SYSTEM own an entry below it that another account
+// may write. A file that an administrator writes into a directory of a user
+// inherits the entries of the user. The walk does not enter a directory
+// that another account owns. That account controls the directory, and the
+// trust checks refuse it.
+func (o *object) requireNoTakeoverOfChangedEntries() error {
+	sd, err := o.security(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	want, err := dirDescriptor()
+	if err != nil {
+		return err
+	}
+	if compare(sd, want) == nil {
+		return nil
+	}
+
+	walk := takeoverWalk{}
+	if err := walk.dir(o, 1); err != nil {
+		return err
+	}
+	if len(walk.changeable) == 0 {
+		return nil
+	}
+	reasons := make([]string, 0, len(walk.changeable))
+	for _, err := range walk.changeable {
+		reasons = append(reasons, err.Error())
+	}
+	return usefulerror.NewUsefulError().
+		WithCode(errcodes.PermissionDenied).
+		WithHumanError(fmt.Sprintf("PMG does not take over %s, because another account can change entries in it that Administrators or SYSTEM own. %s",
+			o.path, strings.Join(reasons, ". "))).
+		WithHelp("Delete each of these entries, and run the install again").
+		Wrap(errors.Join(walk.changeable...))
+}
+
+type takeoverWalk struct {
+	entries    int
+	changeable []error
+}
+
+func (w *takeoverWalk) dir(dir *object, depth int) error {
+	names, err := dir.names()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := w.entry(dir, name, depth); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *takeoverWalk) entry(dir *object, name string, depth int) error {
+	o, err := openAt(dir, name, windows.READ_CONTROL)
+	if err != nil {
+		return err
+	}
+	defer o.close()
+	sd, err := o.security(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return fmt.Errorf("failed to read the owner of %s: %w", o.path, err)
+	}
+	if owner == nil || !isAdministrativeSid(owner) {
+		return nil
+	}
+
+	w.entries++
+	if w.entries > maxTakeoverEntries {
+		return fmt.Errorf("%s holds more than %d entries that Administrators or SYSTEM own, which the install does not check",
+			o.path, maxTakeoverEntries)
+	}
+	if err := requireNoOtherWriter(sd, o.path); err != nil {
+		w.changeable = append(w.changeable, err)
+	}
+	if !o.isDir || o.isLink {
+		return nil
+	}
+	if depth >= maxTakeoverDepth {
+		return fmt.Errorf("%s is more than %d directories deep, which the install does not check", o.path, maxTakeoverDepth)
+	}
+	return w.dir(o, depth+1)
 }
 
 func (o *object) applyDescriptor() error {
@@ -331,14 +497,19 @@ func requireAdministrativeOwner(sd *windows.SECURITY_DESCRIPTOR, path string) er
 	return nil
 }
 
-// validateAdministrativeControl is the owner rule plus: no allow entry that
-// applies to the object gives a principal outside Administrators and SYSTEM
-// a write or delete right. Deny entries only take rights away and are
-// skipped. An entry of a type this code does not evaluate fails.
+// validateAdministrativeControl is the owner rule plus requireNoOtherWriter.
 func validateAdministrativeControl(sd *windows.SECURITY_DESCRIPTOR, path string) error {
 	if err := requireAdministrativeOwner(sd, path); err != nil {
 		return err
 	}
+	return requireNoOtherWriter(sd, path)
+}
+
+// requireNoOtherWriter refuses an allow entry that applies to the object and
+// gives a principal outside Administrators and SYSTEM a write or delete
+// right. Deny entries only take rights away and are skipped. An entry of a
+// type this code does not evaluate fails.
+func requireNoOtherWriter(sd *windows.SECURITY_DESCRIPTOR, path string) error {
 	entries, err := daclEntries(sd)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)

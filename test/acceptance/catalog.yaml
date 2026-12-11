@@ -551,6 +551,12 @@
   tier: P1
   guarantee: "Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, PMG_CLOUD_ENDPOINT_ID and the variables of a CI job. They do not move the endpoint, the policy cache of the endpoint that they name does not apply, and a value that is not valid does not stop pmg. pmg setup doctor warns that lockdown ignores the id. The endpoint id file of the administrator names the endpoint."
   labels: [cloud, policy, endpoint, managed, lockdown]
+- id: cloud/policy/system-install-takes-over-user-vendor-folder
+  title: "a Windows system install takes over a vendor folder of a user"
+  category: cloud
+  tier: P1
+  guarantee: "On Windows, pmg setup install --system takes over a %ProgramData%\\safedep folder that a standard user created, and pmg obeys the managed config in it. An endpoint id file that the user planted there keeps its owner, and under global_lockdown pmg refuses it and names it. An endpoint id file that an administrator writes names the endpoint."
+  labels: [cloud, endpoint, managed, lockdown, install]
 - id: cloud/policy/doctor-shows-revision
   title: "doctor shows the applied policy revision"
   category: cloud

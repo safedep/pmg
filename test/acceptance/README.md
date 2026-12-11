@@ -152,7 +152,8 @@ from `PMG_CLOUD_ENDPOINT_ID`. Set it in each script, and clear `SAFEDEP_API_KEY`
 revision. `-unknown-field N` adds a field that the contract does not know to `package_admission`.
 
 The harness runs these scripts one at a time and restores the managed config when a script ends. A
-script that writes the managed config guards on the `root` condition.
+script that writes the managed config guards on the `root` condition. On Windows the condition is
+true in an elevated process.
 
 ### Enforce cases
 

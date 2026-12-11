@@ -597,7 +597,11 @@ script run `pmg setup install --system`, which makes Administrators the owner of
 `%ProgramData%\safedep`. The install gives SYSTEM and Administrators full control and users read
 access, and turns off inheritance. It does this also when another account created the folder first.
 A file that another account created in the folder before the install keeps its owner, so PMG
-refuses it. Delete that file, and write the endpoint ID file as an administrator.
+refuses it. Delete that file, and write the endpoint ID file as an administrator. The install
+refuses to take over the folder when it holds a file or a folder that Administrators or SYSTEM own
+and another account can write. An endpoint ID file that an administrator wrote into a folder of a
+user is such a file, because the user can change it. The message names each entry. Delete each
+one, and run the install again.
 
 An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
 the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no

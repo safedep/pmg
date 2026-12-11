@@ -43,12 +43,18 @@ func useGlobalConfigDir(t *testing.T) string {
 
 // A junction in place of the managed directory would send the writes and
 // the descriptor changes to a target of the user's choosing. It is rejected
-// before anything is protected or written.
+// before anything is protected or written. The vendor directory carries the
+// PMG descriptor, as after an earlier install, so the junction is the only
+// cause to refuse.
 func TestWriteSystemTemplateConfigRejectsAJunction(t *testing.T) {
+	if !platform.IsPrivileged() {
+		t.Skip("securing the vendor directory needs an elevated process")
+	}
 	dir := useGlobalConfigDir(t)
 	target := filepath.Join(t.TempDir(), "elsewhere")
 	require.NoError(t, os.MkdirAll(target, 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Dir(dir), 0o755))
+	require.NoError(t, platform.ProtectSystemPath(filepath.Dir(dir), 0o755))
 	require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", dir, target).Run())
 
 	err := WriteSystemTemplateConfig()
@@ -61,13 +67,18 @@ func TestWriteSystemTemplateConfigRejectsAJunction(t *testing.T) {
 // not seed the machine policy. The file carries the directory's inherited
 // descriptor, not PMG's, which is the shape of that attack. The directories
 // are secured first, then the file is rejected before it is read, and left
-// in place.
+// in place. The vendor directory carries the PMG descriptor already, as
+// after an earlier install. A temp directory gives the account of the test
+// write access to each new entry, and the install refuses to take over a
+// vendor directory that holds such an entry of an administrator.
 func TestWriteSystemTemplateConfigRejectsAnUntrustedExistingFile(t *testing.T) {
 	if !platform.IsPrivileged() {
 		t.Skip("securing the directories needs an elevated process")
 	}
 	dir := useGlobalConfigDir(t)
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.Mkdir(filepath.Dir(dir), 0o755))
+	require.NoError(t, platform.ProtectSystemPath(filepath.Dir(dir), 0o755))
+	require.NoError(t, os.Mkdir(dir, 0o755))
 	path := filepath.Join(dir, "config.yml")
 	require.NoError(t, os.WriteFile(path, []byte("paranoid: false\n"), 0o644))
 

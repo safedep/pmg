@@ -32,6 +32,7 @@ import (
 	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/safedep/pmg/internal/cloudsync/bundletest"
 	"github.com/safedep/pmg/internal/netenforce"
+	"github.com/safedep/pmg/internal/platform"
 	"github.com/safedep/pmg/internal/proxyserver"
 	"github.com/safedep/pmg/sandbox"
 	sandboxplatform "github.com/safedep/pmg/sandbox/platform"
@@ -154,7 +155,7 @@ func TestAcceptance(t *testing.T) {
 					case "truststore":
 						return trustStoreEnabled(), nil
 					case "root":
-						return os.Geteuid() == 0, nil
+						return platform.IsPrivileged(), nil
 					case "github-quota":
 						return hasGitHubQuota()
 					default:

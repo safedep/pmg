@@ -550,20 +550,28 @@ jobs:
           icacls $env:PMG_USER_DIR /grant 'BUILTIN\Users:(OI)(CI)F' | Out-Null
           "PMG_USER_PASSWORD=$password" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # The file carries the descriptor ProgramData hands out, not PMG's, which
-      # is what a file a user dropped in looks like. The install writes the
-      # shims and the PATH first, so both are in place afterwards, and the
-      # rejected file stays for inspection.
-      - name: Reject a pre-existing config that PMG did not write
+      # Folders that an administrator creates in ProgramData get the entries
+      # that ProgramData hands out, and Users can create entries in each of
+      # them. The takeover of the vendor folder would remove that right from
+      # the managed folder, and the folder would then pass the trust checks.
+      # The install refuses and changes nothing. It writes the shims and the
+      # PATH first, so both are in place afterwards.
+      - name: Refuse to take over an administrator folder that Users can change
         run: |
-          New-Item -ItemType Directory -Force (Split-Path $env:PMG_CONFIG) | Out-Null
+          $managedDir = Split-Path $env:PMG_CONFIG
+          New-Item -ItemType Directory -Force $managedDir | Out-Null
           Set-Content -Path $env:PMG_CONFIG -Value "paranoid: false"
-          $output = & "$env:PMG_PRODUCT\pmg.exe" setup install --system 2>&1 | Out-String
+          $vendorDescriptor = (Get-Acl $env:PMG_VENDOR).Sddl
+          # The files keep each line of the error whole for the match.
+          $process = Start-Process -FilePath "$env:PMG_PRODUCT\pmg.exe" -ArgumentList 'setup', 'install', '--system' -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\takeover.out" -RedirectStandardError "$env:RUNNER_TEMP\takeover.err"
+          $output = (Get-Content -Raw "$env:RUNNER_TEMP\takeover.out") + (Get-Content -Raw "$env:RUNNER_TEMP\takeover.err")
           Write-Host $output
-          if ($LASTEXITCODE -eq 0) { throw "a config PMG did not write was accepted" }
-          if ($output -notmatch 'does not carry the PMG security descriptor') { throw "the error does not say why the file is rejected" }
-          if ((Get-Content $env:PMG_CONFIG -Raw) -notmatch 'paranoid: false') { throw "the rejected file was changed" }
-          Remove-Item $env:PMG_CONFIG
+          if ($process.ExitCode -eq 0) { throw "the install took over a vendor folder with a folder that Users can change" }
+          if (-not $output.Contains("$managedDir lets BUILTIN\Users write or delete it")) { throw "the error does not name $managedDir" }
+          if ($output -notmatch 'Delete each of these entries, and run the install again') { throw "the error does not say what to do" }
+          if ((Get-Acl $env:PMG_VENDOR).Sddl -ne $vendorDescriptor) { throw "the install changed the descriptor of $env:PMG_VENDOR" }
+          if ((Get-Content $env:PMG_CONFIG -Raw) -notmatch 'paranoid: false') { throw "the install changed $env:PMG_CONFIG" }
           exit 0
 
       # Any user can create a folder in ProgramData. A user who creates
