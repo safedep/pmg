@@ -69,7 +69,7 @@ func TestCloudPolicy_BlockEntries(t *testing.T) {
 				assertRuleBlocked(t, h, res, "r_9c1", true)
 				body := res.Requests[len(res.Requests)-1].Body
 				assert.Contains(t, body, "pmg: blocked pkg:npm/evil@1.2.4 by the policy of your tenant")
-				assert.Contains(t, body, "rule r_9c1 · policy revision 48 · default policy revision 12 · IR-2291 credential stealer")
+				assert.Contains(t, body, "rule r_9c1, policy revision 48, default policy revision 12, IR-2291 credential stealer")
 			},
 		},
 		{

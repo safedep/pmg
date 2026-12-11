@@ -136,7 +136,7 @@ func PolicyRuleBlockMessage(blockCtx *proxy.BlockContext) string {
 	if reason := RemoveControlChars(rule.Reason); reason != "" {
 		details = append(details, reason)
 	}
-	lines = append(lines, policyRuleIndent+strings.Join(details, " · "))
+	lines = append(lines, policyRuleIndent+strings.Join(details, ", "))
 
 	if rule.Cloud {
 		lines = append(lines,
@@ -153,7 +153,7 @@ func PolicyRuleBlockMessage(blockCtx *proxy.BlockContext) string {
 // an HTTP 403 or 503 for a block of the daemon, so this line is where a user
 // finds the rule id.
 func BlockedPackageLine(reason proxy.BlockReason, blockCtx *proxy.BlockContext) string {
-	return BlockedPackageName(blockCtx) + " · " + BlockedPackageReason(reason, blockCtx)
+	return BlockedPackageName(blockCtx) + ": " + BlockedPackageReason(reason, blockCtx)
 }
 
 // BlockedPackageName names a package that the persistent proxy blocked.
@@ -173,7 +173,7 @@ func BlockedPackageReason(reason proxy.BlockReason, blockCtx *proxy.BlockContext
 			return "package rule"
 		}
 		if rule.Cloud {
-			return fmt.Sprintf("rule %s · policy revision %d", RemoveControlChars(rule.RuleID), rule.Revision)
+			return fmt.Sprintf("rule %s, policy revision %d", RemoveControlChars(rule.RuleID), rule.Revision)
 		}
 		return "blocked_packages in " + RemoveControlChars(rule.File)
 	case proxy.BlockReasonDependencyCooldown:

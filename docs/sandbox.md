@@ -804,7 +804,7 @@ lockdown is direct non-loopback sockets — tools that ignore `HTTP_PROXY`/`HTTP
 non-HTTP wire protocols (e.g. Postgres or Redis clients pointed at non-loopback hosts). Such
 denials render as:
 
-> direct network access blocked by network_via_proxy_only — traffic must flow through the PMG proxy (a tool may have ignored HTTP_PROXY/HTTPS_PROXY)
+> direct network access blocked by network_via_proxy_only. Traffic must go through the PMG proxy. A tool may have ignored HTTP_PROXY or HTTPS_PROXY
 
 </details>
 

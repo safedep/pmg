@@ -106,7 +106,7 @@ func TestCloudPolicyResults(t *testing.T) {
 				ageCache(t, cfg, 12*time.Minute)
 			},
 			want: []doctorLine{{doctor.StatusPass,
-				"on · revision 52 applied · cache 12m old · tenant " + doctorTenant}},
+				"on, revision 52 applied, cache 12m old, tenant " + doctorTenant}},
 		},
 		{
 			name: "an old cache warns",
@@ -115,7 +115,7 @@ func TestCloudPolicyResults(t *testing.T) {
 				ageCache(t, cfg, 9*24*time.Hour)
 			},
 			want: []doctorLine{
-				{doctor.StatusWarn, "on · revision 52 applied · cache 9d old · tenant " + doctorTenant},
+				{doctor.StatusWarn, "on, revision 52 applied, cache 9d old, tenant " + doctorTenant},
 				{doctor.StatusWarn, "the policy cache is 9d old. The last policy still applies"},
 			},
 		},
@@ -126,7 +126,7 @@ func TestCloudPolicyResults(t *testing.T) {
 				writeDoctorCache(t, cfg, cpt.Policy(), 53, "another-machine")
 			},
 			want: []doctorLine{
-				{doctor.StatusWarn, "on · revision 52 applied"},
+				{doctor.StatusWarn, "on, revision 52 applied"},
 				{doctor.StatusWarn, "revision 53 failed its check"},
 			},
 		},
@@ -164,7 +164,7 @@ func TestCloudPolicyResults(t *testing.T) {
 				), 52, "")
 			},
 			want: []doctorLine{
-				{doctor.StatusWarn, "on · revision 52 applied"},
+				{doctor.StatusWarn, "on, revision 52 applied"},
 				{doctor.StatusWarn, "2 trust entries dropped ("},
 			},
 			wantInLast: "r_a41, r_b07",

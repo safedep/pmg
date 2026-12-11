@@ -365,7 +365,7 @@ func TestReportRendersRuleBlocks(t *testing.T) {
 
 			assert.Contains(t, out, "Blocked by policy")
 			assert.Contains(t, out, "pmg: blocked pkg:npm/evil@1.2.4 by the policy of your tenant")
-			assert.Contains(t, out, "rule r_9c1 · policy revision 48 · default policy revision 12 · IR-2291 credential stealer")
+			assert.Contains(t, out, "rule r_9c1, policy revision 48, default policy revision 12, IR-2291 credential stealer")
 			assert.NotContains(t, out, "malicious package detected")
 		})
 	}

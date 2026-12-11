@@ -131,7 +131,7 @@ func isTestLogNoise(s string) bool {
 func truncate(line string) string {
 	const max = 200
 	if len(line) > max {
-		return line[:max] + "…"
+		return line[:max] + "..."
 	}
 	return line
 }
@@ -200,7 +200,7 @@ func (ew *errWriter) printf(format string, a ...any) {
 func render(w io.Writer, sum Summary, messages map[string]result) error {
 	ew := &errWriter{w: w}
 	ew.printf("# PMG Acceptance Report\n\n")
-	ew.printf("✅ %d pass · ❌ %d fail · ⏭️ %d skip · ❓ %d unknown · ⚪ %d gap\n\n",
+	ew.printf("✅ %d pass, ❌ %d fail, ⏭️ %d skip, ❓ %d unknown, ⚪ %d gap\n\n",
 		sum.Counts[StatusPass], sum.Counts[StatusFail], sum.Counts[StatusSkip],
 		sum.Counts[StatusUnknown], sum.Counts[StatusGap])
 
@@ -224,7 +224,7 @@ func render(w io.Writer, sum Summary, messages map[string]result) error {
 			detail := r.G.Guarantee
 			if r.Status == StatusFail || r.Status == StatusSkip {
 				if m, ok := messages[r.G.ID]; ok && m.message != "" {
-					detail = fmt.Sprintf("%s — %s", r.G.Guarantee, m.message)
+					detail = fmt.Sprintf("%s Result: %s", r.G.Guarantee, m.message)
 				}
 			}
 			ew.printf("| %s | %s | `%s` | %s |\n", icon(r.Status), r.G.Tier, r.G.ID, mdCell(detail))

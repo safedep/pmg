@@ -88,8 +88,8 @@ func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckRes
 	return results
 }
 
-// cloudPolicySummary is the main line of the check, as in "on · revision
-// 52 applied · cache 12m old · tenant acme.safedep.io". The doctor table
+// cloudPolicySummary is the main line of the check, as in "on, revision
+// 52 applied, cache 12m old, tenant acme.safedep.io". The doctor table
 // cuts a long line, so the revision comes first and the tenant domain,
 // which has no length limit, comes last.
 func cloudPolicySummary(st *cloudpolicy.Status, now time.Time) string {
@@ -104,7 +104,7 @@ func cloudPolicySummary(st *cloudpolicy.Status, now time.Time) string {
 	if tenant != "" {
 		parts = append(parts, "tenant "+tenant)
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func rejectedMessage(st *cloudpolicy.Status) string {

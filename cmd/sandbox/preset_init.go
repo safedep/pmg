@@ -125,7 +125,7 @@ func runPresetInit(out io.Writer, name string, opts *presetInitOptions, dir func
 func renderPresetScaffold(name string, opts *presetInitOptions) string {
 	var b strings.Builder
 
-	b.WriteString("# pmg sandbox preset — scaffolded by `pmg sandbox preset init`.\n")
+	b.WriteString("# pmg sandbox preset, scaffolded by `pmg sandbox preset init`.\n")
 	b.WriteString("# Presets are additive-only: allowances on top of a hardened profile.\n")
 	b.WriteString("# Deny rules, outbound network and env globs are rejected by design.\n\n")
 

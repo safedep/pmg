@@ -310,7 +310,7 @@ func TestInferSeatbeltKindFromRawLog(t *testing.T) {
 }
 
 // Normative copy, quoted by docs (M0.6); changes here are breaking.
-const lockdownDirectDenialMessage = "direct network access blocked by network_via_proxy_only — traffic must flow through the PMG proxy (a tool may have ignored HTTP_PROXY/HTTPS_PROXY)"
+const lockdownDirectDenialMessage = "direct network access blocked by network_via_proxy_only. Traffic must go through the PMG proxy. A tool may have ignored HTTP_PROXY or HTTPS_PROXY"
 
 func TestExtractSeatbeltViolationsLockdownDirectDenial(t *testing.T) {
 	entries := []seatbeltLogEntry{

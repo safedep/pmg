@@ -17,7 +17,7 @@ func TestSummarizeViolation(t *testing.T) {
 		{sandbox.ViolationKindFSWrite, "/tmp/out", "write access denied: /tmp/out"},
 		{sandbox.ViolationKindFSDeleteOrRename, "/tmp/x", "rename or unlink denied: /tmp/x"},
 		{sandbox.ViolationKindExec, "/usr/bin/curl", "process execution denied: /usr/bin/curl"},
-		{sandbox.ViolationKindNetworkConnect, "203.0.113.9:443", "direct network access blocked by network_via_proxy_only (203.0.113.9:443) — traffic must flow through the PMG proxy (a tool may have ignored HTTP_PROXY/HTTPS_PROXY)"},
+		{sandbox.ViolationKindNetworkConnect, "203.0.113.9:443", "direct network access blocked by network_via_proxy_only (203.0.113.9:443). Traffic must go through the PMG proxy. A tool may have ignored HTTP_PROXY or HTTPS_PROXY"},
 		{sandbox.ViolationKindGenericDeny, "/tmp/x", "sandbox denied access to /tmp/x"},
 		{sandbox.ViolationKindGenericDeny, "", "sandbox denied an operation"},
 	}

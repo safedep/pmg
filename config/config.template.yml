@@ -316,7 +316,7 @@ dependency_cooldown:
   days: 2
 
   # Per-control skip list of packages exempt from the cooldown window.
-  # Packages here are STILL malware-scanned — only the cooldown wait is waived.
+  # PMG still scans these packages for malware. Only the cooldown wait is waived.
   # Use it for first-party / internal packages that must be installed immediately
   # on release (e.g. to sanity-test a freshly published version).
   #

@@ -360,7 +360,7 @@ func TestSetupInfoReadsPublishedBundle(t *testing.T) {
 	require.NotNil(t, report.Cloud)
 	bundle := report.Cloud.MalysisBundle
 	require.NotNil(t, bundle)
-	assert.Equal(t, "Rev 42 · generated 2026-12-03T08:00:00Z", bundle.summary())
+	assert.Equal(t, "Rev 42, generated 2026-12-03T08:00:00Z", bundle.summary())
 	data, err := json.Marshal(report.Cloud)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"enabled":false,"malysis_bundle":{"readable":true,"revision":42,"generated_at":"2026-12-03T08:00:00.123456789Z"}}`, string(data))
