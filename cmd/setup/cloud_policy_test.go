@@ -93,6 +93,7 @@ func TestCloudPolicyResults(t *testing.T) {
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, cfg *config.RuntimeConfig)
+		local bool
 		want  []doctorLine
 
 		// wantInLast is more text that the last line holds.
@@ -167,6 +168,12 @@ func TestCloudPolicyResults(t *testing.T) {
 			want:  []doctorLine{{doctor.StatusWarn, "pmg cannot name this endpoint, so the policy cache does not apply"}},
 		},
 		{
+			name:  "with --local a host with no machine id warns and reads no login",
+			setup: hostWithoutMachineID(true),
+			local: true,
+			want:  []doctorLine{{doctor.StatusWarn, "pmg cannot name this endpoint, so the policy cache does not apply"}},
+		},
+		{
 			name: "under global_lockdown an endpoint id file that pmg cannot read fails",
 			setup: func(t *testing.T, cfg *config.RuntimeConfig) {
 				writeDoctorCache(t, cfg, cpt.Policy(block), 52, "")
@@ -202,7 +209,7 @@ func TestCloudPolicyResults(t *testing.T) {
 			tt.setup(t, cfg)
 
 			st := cloudpolicy.Load(cfg, doctorTenant)
-			results := cloudPolicyResults(st, time.Now())
+			results := cloudPolicyResults(st, time.Now(), tt.local)
 
 			require.Len(t, results, len(tt.want))
 			for i, want := range tt.want {
@@ -231,7 +238,7 @@ func TestCloudPolicyResultsOfTheTemplateConfig(t *testing.T) {
 	cfg := config.Get()
 	require.FileExists(t, cfg.ConfigFilePath())
 
-	assert.Empty(t, cloudPolicyResults(cloudpolicy.Load(cfg, ""), time.Now()))
+	assert.Empty(t, cloudPolicyResults(cloudpolicy.Load(cfg, ""), time.Now(), false))
 }
 
 func TestCloudPolicySummaryKeepsTheRevisionInTheTable(t *testing.T) {

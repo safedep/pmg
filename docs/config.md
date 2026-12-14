@@ -28,6 +28,8 @@ background cloud sync. The JSON output keeps its shape:
 - A check that does not run has no effect on `health`.
 - PMG loads the cloud policy cache without the tenant check, because the tenant comes from the
   keychain.
+- On a host with no machine ID, the `endpoint-id` and `cloud-policy` checks warn. PMG does not read
+  the login to choose between a warning and a failure.
 
 `--local` does not stop telemetry. To stop it, set `PMG_DISABLE_TELEMETRY=true`.
 

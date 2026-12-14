@@ -34,6 +34,7 @@ func TestEndpointIDCheck(t *testing.T) {
 		fileErr       error
 		noMachineID   bool
 		loggedIn      bool
+		local         bool
 		cloudFile     string
 		wantStatus    doctor.CheckStatus
 		wantMessage   string
@@ -57,6 +58,15 @@ func TestEndpointIDCheck(t *testing.T) {
 		{
 			name:        "a host with no machine id and no login warns",
 			noMachineID: true,
+			wantStatus:  doctor.StatusWarn,
+			wantMessage: "endpointsync: the host has no machine id: open /etc/machine-id: no such file or directory. " + noMachineIDAfterLogin,
+			wantFix:     audit.NoMachineIDHelp(),
+		},
+		{
+			name:        "with --local a host with no machine id warns and reads no login",
+			noMachineID: true,
+			loggedIn:    true,
+			local:       true,
 			wantStatus:  doctor.StatusWarn,
 			wantMessage: "endpointsync: the host has no machine id: open /etc/machine-id: no such file or directory. " + noMachineIDAfterLogin,
 			wantFix:     audit.NoMachineIDHelp(),
@@ -173,7 +183,7 @@ func TestEndpointIDCheck(t *testing.T) {
 			}
 			t.Cleanup(audit.UseCloudLoginForTest(tt.loggedIn))
 
-			result := endpointIDCheck(cfg)
+			result := endpointIDCheck(cfg, tt.local)
 
 			assert.Equal(t, tt.wantStatus, result.Status, result.Message)
 			assert.Contains(t, result.Message, tt.wantMessage)

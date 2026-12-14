@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/safedep/dry/cloud/endpointsync"
@@ -23,7 +24,7 @@ const noMachineIDAfterLogin = "After a SafeDep Cloud login, each command that ch
 // from the environment that pmg ignores is a warning. Otherwise a VDI pool or
 // a runner image that names each machine with a variable merges into one
 // endpoint, and nothing tells the administrator.
-func endpointIDCheck(cfg *config.RuntimeConfig) doctor.CheckResult {
+func endpointIDCheck(cfg *config.RuntimeConfig, local bool) doctor.CheckResult {
 	resolved, err := audit.ResolveEndpointID(cfg)
 	if err == nil && resolved.ID == "" {
 		_, err = audit.NewEndpointIdentityResolver(cfg).Resolve()
@@ -33,7 +34,7 @@ func endpointIDCheck(cfg *config.RuntimeConfig) doctor.CheckResult {
 		if usefulErr, ok := usefulerror.AsUsefulError(err); ok {
 			message, fix = usefulErr.HumanError(), usefulErr.Help()
 		}
-		if audit.NoMachineIDWithoutLogin(err) {
+		if noMachineIDWarns(err, local) {
 			return doctor.CheckResult{Status: doctor.StatusWarn, Message: message + ". " + noMachineIDAfterLogin, Fix: fix}
 		}
 		return doctor.CheckResult{Status: doctor.StatusFail, Message: message, Fix: fix}
@@ -53,6 +54,16 @@ func endpointIDCheck(cfg *config.RuntimeConfig) doctor.CheckResult {
 		Fix: fmt.Sprintf("To name this machine, write its endpoint id to %s, or set cloud.endpoint_id in the managed config",
 			endpointsync.ManagedEndpointIDFilePath()),
 	}
+}
+
+// noMachineIDWarns reports whether err is a host with no machine id that
+// doctor only warns about. A --local run reads no credentials, so it warns
+// without the login check.
+func noMachineIDWarns(err error, local bool) bool {
+	if local {
+		return errors.Is(err, endpointsync.ErrNoMachineID)
+	}
+	return audit.NoMachineIDWithoutLogin(err)
 }
 
 // ignoredSourceName names the variable, because under global_lockdown

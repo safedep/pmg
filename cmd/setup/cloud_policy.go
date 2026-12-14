@@ -12,7 +12,6 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
-	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	"github.com/safedep/pmg/internal/doctor"
 )
@@ -36,7 +35,7 @@ func cloudPolicyStatus(cfg *config.RuntimeConfig) *cloudpolicy.Status {
 // are on. It passes when the state is APPLIED with no exception. It warns
 // for every other state, for each exception, and for a key that
 // global_lockdown kept.
-func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckResult {
+func cloudPolicyResults(st *cloudpolicy.Status, now time.Time, local bool) []doctor.CheckResult {
 	if st == nil || !st.PolicyOn || !st.CloudOn {
 		return nil
 	}
@@ -49,7 +48,7 @@ func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckRes
 	switch {
 	case invalidEndpointIDHelp(st.LoadErr) != "":
 		status := doctor.StatusFail
-		if audit.NoMachineIDWithoutLogin(st.LoadErr) {
+		if noMachineIDWarns(st.LoadErr, local) {
 			status = doctor.StatusWarn
 		}
 		results = append(results, doctor.CheckResult{
