@@ -1,0 +1,64 @@
+# guarantee: under global_lockdown, pmg ignores cloud.endpoint_id of the
+# SafeDep user cloud file, because the user can write the file. The file does
+# not move the endpoint, pmg does not apply the policy cache of the endpoint
+# that it names, and a value there that is not valid does not stop pmg. pmg
+# setup doctor warns that lockdown ignores the file.
+
+[!root] skip 'the managed config needs root'
+[!linux] skip 'the managed config and the user cloud file of this script are the Linux paths'
+
+env HOME=$WORK/home
+env XDG_CONFIG_HOME=$WORK/home/.config
+env PMG_CONFIG_DIR=$WORK/config
+env SAFEDEP_API_KEY=
+env SAFEDEP_TENANT_ID=
+env PMG_CLOUD_ENABLED=
+env SAFEDEP_ENDPOINT_ID=
+mkdir $WORK/home/.config/safedep
+mkdir $WORK/config
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+policy-cache $WORK/config policy.textproto
+env PMG_CLOUD_ENDPOINT_ID=
+
+# The harness restores the managed config when the script ends.
+mkdir -p /etc/safedep/pmg
+cp managed.yml /etc/safedep/pmg/config.yml
+
+cp cloud.yml $WORK/home/.config/safedep/cloud.yml
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "warn"'
+stdout 'global_lockdown ignores the SafeDep user cloud file'
+! stdout 'Endpoint id runner-7'
+! stdout '"state": "applied"'
+
+cp cloud-bad.yml $WORK/home/.config/safedep/cloud.yml
+exec pmg npm init -y
+! stderr InvalidUserCloudFile
+! stderr InvalidEndpointID
+
+-- cloud.yml --
+cloud:
+  endpoint_id: runner-7
+-- cloud-bad.yml --
+cloud:
+  endpoint_id: "runner 7"
+-- managed.yml --
+global_lockdown: true
+cloud:
+  enabled: true
+  policy: true
+  malysis_bundle: false
+  auto_sync:
+    enabled: false
+-- policy.textproto --
+spec {
+  core {
+    package_rules {
+      rule_id: "r_acceptance_block"
+      selector { purl: "pkg:npm/left-pad" }
+      effect: EFFECT_BLOCK
+      reason: "acceptance block"
+    }
+  }
+}
