@@ -29,6 +29,7 @@ import (
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/cloudauth"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/safedep/pmg/internal/cloudsync/bundletest"
 	"github.com/safedep/pmg/internal/netenforce"
@@ -157,6 +158,9 @@ func TestAcceptance(t *testing.T) {
 						return os.Geteuid() == 0, nil
 					case "github-quota":
 						return hasGitHubQuota()
+					case "managed-endpoint":
+						source, err := cloudauthtest.ManagedSource()
+						return source != "", err
 					default:
 						return false, fmt.Errorf("unknown testscript condition %q", cond)
 					}

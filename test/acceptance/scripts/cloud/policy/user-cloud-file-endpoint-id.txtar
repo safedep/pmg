@@ -3,6 +3,8 @@
 # set. pmg then applies the policy cache of that endpoint, and an install
 # through pmg follows its block rule. Both variables win over the file.
 
+[managed-endpoint] skip 'a managed source such as /etc/safedep/cloud.yml makes dry ignore the user cloud file'
+
 env HOME=$WORK/home
 env XDG_CONFIG_HOME=$WORK/home/.config
 env PMG_CONFIG_DIR=$WORK/config

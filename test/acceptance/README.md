@@ -121,6 +121,16 @@ quota. It is false when no request is left. A failed probe fails the script.
 [!github-quota] skip 'the anonymous GitHub API quota of this address is spent'
 ```
 
+### User cloud file cases
+
+A managed source, such as `/etc/safedep/cloud.yml`, makes dry ignore the SafeDep user cloud file.
+A case that needs pmg to read the user cloud file guards on the `managed-endpoint` condition. It is
+true when a managed source exists on the host. The harness does not remove a system file.
+
+```
+[managed-endpoint] skip 'a managed source such as /etc/safedep/cloud.yml makes dry ignore the user cloud file'
+```
+
 ### Cloud-mode cases
 
 A case that needs SafeDep Cloud credentials guards on the `cloud` condition and skips when no

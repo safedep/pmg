@@ -15,13 +15,26 @@ import (
 // the user cloud file there, and a test cannot remove a system file.
 func SkipOnManagedEndpoint(t *testing.T) {
 	t.Helper()
-	sources, err := managed.Sources()
+	source, err := ManagedSource()
 	require.NoError(t, err)
+	if source != "" {
+		t.Skipf("%s makes a managed endpoint, so dry ignores the user cloud file", source)
+	}
+}
+
+// ManagedSource returns the first managed source that exists on this
+// machine, or an empty string when none exists.
+func ManagedSource() (string, error) {
+	sources, err := managed.Sources()
+	if err != nil {
+		return "", err
+	}
 	for _, source := range sources {
 		if _, err := os.Lstat(source); err == nil {
-			t.Skipf("%s makes a managed endpoint, so dry ignores the user cloud file", source)
+			return source, nil
 		}
 	}
+	return "", nil
 }
 
 // WriteUserCloudFileContent writes content as the user cloud file at path.

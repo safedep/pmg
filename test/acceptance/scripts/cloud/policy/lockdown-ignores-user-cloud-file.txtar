@@ -6,6 +6,7 @@
 
 [!root] skip 'the managed config needs root'
 [!linux] skip 'the managed config and the user cloud file of this script are the Linux paths'
+[managed-endpoint] skip 'a managed source such as /etc/safedep/cloud.yml makes dry ignore the user cloud file'
 
 env HOME=$WORK/home
 env XDG_CONFIG_HOME=$WORK/home/.config
