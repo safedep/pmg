@@ -28,8 +28,6 @@ background cloud sync. The JSON output keeps its shape:
 - A check that does not run has no effect on `health`.
 - PMG loads the cloud policy cache without the tenant check, because the tenant comes from the
   keychain.
-- On a host with no machine ID, the `endpoint-id` and `cloud-policy` checks warn. PMG does not read
-  the login to choose between a warning and a failure.
 
 `--local` does not stop telemetry. To stop it, set `PMG_DISABLE_TELEMETRY=true`.
 
@@ -629,15 +627,10 @@ The Endpoint id
 check of `pmg setup doctor` shows the cause.
 
 A host with no machine identity, such as a container with no `/etc/machine-id`, needs an endpoint
-ID. With `cloud.enabled: true`, a SafeDep Cloud login and no ID, each PMG command that checks in
-stops with the error code `InvalidEndpointID`. The policy of the tenant cannot apply to a host with
-no identity. With no login, PMG does not check in and no policy of a tenant applies. PMG goes on
-with the community malware analysis. `pmg setup doctor` shows a warning. A container build with no
-secret does not stop.
-
-Set `SAFEDEP_ENDPOINT_ID` or `PMG_CLOUD_ENDPOINT_ID` to the name of the endpoint, or set
-`cloud.endpoint_id` in the SafeDep user cloud file. Under `global_lockdown`, the administrator sets
-`cloud.endpoint_id` in the managed config or writes the endpoint ID file.
+ID. With `cloud.enabled: true` and no ID, each PMG command that checks in stops with the error code
+`InvalidEndpointID`. Set `SAFEDEP_ENDPOINT_ID` or `PMG_CLOUD_ENDPOINT_ID` to the name of the
+endpoint, or set `cloud.endpoint_id` in the SafeDep user cloud file. Under `global_lockdown`, the
+administrator sets `cloud.endpoint_id` in the managed config or writes the endpoint ID file.
 
 ### Context of each event
 

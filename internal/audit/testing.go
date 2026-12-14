@@ -26,18 +26,6 @@ func UseHostWithoutMachineIDForTest() (restore func()) {
 	return func() { hostEndpointIdentity = previous }
 }
 
-// UseCloudLoginForTest makes the run have a SafeDep Cloud login when
-// loggedIn is true, until the returned function restores the check. A test
-// then needs no keychain and no credential variable.
-func UseCloudLoginForTest(loggedIn bool) (restore func()) {
-	if !testing.Testing() {
-		panic("audit: UseCloudLoginForTest called outside a test")
-	}
-	previous := cloudLoginExists
-	cloudLoginExists = func() bool { return loggedIn }
-	return func() { cloudLoginExists = previous }
-}
-
 // UseSinksForTest sends the audit events of this process to sinks until the
 // returned function restores the previous auditor. A test outside this
 // package uses it to check the events of a flow.

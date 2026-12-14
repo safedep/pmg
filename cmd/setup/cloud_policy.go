@@ -35,7 +35,7 @@ func cloudPolicyStatus(cfg *config.RuntimeConfig) *cloudpolicy.Status {
 // are on. It passes when the state is APPLIED with no exception. It warns
 // for every other state, for each exception, and for a key that
 // global_lockdown kept.
-func cloudPolicyResults(st *cloudpolicy.Status, now time.Time, local bool) []doctor.CheckResult {
+func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckResult {
 	if st == nil || !st.PolicyOn || !st.CloudOn {
 		return nil
 	}
@@ -47,12 +47,8 @@ func cloudPolicyResults(st *cloudpolicy.Status, now time.Time, local bool) []doc
 	var results []doctor.CheckResult
 	switch {
 	case invalidEndpointIDHelp(st.LoadErr) != "":
-		status := doctor.StatusFail
-		if noMachineIDWarns(st.LoadErr, local) {
-			status = doctor.StatusWarn
-		}
 		results = append(results, doctor.CheckResult{
-			Status:  status,
+			Status:  doctor.StatusFail,
 			Message: "pmg cannot name this endpoint, so the policy cache does not apply. The Endpoint id check names the cause",
 			Fix:     invalidEndpointIDHelp(st.LoadErr),
 		})

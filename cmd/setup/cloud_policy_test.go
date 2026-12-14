@@ -12,10 +12,8 @@ import (
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
 	"github.com/safedep/dry/cloud/configsync"
 	"github.com/safedep/dry/cloud/endpointsync"
-	"github.com/safedep/dry/environment"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
-	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	cpt "github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/safedep/pmg/internal/doctor"
@@ -40,19 +38,6 @@ func newCloudPolicyConfig(t *testing.T) *config.RuntimeConfig {
 	cfg.Config.Cloud.Policy = true
 	cfg.Config.Cloud.EndpointID = doctorEndpointID
 	return cfg
-}
-
-// hostWithoutMachineID gives a container with no /etc/machine-id and no
-// endpoint id from any source.
-func hostWithoutMachineID(loggedIn bool) func(t *testing.T, cfg *config.RuntimeConfig) {
-	return func(t *testing.T, cfg *config.RuntimeConfig) {
-		cloudauthtest.IsolateKeyStorage(t)
-		cfg.Config.Cloud.EndpointID = ""
-		t.Setenv(endpointsync.EndpointIDEnvVar, "")
-		t.Cleanup(audit.UseEnvironmentForTest(environment.New()))
-		t.Cleanup(audit.UseHostWithoutMachineIDForTest())
-		t.Cleanup(audit.UseCloudLoginForTest(loggedIn))
-	}
 }
 
 func writeDoctorCache(t *testing.T, cfg *config.RuntimeConfig, policy *specv1.ResolvedPolicy, revision uint64, machineID string) {
@@ -93,7 +78,6 @@ func TestCloudPolicyResults(t *testing.T) {
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, cfg *config.RuntimeConfig)
-		local bool
 		want  []doctorLine
 
 		// wantInLast is more text that the last line holds.
@@ -158,22 +142,6 @@ func TestCloudPolicyResults(t *testing.T) {
 			wantFix: audit.EndpointIDHelp,
 		},
 		{
-			name:  "a host with no machine id and a login fails",
-			setup: hostWithoutMachineID(true),
-			want:  []doctorLine{{doctor.StatusFail, "pmg cannot name this endpoint, so the policy cache does not apply"}},
-		},
-		{
-			name:  "a host with no machine id and no login warns",
-			setup: hostWithoutMachineID(false),
-			want:  []doctorLine{{doctor.StatusWarn, "pmg cannot name this endpoint, so the policy cache does not apply"}},
-		},
-		{
-			name:  "with --local a host with no machine id warns and reads no login",
-			setup: hostWithoutMachineID(true),
-			local: true,
-			want:  []doctorLine{{doctor.StatusWarn, "pmg cannot name this endpoint, so the policy cache does not apply"}},
-		},
-		{
 			name: "under global_lockdown an endpoint id file that pmg cannot read fails",
 			setup: func(t *testing.T, cfg *config.RuntimeConfig) {
 				writeDoctorCache(t, cfg, cpt.Policy(block), 52, "")
@@ -209,7 +177,7 @@ func TestCloudPolicyResults(t *testing.T) {
 			tt.setup(t, cfg)
 
 			st := cloudpolicy.Load(cfg, doctorTenant)
-			results := cloudPolicyResults(st, time.Now(), tt.local)
+			results := cloudPolicyResults(st, time.Now())
 
 			require.Len(t, results, len(tt.want))
 			for i, want := range tt.want {
@@ -238,7 +206,7 @@ func TestCloudPolicyResultsOfTheTemplateConfig(t *testing.T) {
 	cfg := config.Get()
 	require.FileExists(t, cfg.ConfigFilePath())
 
-	assert.Empty(t, cloudPolicyResults(cloudpolicy.Load(cfg, ""), time.Now(), false))
+	assert.Empty(t, cloudPolicyResults(cloudpolicy.Load(cfg, ""), time.Now()))
 }
 
 func TestCloudPolicySummaryKeepsTheRevisionInTheTable(t *testing.T) {

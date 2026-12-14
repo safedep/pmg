@@ -278,7 +278,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local b
 		}, doctor.Check{
 			Name:     checkEndpointID,
 			Category: categoryCloud,
-			Run:      func() doctor.CheckResult { return endpointIDCheck(cfg, local) },
+			Run:      func() doctor.CheckResult { return endpointIDCheck(cfg) },
 		})
 	}
 
@@ -317,7 +317,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local b
 	}
 
 	results := doctor.RunChecks(checks)
-	for _, r := range cloudPolicyResults(cloudPolicyStatus(cfg), time.Now(), local) {
+	for _, r := range cloudPolicyResults(cloudPolicyStatus(cfg), time.Now()) {
 		r.Name = checkCloudPolicy
 		r.Category = categoryCloud
 		results = append(results, r)
