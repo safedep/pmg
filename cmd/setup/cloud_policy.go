@@ -12,6 +12,7 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
+	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	"github.com/safedep/pmg/internal/doctor"
 )
@@ -47,8 +48,12 @@ func cloudPolicyResults(st *cloudpolicy.Status, now time.Time) []doctor.CheckRes
 	var results []doctor.CheckResult
 	switch {
 	case invalidEndpointIDHelp(st.LoadErr) != "":
+		status := doctor.StatusFail
+		if audit.NoMachineIDWithoutLogin(st.LoadErr) {
+			status = doctor.StatusWarn
+		}
 		results = append(results, doctor.CheckResult{
-			Status:  doctor.StatusFail,
+			Status:  status,
 			Message: "pmg cannot name this endpoint, so the policy cache does not apply. The Endpoint id check names the cause",
 			Fix:     invalidEndpointIDHelp(st.LoadErr),
 		})

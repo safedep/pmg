@@ -13,6 +13,10 @@ import (
 
 const checkEndpointID = "endpoint-id"
 
+// noMachineIDAfterLogin says why a host with no machine id is only a warning
+// with no login, and when it stops pmg.
+const noMachineIDAfterLogin = "After a SafeDep Cloud login, each command that checks in stops"
+
 // endpointIDCheck is the doctor result of the endpoint id that pmg sends to
 // SafeDep Cloud. Each other command stops when the id is not valid, so
 // doctor fails the check and names the cause. Under global_lockdown, an id
@@ -28,6 +32,9 @@ func endpointIDCheck(cfg *config.RuntimeConfig) doctor.CheckResult {
 		message, fix := err.Error(), audit.EndpointIDHelp
 		if usefulErr, ok := usefulerror.AsUsefulError(err); ok {
 			message, fix = usefulErr.HumanError(), usefulErr.Help()
+		}
+		if audit.NoMachineIDWithoutLogin(err) {
+			return doctor.CheckResult{Status: doctor.StatusWarn, Message: message + ". " + noMachineIDAfterLogin, Fix: fix}
 		}
 		return doctor.CheckResult{Status: doctor.StatusFail, Message: message, Fix: fix}
 	}

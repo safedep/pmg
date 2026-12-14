@@ -9,6 +9,7 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/environment"
+	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
@@ -28,12 +29,39 @@ var detectEnvironment = sync.OnceValue(func() *environment.Environment {
 // and the policy cache of the endpoint does not apply. pmg stops instead.
 // Under global_lockdown pmg reads no endpoint id from the environment, so a
 // value there that is not valid does not stop pmg.
+//
+// A host with no machine id and no SafeDep Cloud login does not stop. See
+// NoMachineIDWithoutLogin.
 func CheckEndpointID(cfg *config.RuntimeConfig) error {
 	if !cfg.Config.Cloud.Enabled {
 		return nil
 	}
 	_, err := NewEndpointIdentityResolver(cfg).Resolve()
+	if NoMachineIDWithoutLogin(err) {
+		log.Warnf("pmg does not check in because this host has no machine id and no SafeDep Cloud login: %v", err)
+		return nil
+	}
 	return err
+}
+
+// NoMachineIDWithoutLogin reports whether err says that the host has no
+// machine id and the run has no SafeDep Cloud login. With no login, pmg does
+// not check in and no policy of a tenant applies. A container build with no
+// secret then goes on with the community analysis. With a login, the same
+// host stops, because the policy of the tenant cannot apply to it.
+func NoMachineIDWithoutLogin(err error) bool {
+	return errors.Is(err, endpointsync.ErrNoMachineID) && !cloudLoginExists()
+}
+
+// cloudLoginExists is a variable so that a test can give a login without a
+// keychain. Credentials that pmg cannot use are no login, because pmg cannot
+// check in with them.
+var cloudLoginExists = func() bool {
+	_, closeResolver, err := cloudauth.ResolveCredentials()
+	if closeErr := closeResolver(); closeErr != nil {
+		log.Warnf("failed to close the cloud credential resolver: %v", closeErr)
+	}
+	return err == nil
 }
 
 // ResolveEndpointID returns the endpoint id that vet and the other SafeDep

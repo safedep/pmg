@@ -245,21 +245,25 @@ func TestEndpointIDFromTheUserCloudFile(t *testing.T) {
 }
 
 // A container with no /etc/machine-id has no identity when no endpoint id
-// names it. The cached cloud policy then cannot apply, so a cloud command
-// stops and names the variable that fixes it. Under global_lockdown only the
-// administrator can name the endpoint.
-func TestCheckEndpointIDStopsWithNoMachineID(t *testing.T) {
+// names it. With a login, the cached cloud policy then cannot apply, so a
+// cloud command stops and names the variable that fixes it. Under
+// global_lockdown only the administrator can name the endpoint. With no
+// login, nothing checks in, so a container build with no secret goes on.
+func TestCheckEndpointIDWithNoMachineID(t *testing.T) {
 	tests := []struct {
 		name         string
 		cloudEnabled bool
 		locked       bool
+		loggedIn     bool
 		safedepID    string
 		wantHelp     string
 	}{
-		{name: "cloud sync on", cloudEnabled: true, wantHelp: NoMachineIDHelp()},
-		{name: "cloud sync off", cloudEnabled: false},
-		{name: "SAFEDEP_ENDPOINT_ID names the endpoint", cloudEnabled: true, safedepID: "runner-7"},
-		{name: "global_lockdown names the administrator", cloudEnabled: true, locked: true, safedepID: "runner-7", wantHelp: LockedEndpointIDHelp},
+		{name: "cloud sync on with a login stops", cloudEnabled: true, loggedIn: true, wantHelp: NoMachineIDHelp()},
+		{name: "cloud sync on with no login goes on", cloudEnabled: true},
+		{name: "cloud sync off", cloudEnabled: false, loggedIn: true},
+		{name: "SAFEDEP_ENDPOINT_ID names the endpoint", cloudEnabled: true, loggedIn: true, safedepID: "runner-7"},
+		{name: "global_lockdown with a login names the administrator", cloudEnabled: true, locked: true, loggedIn: true, safedepID: "runner-7", wantHelp: LockedEndpointIDHelp},
+		{name: "global_lockdown with no login goes on", cloudEnabled: true, locked: true, safedepID: "runner-7"},
 	}
 
 	for _, tt := range tests {
@@ -278,6 +282,7 @@ func TestCheckEndpointIDStopsWithNoMachineID(t *testing.T) {
 				return endpointsync.ResolvedEndpointID{Source: endpointsync.EndpointIDSourceMachine}, nil
 			}))
 			t.Cleanup(UseHostWithoutMachineIDForTest())
+			t.Cleanup(UseCloudLoginForTest(tt.loggedIn))
 
 			err := CheckEndpointID(config.Get())
 
