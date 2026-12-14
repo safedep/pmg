@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync/atomic"
 	"time"
 )
 
@@ -194,13 +195,30 @@ func writeOriginForm(conn net.Conn, host, path string, out RequestOutcome) Reque
 }
 
 // StaticOriginalDestination answers every lookup with one address, the way
-// the kernel map does for a redirected connection.
+// the kernel map does for a redirected connection. A test sets the address
+// after the harness starts, while the accept loop of the proxy reads it.
 type StaticOriginalDestination struct {
-	Addr netip.AddrPort
+	addr atomic.Pointer[netip.AddrPort]
+}
+
+// NewStaticOriginalDestination answers every lookup with addr.
+func NewStaticOriginalDestination(addr netip.AddrPort) *StaticOriginalDestination {
+	s := &StaticOriginalDestination{}
+	s.Set(addr)
+	return s
+}
+
+// Set changes the address of each later lookup.
+func (s *StaticOriginalDestination) Set(addr netip.AddrPort) {
+	s.addr.Store(&addr)
 }
 
 func (s *StaticOriginalDestination) OriginalDestination(_, _ netip.AddrPort) (proxy.Origin, bool) {
-	return proxy.Origin{Dst: s.Addr}, s.Addr.IsValid()
+	addr := s.addr.Load()
+	if addr == nil {
+		return proxy.Origin{}, false
+	}
+	return proxy.Origin{Dst: *addr}, addr.IsValid()
 }
 
 // MockRegistryAddrPort returns the mock registry's TLS address as the kernel

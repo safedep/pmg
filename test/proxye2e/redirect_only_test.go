@@ -53,7 +53,7 @@ func TestProxyFlow_RedirectOnlyListenerServesRedirectedClients(t *testing.T) {
 	if listener == "" {
 		t.Skip("this host cannot bind 127.0.0.2")
 	}
-	resolver.Addr = netip.AddrPortFrom(h.MockPlainRegistryAddrPort().Addr(), 80)
+	resolver.Set(netip.AddrPortFrom(h.MockPlainRegistryAddrPort().Addr(), 80))
 	h.Registry.AddNpm(NpmPackage{Name: "left-pad", DistTagLatest: "1.0.0",
 		Versions: []NpmVersion{{Version: "1.0.0", PublishedAt: old()}}})
 
