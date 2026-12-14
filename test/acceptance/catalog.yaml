@@ -450,7 +450,7 @@
   title: "an invalid user cloud file is reported, not hidden"
   category: cloud
   tier: P1
-  guarantee: "When the SafeDep user cloud file names an unknown key storage, pmg cloud sync fails with the code InvalidUserCloudFile and names the file, and pmg setup doctor fails the Cloud credentials check."
+  guarantee: "When the SafeDep user cloud file names an unknown key storage, pmg cloud sync fails with the code InvalidUserCloudFile and names the file and the valid values. The bad key storage does not stop the endpoint ID. pmg setup doctor fails the Cloud credentials check."
   labels: [cloud, credentials, offline]
 - id: cloud/credentials/setup-info-local-starts-no-sync
   title: "setup info --local reads no credentials and starts no background sync"
