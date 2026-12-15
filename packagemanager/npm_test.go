@@ -265,6 +265,35 @@ func TestNpmParseCommand(t *testing.T) {
 	}
 }
 
+func TestNpmParseCommandAlias(t *testing.T) {
+	specs := []string{
+		"foo@npm:lodash",
+		"foo@npm:lodash@4.17.21",
+		"foo@npm:@types/node@1.2.3",
+		"@scope/foo@npm:lodash@4.17.21",
+		"@scope/foo@npm:@types/node@1.2.3",
+	}
+
+	pm, err := NewNpmPackageManager(DefaultNpmPackageManagerConfig())
+	require.NoError(t, err)
+
+	executor, err := NewNpmPackageExecutor(DefaultNpxPackageExecutorConfig())
+	require.NoError(t, err)
+
+	for _, spec := range specs {
+		t.Run(spec, func(t *testing.T) {
+			installed, err := pm.ParseCommand([]string{"npm", "install", spec, "express@4.18.0"})
+			require.NoError(t, err)
+			require.Len(t, installed.InstallTargets, 1)
+			assert.Equal(t, "express", installed.InstallTargets[0].PackageVersion.GetPackage().GetName())
+
+			executed, err := executor.ParseCommand([]string{"npx", "--package", spec, "run"})
+			require.NoError(t, err)
+			assert.Empty(t, executed.InstallTargets)
+		})
+	}
+}
+
 func TestYarnParseCommand(t *testing.T) {
 	cases := []struct {
 		name    string

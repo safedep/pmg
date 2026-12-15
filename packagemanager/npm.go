@@ -450,6 +450,10 @@ func (npm *npmPackageManager) ParseCommand(args []string) (*ParsedCommand, error
 	// Process all package arguments
 	var installTargets []*PackageInstallTarget
 	for _, pkg := range packages {
+		if npmIsAliasSpec(pkg) {
+			continue
+		}
+
 		packageName, version, err := npmParsePackageInfo(pkg)
 		if err != nil {
 			return nil, ErrFailedToParsePackage.Wrap(err)
@@ -477,6 +481,13 @@ func (npm *npmPackageManager) ParseCommand(args []string) (*ParsedCommand, error
 		InstallTargets:    installTargets,
 		IsManifestInstall: isManifestInstall,
 	}, nil
+}
+
+// npmIsAliasSpec reports whether spec is an alias (e.g. foo@npm:lodash@4.17.21).
+// PMG does not parse aliases. The package manager resolves them and the proxy
+// analyzes the package it downloads.
+func npmIsAliasSpec(spec string) bool {
+	return strings.Contains(spec, "@npm:")
 }
 
 func npmParsePackageInfo(input string) (packageName, version string, err error) {
