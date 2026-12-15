@@ -79,10 +79,17 @@ function Assert-NoPendingRename {
   if ($pending) { Stop-OnFailure "a file operation for pmg waits for a restart: $($pending -join ' | ')" }
 }
 
-# A managed config that pmg did not write. `pmg setup install --system`
-# refuses it after the shims are in place, so the install fails at the
-# config step.
+# A managed config that pmg did not write. Only Administrators and SYSTEM
+# control the vendor folder, so the install keeps the folder and does not
+# move it aside. `pmg setup install --system` refuses the file after the
+# shims are in place, so the install fails at the config step.
 function New-UntrustedConfig {
+  $vendor = Split-Path $GlobalConfigDir
+  New-Item -ItemType Directory -Path $vendor -Force | Out-Null
+  & icacls $vendor /setowner '*S-1-5-32-544' | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-OnFailure 'icacls could not make Administrators the owner of the vendor folder' }
+  & icacls $vendor /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-OnFailure 'icacls could not restrict the vendor folder' }
   New-Item -ItemType Directory -Path $GlobalConfigDir -Force | Out-Null
   Set-Content -LiteralPath $GlobalConfig -Value 'paranoid: true' -Encoding Ascii
 }

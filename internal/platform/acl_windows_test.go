@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/safedep/dry/usefulerror"
+	"github.com/safedep/pmg/errcodes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -163,6 +165,175 @@ func TestProtectRoundTripAndRepair(t *testing.T) {
 	assert.NoError(t, RequireProtected(file))
 }
 
+// Any user can create %ProgramData%\safedep before the install, take the
+// access of Administrators away, plant an endpoint id file in it, and keep a
+// handle to it. The install must move that folder aside with all that is in
+// it and create a new one, so nothing that the user created or holds open is
+// trusted. A folder that only Administrators and SYSTEM control stays, and
+// the managed directory in it must be one that an administrator created.
+func TestPrepareSystemDirMovesAsideAVendorDirectoryOfAnotherAccount(t *testing.T) {
+	if !IsPrivileged() {
+		t.Skip("needs an elevated process")
+	}
+
+	t.Run("a vendor directory that a user owns and closed to Administrators", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		planted := filepath.Join(vendor, "endpoint-id")
+		require.NoError(t, os.WriteFile(planted, []byte("planted\r\n"), 0o644))
+		applySDDL(t, planted, "O:BUD:P(A;;FA;;;BU)(A;;0x1200a9;;;BA)")
+		applySDDL(t, vendor, "O:BUD:P(A;OICI;FA;;;BU)")
+		vendorSD, plantedSD := securityDescriptor(t, vendor), securityDescriptor(t, planted)
+
+		dir := filepath.Join(vendor, "pmg")
+		moved, err := PrepareSystemDir(dir)
+
+		require.NoError(t, err)
+		assert.Regexp(t, `\\safedep\.untrusted-\d{8}T\d{6}Z$`, moved)
+		assert.Equal(t, filepath.Dir(vendor), filepath.Dir(moved))
+		assert.Equal(t, vendorSD, securityDescriptor(t, moved), "the moved folder keeps the owner and the DACL of the user")
+		assert.Equal(t, plantedSD, securityDescriptor(t, filepath.Join(moved, "endpoint-id")))
+		assert.NoError(t, RequireProtected(vendor))
+		assert.NoError(t, RequireProtected(dir))
+		entries, err := os.ReadDir(vendor)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, "pmg", entries[0].Name(), "the new vendor folder holds only what the install creates")
+	})
+
+	t.Run("a vendor directory that an administrator protected stays", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		require.NoError(t, ProtectSystemPath(vendor, 0o755))
+		kept := filepath.Join(vendor, "cloud.yml")
+		require.NoError(t, os.WriteFile(kept, []byte("kept\r\n"), 0o644))
+
+		moved, err := PrepareSystemDir(filepath.Join(vendor, "pmg"))
+
+		require.NoError(t, err)
+		assert.Empty(t, moved)
+		assert.FileExists(t, kept)
+	})
+
+	t.Run("a managed directory that a user owns", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		require.NoError(t, ProtectSystemPath(vendor, 0o755))
+		dir := filepath.Join(vendor, "pmg")
+		require.NoError(t, os.Mkdir(dir, 0o755))
+		applySDDL(t, dir, "O:BUD:P(A;OICI;FA;;;BU)(A;OICI;FA;;;BA)")
+
+		_, err := PrepareSystemDir(dir)
+
+		assert.ErrorContains(t, err, "owned by BUILTIN\\Users, not by Administrators or SYSTEM")
+	})
+
+	t.Run("a file at the managed directory path", func(t *testing.T) {
+		vendor := filepath.Join(t.TempDir(), "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		require.NoError(t, ProtectSystemPath(vendor, 0o755))
+		dir := filepath.Join(vendor, "pmg")
+		require.NoError(t, os.WriteFile(dir, []byte("not a directory\r\n"), 0o644))
+		require.NoError(t, ProtectSystemPath(dir, 0o644))
+
+		_, err := PrepareSystemDir(dir)
+
+		assert.ErrorContains(t, err, "is not a directory")
+	})
+
+	t.Run("a junction at the vendor path", func(t *testing.T) {
+		parent := t.TempDir()
+		target := filepath.Join(parent, "target")
+		require.NoError(t, os.Mkdir(target, 0o755))
+		vendor := filepath.Join(parent, "safedep")
+		require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", vendor, target).Run())
+
+		_, err := PrepareSystemDir(filepath.Join(vendor, "pmg"))
+
+		assert.ErrorContains(t, err, "link or a junction")
+		assert.Equal(t, []string{"safedep", "target"}, dirNames(t, parent), "nothing is moved aside")
+		assert.Empty(t, dirNames(t, target))
+	})
+
+	t.Run("a handle that does not share delete", func(t *testing.T) {
+		parent := t.TempDir()
+		vendor := filepath.Join(parent, "safedep")
+		require.NoError(t, os.Mkdir(vendor, 0o755))
+		applySDDL(t, vendor, "O:BUD:P(A;OICI;FA;;;BU)(A;OICI;FA;;;BA)")
+		before := securityDescriptor(t, vendor)
+		name, err := windows.UTF16PtrFromString(vendor)
+		require.NoError(t, err)
+		handle, err := windows.CreateFile(name, windows.FILE_LIST_DIRECTORY, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+			nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, windows.CloseHandle(handle)) }()
+
+		_, err = PrepareSystemDir(filepath.Join(vendor, "pmg"))
+
+		require.Error(t, err)
+		usefulErr, ok := usefulerror.AsUsefulError(err)
+		require.True(t, ok)
+		assert.Equal(t, errcodes.PermissionDenied, usefulErr.Code())
+		assert.Contains(t, usefulErr.HumanError(), vendor)
+		assert.Contains(t, err.Error(), "Close the programs that use it, or delete it, and run the install again",
+			"pmg setup install prints the error text and not the help")
+		assert.Equal(t, []string{"safedep"}, dirNames(t, parent), "nothing is moved aside")
+		assert.Equal(t, before, securityDescriptor(t, vendor))
+		assert.Empty(t, dirNames(t, vendor))
+	})
+}
+
+// An administrator can give Users an entry that applies only to the entries
+// in a folder. The folder itself then passes the owner and write rule, but
+// the PMG descriptor would remove that entry from a file that Users could
+// change, so the folder must count as one that another account controls.
+func TestRequireDirectoryControl(t *testing.T) {
+	tests := []struct {
+		name    string
+		sddl    string
+		wantErr string
+	}{
+		{name: "the PMG directory descriptor", sddl: protectedDirSDDL},
+		{name: "CREATOR OWNER for new entries", sddl: "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;FA;;;CO)"},
+		{name: "Users may write the entries in it", sddl: "O:BAD:P(A;OICI;FA;;;BA)(A;OICIIO;FW;;;BU)", wantErr: "lets BUILTIN\\Users write or delete the entries in it"},
+		{name: "Users may write it", sddl: "O:BAD:P(A;OICI;FA;;;BA)(A;CI;FW;;;BU)", wantErr: "lets BUILTIN\\Users write or delete it"},
+		{name: "Users own it", sddl: "O:BUD:P(A;OICI;FA;;;BA)", wantErr: "owned by BUILTIN\\Users"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sd, err := windows.SecurityDescriptorFromString(tt.sddl)
+			require.NoError(t, err)
+
+			err = requireDirectoryControl(sd, `C:\ProgramData\safedep`)
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func securityDescriptor(t *testing.T, path string) string {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	return sd.String()
+}
+
+// applySDDL runs with the restore privilege, so the SDDL can name any owner.
 func applySDDL(t *testing.T, path, sddl string) {
 	t.Helper()
 	sd, err := windows.SecurityDescriptorFromString(sddl)
@@ -171,7 +342,9 @@ func applySDDL(t *testing.T, path, sddl string) {
 	require.NoError(t, err)
 	dacl, _, err := sd.DACL()
 	require.NoError(t, err)
-	require.NoError(t, windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		owner, nil, dacl, nil))
+	require.NoError(t, withBackupAndRestorePrivileges(func() error {
+		return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+			owner, nil, dacl, nil)
+	}))
 }
