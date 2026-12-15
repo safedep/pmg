@@ -838,6 +838,12 @@
   tier: P1
   guarantee: "pmg config set --system changes the managed config that the next enforcing daemon reads, and get --system reads it back."
   labels: [config]
+- id: enforce/config/system-set-refuses-writable-config
+  title: "config set --system refuses a managed config that another account can change"
+  category: enforce
+  tier: P1
+  guarantee: "pmg config set --system refuses a managed config that an account other than root can change, and leaves the file as it is."
+  labels: [config]
 - id: enforce/config/update-check-off-when-managed
   title: "A managed config turns the update check off"
   category: enforce
