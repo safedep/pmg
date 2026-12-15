@@ -73,12 +73,9 @@ func resolveEndpointID(toolID string, locked bool, env *environment.Environment)
 // before the file, so they name the endpoint until the user corrects it.
 func userCloudFileEndpointError(err error) error {
 	file := cloudauth.UserCloudFileName()
-	return usefulerror.NewUsefulError().
-		Wrap(err).
-		WithCode(errcodes.InvalidUserCloudFile).
-		WithHumanError("pmg cannot read the endpoint id from " + file).
-		WithHelp("Correct or remove " + file + ", or set " + endpointsync.EndpointIDEnvVar + " or " +
-			ToolEndpointIDEnvVar + " to the name of this endpoint")
+	return endpointIDError(err, errcodes.InvalidUserCloudFile,
+		"Correct or remove "+file+", or set "+endpointsync.EndpointIDEnvVar+" or "+
+			ToolEndpointIDEnvVar+" to the name of this endpoint")
 }
 
 func resolveLockedEndpointID(toolID string) (endpointsync.ResolvedEndpointID, error) {
@@ -93,9 +90,16 @@ func resolveLockedEndpointID(toolID string) (endpointsync.ResolvedEndpointID, er
 }
 
 func invalidEndpointIDError(err error, help string) error {
+	return endpointIDError(err, errcodes.InvalidEndpointID, help)
+}
+
+// endpointIDError shows the cause in the message. The errors of dry name the
+// file and the rule, and never quote the value, because a person can paste
+// an API key into the user cloud file.
+func endpointIDError(err error, code, help string) error {
 	return usefulerror.NewUsefulError().
 		Wrap(err).
-		WithCode(errcodes.InvalidEndpointID).
+		WithCode(code).
 		WithHumanError("pmg cannot name this endpoint for SafeDep Cloud. " + err.Error()).
 		WithHelp(help)
 }

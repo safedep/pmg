@@ -206,11 +206,13 @@ func TestEndpointIDFromTheUserCloudFile(t *testing.T) {
 		wantID     string
 		wantSource endpointsync.EndpointIDSource
 		wantCode   string
+		wantCause  string
 	}{
 		{name: "the file names the endpoint", content: "cloud:\n  endpoint_id: dev-box\n", wantID: "dev-box", wantSource: endpointsync.EndpointIDSourceUserCloudFile},
 		{name: "SAFEDEP_ENDPOINT_ID wins over the file", content: "cloud:\n  endpoint_id: dev-box\n", safedepID: "runner-7", wantID: "runner-7", wantSource: endpointsync.EndpointIDSourceVariable},
-		{name: "an invalid id in the file stops", content: "cloud:\n  endpoint_id: \"dev box\"\n", wantCode: errcodes.InvalidUserCloudFile},
-		{name: "a file that pmg cannot read stops", content: "cloud:\n  key_storage: vault\n", wantCode: errcodes.InvalidUserCloudFile},
+		{name: "an invalid id in the file stops", content: "cloud:\n  endpoint_id: \"dev box\"\n", wantCode: errcodes.InvalidUserCloudFile, wantCause: "cloud.endpoint_id is not a valid endpoint id"},
+		{name: "a file that pmg cannot read stops", content: "cloud:\n  endpoint_id: [dev box]\n", wantCode: errcodes.InvalidUserCloudFile, wantCause: "is not valid YAML"},
+		{name: "an unknown key storage does not stop the id", content: "cloud:\n  key_storage: vault\n  endpoint_id: dev-box\n", wantID: "dev-box", wantSource: endpointsync.EndpointIDSourceUserCloudFile},
 		{name: "global_lockdown ignores the file", content: "cloud:\n  endpoint_id: dev-box\n", locked: true, wantSource: endpointsync.EndpointIDSourceMachine},
 	}
 
@@ -232,6 +234,8 @@ func TestEndpointIDFromTheUserCloudFile(t *testing.T) {
 				require.True(t, ok)
 				assert.Equal(t, tt.wantCode, usefulErr.Code())
 				assert.Contains(t, usefulErr.Help(), path)
+				assert.Contains(t, usefulErr.HumanError(), tt.wantCause)
+				assert.NotContains(t, usefulErr.HumanError(), "dev box", "the message must not quote the file")
 				return
 			}
 			require.NoError(t, err)

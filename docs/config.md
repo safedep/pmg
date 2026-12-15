@@ -555,7 +555,9 @@ Precedence (highest to lowest):
 The user cloud file names the endpoint for every shell and scheduled job of the user, also with no
 `SAFEDEP_ENDPOINT_ID`. When PMG cannot read the file, or its `cloud.endpoint_id` is not valid, each
 PMG command that checks in stops with the error code `InvalidUserCloudFile`. The error names the
-file. PMG does not read the file when `PMG_CLOUD_ENDPOINT_ID` or `SAFEDEP_ENDPOINT_ID` is set.
+file. A `cloud.key_storage` that is not valid does not stop it, because the endpoint ID does not
+need the key. PMG does not read the file when `PMG_CLOUD_ENDPOINT_ID` or `SAFEDEP_ENDPOINT_ID` is
+set.
 
 Under [lockdown](#lockdown), PMG takes no endpoint ID from the environment. The user sets the
 environment, so it must not move a locked endpoint to the policy of another endpoint. PMG ignores
