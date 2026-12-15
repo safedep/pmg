@@ -1477,6 +1477,9 @@ func WriteSystemTemplateConfig() error {
 // merges or changes it.
 func requireTrustedManagedFile(path string) error {
 	if err := requireManagedFile(path); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return unreadableManagedConfigError(path, err)
+		}
 		return usefulerror.NewUsefulError().
 			WithCode(errcodes.PermissionDenied).
 			WithHumanError(fmt.Sprintf("PMG does not use the managed config %s, because an account other than the system account can change it", path)).

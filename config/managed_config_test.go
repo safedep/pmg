@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -322,4 +324,23 @@ func TestSystemConfigSetKeepsAPartialFile(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "paranoid: false\n", string(data), "the other template keys stay out of the file")
+}
+
+// A setup that cannot read the managed config must say so. The refusal for a
+// file that another account controls tells the administrator to delete it,
+// which is the wrong fix for a read error.
+func TestRequireTrustedManagedFileNamesReadAccess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yml")
+	t.Cleanup(TrustManagedConfigForTest(func(p string) error {
+		return fmt.Errorf("failed to inspect %s: %w", p, fs.ErrPermission)
+	}))
+
+	err := requireTrustedManagedFile(path)
+
+	usefulErr, ok := usefulerror.AsUsefulError(err)
+	require.True(t, ok)
+	assert.Contains(t, usefulErr.HumanError(), "PMG cannot read the managed config "+path)
+	assert.NotContains(t, usefulErr.HumanError(), "another account")
+	assert.NotContains(t, usefulErr.Help(), "delete")
+	assert.ErrorIs(t, err, fs.ErrPermission)
 }
