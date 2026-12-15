@@ -3,10 +3,16 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
+	"github.com/safedep/dry/usefulerror"
+	"github.com/safedep/pmg/errcodes"
 	"golang.org/x/sys/windows"
 )
 
@@ -57,6 +63,7 @@ type object struct {
 	handle windows.Handle
 	path   string
 	isDir  bool
+	isLink bool
 }
 
 // open opens path without following a link or a junction and refuses one.
@@ -74,19 +81,58 @@ func open(path string, access uint32) (*object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open %s: %w", path, err)
 	}
+	o, err := newObject(handle, path)
+	if err != nil {
+		return nil, err
+	}
+	if o.isLink {
+		o.close()
+		return nil, fmt.Errorf("%s is a link or a junction, which PMG does not follow in a system path", path)
+	}
+	return o, nil
+}
+
+// openAt opens name in the directory that dir holds open, or dir itself
+// again when name is empty. The open goes through the handle, so a user
+// who renames an entry of the path cannot send it to another object. It
+// opens a link or a junction itself, not its target. Backup intent lets
+// the backup privilege of the thread give the access whatever the DACL
+// grants. NtCreateFile, unlike CreateFile, does not add the access that
+// GetFileInformationByHandle needs:
+// https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntcreatefile
+func openAt(dir *object, name string, access uint32) (*object, error) {
+	path := dir.path
+	if name != "" {
+		path = filepath.Join(dir.path, name)
+	}
+	objectName, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open %s: %w", path, err)
+	}
+	attributes := windows.OBJECT_ATTRIBUTES{RootDirectory: dir.handle, ObjectName: objectName}
+	attributes.Length = uint32(unsafe.Sizeof(attributes))
+	var handle windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&handle, access|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, &attributes, &status, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open %s: %w", path, err)
+	}
+	return newObject(handle, path)
+}
+
+func newObject(handle windows.Handle, path string) (*object, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		windows.CloseHandle(handle)
 		return nil, fmt.Errorf("failed to inspect %s: %w", path, err)
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		windows.CloseHandle(handle)
-		return nil, fmt.Errorf("%s is a link or a junction, which PMG does not follow in a system path", path)
-	}
 	return &object{
 		handle: handle,
 		path:   path,
 		isDir:  info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0,
+		isLink: info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0,
 	}, nil
 }
 
@@ -126,6 +172,136 @@ func protect(path string) error {
 	if err := requireAdministrativeOwner(sd, path); err != nil {
 		return fmt.Errorf("%w. Delete it and run the install again", err)
 	}
+	return o.applyDescriptor()
+}
+
+// moveAsideUntrustedDir renames a directory that an account other than
+// Administrators and SYSTEM controls to <name>.untrusted-<UTC time> and
+// returns the new path. Any user can create the vendor directory in
+// ProgramData before the install, plant files in it, and keep a handle to
+// it. The install creates a new directory in its place, so nothing that the
+// user created or still holds open is trusted. The backup and restore
+// privileges give the access when the DACL of the user gives Administrators
+// none. The rename goes through the handle that the check used.
+func moveAsideUntrustedDir(path string) (string, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("failed to inspect %s: %w", path, err)
+	}
+	var moved string
+	err := withBackupAndRestorePrivileges(func() error {
+		o, err := open(path, windows.READ_CONTROL)
+		if err != nil {
+			return err
+		}
+		defer o.close()
+		if !o.isDir {
+			return fmt.Errorf("%s is not a directory", path)
+		}
+		sd, err := o.security(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			return err
+		}
+		if requireDirectoryControl(sd, path) == nil {
+			return nil
+		}
+		name := filepath.Base(path) + ".untrusted-" + time.Now().UTC().Format("20060102T150405Z")
+		if err := o.rename(name); err != nil {
+			return usefulerror.NewUsefulError().
+				WithCode(errcodes.PermissionDenied).
+				WithHumanError(fmt.Sprintf("PMG cannot move %s aside. Another account controls it, and PMG does not use it", path)).
+				WithHelp(fmt.Sprintf("Close the programs that use %s, or delete it, and run the install again", path)).
+				Wrap(fmt.Errorf("failed to rename %s to %s: %w. Close the programs that use it, or delete it, and run the install again",
+					path, name, err))
+		}
+		moved = filepath.Join(filepath.Dir(path), name)
+		return nil
+	})
+	return moved, err
+}
+
+// requireDirectoryControl is the rule of requireSystemControlled plus: no
+// inheritable allow entry gives another account a write right. Such an entry
+// reaches the entries in the directory, and the PMG descriptor would remove
+// it from them, so an entry that the account changed would pass the trust
+// checks. CREATOR OWNER stands for the account that creates an entry, and
+// only Administrators and SYSTEM can create one in such a directory.
+func requireDirectoryControl(sd *windows.SECURITY_DESCRIPTOR, path string) error {
+	if err := validateAdministrativeControl(sd, path); err != nil {
+		return err
+	}
+	entries, err := daclEntries(sd)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	for _, ace := range entries {
+		if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE == 0 {
+			continue
+		}
+		sid := aceSid(ace)
+		if isAdministrativeSid(sid) || sid.IsWellKnown(windows.WinCreatorOwnerSid) || ace.Mask&writeRights == 0 {
+			continue
+		}
+		return fmt.Errorf("%s lets %s write or delete the entries in it", path, accountName(sid))
+	}
+	return nil
+}
+
+// fileRenameInformation is FILE_RENAME_INFORMATION:
+// https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
+type fileRenameInformation struct {
+	ReplaceIfExists uint32
+	RootDirectory   windows.Handle
+	FileNameLength  uint32
+	FileName        [1]uint16
+}
+
+// rename gives the object that o holds open the new name in the same
+// directory. It does not replace an entry of that name. It opens o again
+// with DELETE, which fails while another handle to the object does not
+// share delete.
+func (o *object) rename(name string) error {
+	target, err := openAt(o, "", windows.DELETE)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+	newName, err := windows.UTF16FromString(name)
+	if err != nil {
+		return err
+	}
+	newName = newName[:len(newName)-1]
+	var info fileRenameInformation
+	size := int(unsafe.Offsetof(info.FileName)) + 2*len(newName)
+	buffer := make([]byte, int(unsafe.Sizeof(info))+2*len(newName))
+	request := (*fileRenameInformation)(unsafe.Pointer(&buffer[0]))
+	request.FileNameLength = uint32(2 * len(newName))
+	copy(unsafe.Slice(&request.FileName[0], len(newName)), newName)
+	var status windows.IO_STATUS_BLOCK
+	return windows.NtSetInformationFile(target.handle, &status, &buffer[0], uint32(size), windows.FileRenameInformation)
+}
+
+// createProtectedDir creates path with the PMG directory descriptor, so the
+// directory never carries the entries that ProgramData hands out.
+func createProtectedDir(path string) error {
+	sd, err := windows.SecurityDescriptorFromString(protectedDirSDDL)
+	if err != nil {
+		return fmt.Errorf("failed to build the PMG descriptor: %w", err)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return fmt.Errorf("failed to create directory %s: %w", path, err)
+	}
+	attributes := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attributes.Length = uint32(unsafe.Sizeof(attributes))
+	if err := windows.CreateDirectory(name, &attributes); err != nil {
+		return fmt.Errorf("failed to create directory %s: %w", path, err)
+	}
+	return nil
+}
+
+func (o *object) applyDescriptor() error {
 	want, err := o.expected()
 	if err != nil {
 		return err
@@ -134,7 +310,71 @@ func protect(path string) error {
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		want.owner, nil, want.dacl, nil)
 	if err != nil {
-		return fmt.Errorf("failed to protect %s: %w", path, err)
+		return fmt.Errorf("failed to protect %s: %w", o.path, err)
+	}
+	return nil
+}
+
+// withBackupAndRestorePrivileges runs fn on one OS thread whose token has
+// SeBackupPrivilege and SeRestorePrivilege enabled. With
+// FILE_FLAG_BACKUP_SEMANTICS, the two privileges give READ_CONTROL,
+// WRITE_DAC and WRITE_OWNER whatever the DACL grants:
+// https://learn.microsoft.com/windows/win32/secauthz/privilege-constants
+// The privileges apply to an impersonation token of a thread that only a
+// new goroutine uses. The caller never runs on that thread, also when the
+// impersonation does not end.
+func withBackupAndRestorePrivileges(fn func() error) error {
+	result := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		result <- impersonateWithBackupAndRestore(fn)
+	}()
+	return <-result
+}
+
+// impersonateWithBackupAndRestore runs on a locked thread. It unlocks the
+// thread only when the impersonation ended. Otherwise the goroutine exits
+// with the thread locked, and Go ends the thread.
+func impersonateWithBackupAndRestore(fn func() error) (err error) {
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("failed to impersonate the process token: %w", err)
+	}
+	defer func() {
+		if revertErr := windows.RevertToSelf(); revertErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to end the impersonation of the process token: %w", revertErr))
+			return
+		}
+		runtime.UnlockOSThread()
+	}()
+
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES, true, &token); err != nil {
+		return fmt.Errorf("failed to open the thread token: %w", err)
+	}
+	defer token.Close()
+	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
+		if err := enablePrivilege(token, name); err != nil {
+			return err
+		}
+	}
+	return fn()
+}
+
+// AdjustTokenPrivileges also succeeds when the token does not hold the
+// privilege. open then fails with access denied, which names the path.
+func enablePrivilege(token windows.Token, name string) error {
+	namePtr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return fmt.Errorf("failed to enable %s: %w", name, err)
+	}
+	privileges := windows.Tokenprivileges{PrivilegeCount: 1}
+	privileges.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	if err := windows.LookupPrivilegeValue(nil, namePtr, &privileges.Privileges[0].Luid); err != nil {
+		return fmt.Errorf("failed to look up %s: %w", name, err)
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
+		return fmt.Errorf("failed to enable %s: %w", name, err)
 	}
 	return nil
 }
@@ -251,14 +491,19 @@ func requireAdministrativeOwner(sd *windows.SECURITY_DESCRIPTOR, path string) er
 	return nil
 }
 
-// validateAdministrativeControl is the owner rule plus: no allow entry that
-// applies to the object gives a principal outside Administrators and SYSTEM
-// a write or delete right. Deny entries only take rights away and are
-// skipped. An entry of a type this code does not evaluate fails.
+// validateAdministrativeControl is the owner rule plus requireNoOtherWriter.
 func validateAdministrativeControl(sd *windows.SECURITY_DESCRIPTOR, path string) error {
 	if err := requireAdministrativeOwner(sd, path); err != nil {
 		return err
 	}
+	return requireNoOtherWriter(sd, path)
+}
+
+// requireNoOtherWriter refuses an allow entry that applies to the object and
+// gives a principal outside Administrators and SYSTEM a write or delete
+// right. Deny entries only take rights away and are skipped. An entry of a
+// type this code does not evaluate fails.
+func requireNoOtherWriter(sd *windows.SECURITY_DESCRIPTOR, path string) error {
 	entries, err := daclEntries(sd)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)

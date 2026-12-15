@@ -122,6 +122,18 @@ func installSystem() error {
 	if err := shimMgr.Install(); err != nil {
 		return fmt.Errorf("failed to install system shims: %w", err)
 	}
+	moved, err := config.PrepareSystemConfigDir()
+	if moved != "" && err != nil {
+		ui.ShowWarning(fmt.Sprintf("Another account controlled the folder of the managed config, so PMG moved it to %s. "+
+			"PMG could not finish preparing the new folders. Check the files in the moved folder, such as cloud.yml and endpoint-id", moved))
+	}
+	if err != nil {
+		return fmt.Errorf("failed to prepare the system config directory: %w", err)
+	}
+	if moved != "" {
+		ui.ShowWarning(fmt.Sprintf("Another account controlled the folder of the managed config, so PMG moved it to %s and created a new one. "+
+			"Check the files that an administrator put there, such as cloud.yml and endpoint-id, and copy them back", moved))
+	}
 	if err := config.WriteSystemTemplateConfig(); err != nil {
 		return fmt.Errorf("failed to write system config: %w", err)
 	}
