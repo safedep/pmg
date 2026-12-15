@@ -1,0 +1,36 @@
+# guarantee: pmg config set --system makes the managed config folder safe
+# before it writes the file. A root-owned folder that other accounts can
+# write loses that right. A folder that another account owns moves aside
+# with its contents, and a new root-owned folder takes its place.
+
+[!enforce] skip 'enforcement needs root, kernel BTF and cgroup v2'
+
+env HOME=$WORK/home
+mkdir $WORK/home
+
+# Keep the folder of the runner, and give it back at the end.
+exec sh -c 'if [ -e /etc/safedep/pmg ]; then mv /etc/safedep/pmg /etc/safedep/pmg.keep; fi'
+
+mkdir /etc/safedep/pmg
+chmod 0777 /etc/safedep/pmg
+exec pmg config set --system paranoid true
+exec stat -c %a /etc/safedep/pmg
+stdout '^755$'
+grep '^paranoid: true$' /etc/safedep/pmg/config.yml
+exec rm -rf /etc/safedep/pmg
+
+mkdir /etc/safedep/pmg
+cp planted.txt /etc/safedep/pmg/planted.txt
+exec chown -R nobody /etc/safedep/pmg
+exec pmg config set --system paranoid true
+exec stat -c %U /etc/safedep/pmg
+stdout '^root$'
+! exists /etc/safedep/pmg/planted.txt
+grep '^paranoid: true$' /etc/safedep/pmg/config.yml
+exec sh -c 'cat /etc/safedep/pmg.untrusted-*/planted.txt'
+stdout 'planted by another account'
+
+exec sh -c 'rm -rf /etc/safedep/pmg /etc/safedep/pmg.untrusted-* && if [ -e /etc/safedep/pmg.keep ]; then mv /etc/safedep/pmg.keep /etc/safedep/pmg; fi'
+
+-- planted.txt --
+planted by another account
