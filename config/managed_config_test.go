@@ -13,9 +13,9 @@ import (
 )
 
 // useManagedConfigDir points the globally managed config at dir for the test,
-// and restores the default resolution afterwards. On Windows the runtime
-// obeys a managed config only under administrative control, so the
-// directory and its file are secured as the install would leave them.
+// and restores the default resolution afterwards. The runtime obeys a managed
+// config only when a system account controls it, and a test account cannot
+// create such a file, so the test trusts the file.
 func useManagedConfigDir(t *testing.T, dir string) {
 	t.Helper()
 	globalConfigDirOverride = dir
@@ -23,7 +23,20 @@ func useManagedConfigDir(t *testing.T, dir string) {
 		globalConfigDirOverride = ""
 		initConfig()
 	})
-	secureManagedConfigForTest(t, dir)
+	t.Cleanup(TrustManagedConfigForTest(func(string) error { return nil }))
+}
+
+// systemConfigDirForTest returns a managed config directory that the install
+// can create and write. The install gives the files to the system account,
+// so the test skips without root or an elevated process.
+func systemConfigDirForTest(t *testing.T) string {
+	t.Helper()
+	if !platform.IsPrivileged() {
+		t.Skip("the managed config takes root ownership, which needs an elevated process")
+	}
+	root := t.TempDir()
+	protectTestRoot(t, root)
+	return filepath.Join(root, "safedep", "pmg")
 }
 
 func TestManagedConfigTakesPrecedenceAndIgnoresUserFile(t *testing.T) {
@@ -196,10 +209,7 @@ func TestRemoveUserConfigFileNeverTouchesGlobal(t *testing.T) {
 }
 
 func TestSystemConfigValueRoundTrip(t *testing.T) {
-	if !platform.IsPrivileged() {
-		t.Skip("the managed config takes root ownership, which needs an elevated process")
-	}
-	globalDir := t.TempDir()
+	globalDir := systemConfigDirForTest(t)
 	useManagedConfigDir(t, globalDir)
 	orig := platform.IsPrivileged
 	t.Cleanup(func() { platform.IsPrivileged = orig })
@@ -220,7 +230,7 @@ func TestSystemConfigValueRoundTrip(t *testing.T) {
 }
 
 func TestWriteAndRemoveSystemTemplateConfig(t *testing.T) {
-	globalDir := t.TempDir()
+	globalDir := systemConfigDirForTest(t)
 	useManagedConfigDir(t, globalDir)
 
 	require.NoError(t, WriteSystemTemplateConfig())

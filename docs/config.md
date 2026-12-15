@@ -597,7 +597,7 @@ file.
 On Windows, every user can create a folder or a file in `%ProgramData%`. The MSI and the MDM
 script run `pmg setup install --system`. When another account controls `%ProgramData%\safedep`,
 the install moves that folder, with all that is in it, to
-`%ProgramData%\safedep.untrusted-<UTC time>`, and says so. Then it creates a new
+`%ProgramData%\safedep.untrusted-<UTC time>-<random>`, and says so. Then it creates a new
 `%ProgramData%\safedep`. Administrators own the new folder, SYSTEM and Administrators have full
 control, users have read access, and the folder does not inherit entries. PMG does not use the moved
 folder. If an administrator put files there, such as `cloud.yml` or `endpoint-id`, check each file

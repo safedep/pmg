@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/safedep/pmg/config"
-	"github.com/safedep/pmg/internal/platform/platformtest"
 	"github.com/safedep/pmg/proxy"
 	"github.com/safedep/pmg/proxy/netpolicy"
 	"github.com/safedep/pmg/sandbox/executor"
@@ -149,13 +148,11 @@ func lockedProfilePolicy(t *testing.T) Option {
 	}
 
 	t.Setenv("PMG_CONFIG_DIR", userDir)
-	platformtest.TrustCurrentUser(t)
+	t.Cleanup(config.TrustManagedConfigForTest(func(string) error { return nil }))
 	restore := config.SetManagedConfigDirForTest(managedDir)
 	defer restore()
 	cfg := config.Get()
-	if !cfg.IsManaged() {
-		t.Skip("a managed config the runtime trusts needs an elevated process to create")
-	}
+	require.True(t, cfg.IsManaged())
 	require.True(t, cfg.IsLocked())
 
 	profile, err := executor.LoadManagedProfile(cfg, cfg.Config.Proxy.Server.Profile)

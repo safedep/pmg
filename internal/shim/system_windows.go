@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/safedep/dry/systemtrust"
 	"github.com/safedep/dry/usefulerror"
 
 	"github.com/safedep/pmg/config"
@@ -123,25 +124,16 @@ func (l systemLayout) validate() error {
 	return nil
 }
 
-// validateConfig is the doctor row for the managed config: both ProgramData
-// directories and the file must exist and carry the PMG descriptor. The
-// runtime asks less of the file, administrative control, so an MDM that
-// copied it into place still governs. Doctor asks for the descriptor the
-// install writes and names the drift.
+// validateConfig is the doctor row for the managed config. The file must
+// exist and pass the check that the runtime applies before it obeys the file.
 func (l systemLayout) validateConfig() error {
 	if l.ConfigFile == "" {
 		return nil
 	}
-	dir := filepath.Dir(l.ConfigFile)
-	for _, p := range []string{filepath.Dir(dir), dir} {
-		if err := platform.RequireProtected(p); err != nil {
-			return err
-		}
-	}
 	if _, err := os.Lstat(l.ConfigFile); err != nil {
 		return fmt.Errorf("the managed config %s is missing: %w", l.ConfigFile, err)
 	}
-	return platform.RequireTrustedSystemFile(l.ConfigFile)
+	return systemtrust.RequireManagedFile(l.ConfigFile)
 }
 
 // installPath puts the shim directory first on the machine PATH, and the
