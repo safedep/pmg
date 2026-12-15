@@ -39,7 +39,7 @@ func assertOneDecision(t *testing.T, h *Harness, host, rule string, allowed, enf
 // deny_ip_literals denies a destination that is an address and not a name,
 // at every entry point, unless a rule names that exact address.
 func TestProxyFlow_NetworkPolicyDenyIPLiterals(t *testing.T) {
-	unnamed := &StaticOriginalDestination{Addr: netip.MustParseAddrPort("10.0.0.5:443")}
+	unnamed := NewStaticOriginalDestination(netip.MustParseAddrPort("10.0.0.5:443"))
 
 	RunCases(t, []TestCase{
 		{
