@@ -10,7 +10,7 @@ exec pmg config set --system paranoid false
 chmod 0666 /etc/safedep/pmg/config.yml
 
 ! exec pmg config set --system paranoid true
-stderr 'PMG does not use the managed config /etc/safedep/pmg/config\.yml, because an account other than the system account can change it'
+stderr 'Error: systemtrust: the path is not safe from other accounts: /etc/safedep/pmg/config\.yml'
 grep '^paranoid: false$' /etc/safedep/pmg/config.yml
 
 chmod 0644 /etc/safedep/pmg/config.yml
