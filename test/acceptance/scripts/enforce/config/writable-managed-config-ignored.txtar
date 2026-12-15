@@ -19,7 +19,7 @@ stderr 'The managed config /etc/safedep/pmg/config\.yml does not apply, because 
 
 exec pmg setup info
 stdout 'Config Source +: user'
-stdout 'Managed Config +: The managed config /etc/safedep/pmg/config\.yml does not apply'
+stdout 'Config Warning +: The managed config /etc/safedep/pmg/config\.yml does not apply'
 
 ! exec pmg setup doctor
 stdout 'FAIL +Managed config +Managed config ignored'

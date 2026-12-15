@@ -175,7 +175,7 @@ func TestExtractLandlockViolations(t *testing.T) {
 				Target:    "203.0.113.9:443",
 				Process:   "node",
 				RawLog:    `{"type":"network_deny"}`,
-				RuleLabel: "direct network access blocked by network_via_proxy_only (203.0.113.9:443) — traffic must flow through the PMG proxy (a tool may have ignored HTTP_PROXY/HTTPS_PROXY)",
+				RuleLabel: "direct network access blocked by network_via_proxy_only (203.0.113.9:443). Traffic must go through the PMG proxy. A tool may have ignored HTTP_PROXY or HTTPS_PROXY",
 			}},
 		},
 		{
@@ -196,7 +196,7 @@ func TestExtractLandlockViolations(t *testing.T) {
 				Target:    "8.8.8.8:53",
 				Process:   "node",
 				RawLog:    "{}",
-				RuleLabel: "direct network access blocked by network_via_proxy_only (8.8.8.8:53) — traffic must flow through the PMG proxy (a tool may have ignored HTTP_PROXY/HTTPS_PROXY)",
+				RuleLabel: "direct network access blocked by network_via_proxy_only (8.8.8.8:53). Traffic must go through the PMG proxy. A tool may have ignored HTTP_PROXY or HTTPS_PROXY",
 				Hits:      2,
 			}},
 		},

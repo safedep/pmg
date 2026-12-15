@@ -11,6 +11,7 @@ import (
 	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	"github.com/google/uuid"
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/environment"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/platform"
@@ -19,13 +20,12 @@ import (
 type cloudSink struct {
 	emitter      *endpointsync.EventEmitterClient
 	invocationID string
-	ciResolver   CloudSinkCIResolver
-	kubernetes   *cloudSinkKubernetesContext
+	env          *environment.Environment
 	command      string
 	workingDir   string
 }
 
-func newCloudSink(cfg *config.RuntimeConfig, ciResolver CloudSinkCIResolver) (*cloudSink, error) {
+func newCloudSink(cfg *config.RuntimeConfig, env *environment.Environment) (*cloudSink, error) {
 	emitter, err := endpointsync.NewEventEmitterClient("pmg", pmgToolVersion(),
 		cloudSyncOptions(cfg.CloudSyncDBPath())...)
 	if err != nil {
@@ -51,8 +51,7 @@ func newCloudSink(cfg *config.RuntimeConfig, ciResolver CloudSinkCIResolver) (*c
 	return &cloudSink{
 		emitter:      emitter,
 		invocationID: invocationID.String(),
-		ciResolver:   ciResolver,
-		kubernetes:   newCloudSinkKubernetesContext(),
+		env:          env,
 		workingDir:   wd,
 	}, nil
 }
@@ -99,39 +98,13 @@ func (s *cloudSink) Handle(ctx context.Context, event AuditEvent) error {
 }
 
 func (s *cloudSink) buildInvocationContext() *controltowerv1.EndpointInvocationContext {
-	ctx := &controltowerv1.EndpointInvocationContext{}
+	ctx := endpointsync.InvocationContext(s.env)
 	ctx.SetCommand(s.command)
 	ctx.SetWorkingDirectory(s.workingDir)
 
 	if u := invokingUser(); u != nil {
 		ctx.SetUsername(u.Username)
 		ctx.SetUsernameUid(u.Uid)
-	}
-
-	if s.ciResolver != nil {
-		ci := &controltowerv1.EndpointCIContext{}
-		ci.SetProvider(s.ciResolver.Provider())
-		ci.SetRunId(s.ciResolver.RunId())
-		ci.SetRepository(s.ciResolver.Repository())
-		ci.SetBranch(s.ciResolver.Branch())
-		ci.SetCommitSha(s.ciResolver.CommitSha())
-		ci.SetActor(s.ciResolver.Actor())
-		ci.SetPrNumber(s.ciResolver.PrNumber())
-		if metadata := s.ciResolver.Metadata(); len(metadata) > 0 {
-			ci.SetMetadata(metadata)
-		}
-		ctx.SetCi(ci)
-	}
-
-	if s.kubernetes != nil {
-		k := &controltowerv1.EndpointKubernetesContext{}
-		k.SetCluster(s.kubernetes.Cluster)
-		k.SetNamespace(s.kubernetes.Namespace)
-		k.SetWorkloadName(s.kubernetes.WorkloadName)
-		k.SetWorkloadKind(mapKubernetesWorkloadKind(s.kubernetes.WorkloadKind))
-		k.SetPodName(s.kubernetes.PodName)
-		k.SetPodUid(s.kubernetes.PodUID)
-		ctx.SetKubernetes(k)
 	}
 
 	return ctx

@@ -316,7 +316,7 @@ dependency_cooldown:
   days: 2
 
   # Per-control skip list of packages exempt from the cooldown window.
-  # Packages here are STILL malware-scanned — only the cooldown wait is waived.
+  # PMG still scans these packages for malware. Only the cooldown wait is waived.
   # Use it for first-party / internal packages that must be installed immediately
   # on release (e.g. to sanity-test a freshly published version).
   #
@@ -361,8 +361,10 @@ analysis_cache:
 # SAFEDEP_TENANT_ID environment variables. A keychain login wins over them.
 cloud:
   enabled: false
-  # Endpoint ID is not required. By default, it falls back to the machine's hostname.
-  # Set it only if you want to explicitly override the identifier for this endpoint.
+  # Endpoint ID names this machine in SafeDep Cloud. When it is empty, PMG takes
+  # SAFEDEP_ENDPOINT_ID, then cloud.endpoint_id of the SafeDep user cloud file, then
+  # the CI job or the Kubernetes Pod, then the machine ID. Set it on a host with no
+  # machine ID, such as a container. See docs/config.md.
   endpoint_id: ""
 
   # Auto sync drains the local cloud-sync WAL to SafeDep Cloud opportunistically

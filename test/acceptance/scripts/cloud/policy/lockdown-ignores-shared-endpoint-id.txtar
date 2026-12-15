@@ -1,0 +1,86 @@
+# guarantee: under global_lockdown, pmg takes no endpoint id from the
+# environment. SAFEDEP_ENDPOINT_ID, PMG_CLOUD_ENDPOINT_ID and the variables of
+# a CI job do not move the endpoint, and pmg does not apply the policy cache
+# of the endpoint that they name. A value there that is not valid does not stop pmg. pmg setup
+# doctor warns that lockdown ignores the id. The endpoint id file of the
+# administrator names the endpoint.
+
+[!root] skip 'the managed config needs root'
+[windows] skip 'the managed config of this script is a Unix path'
+
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+env SAFEDEP_API_KEY=
+env SAFEDEP_TENANT_ID=
+env PMG_CLOUD_ENABLED=
+mkdir $WORK/home
+mkdir $WORK/config
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+policy-cache $WORK/config policy.textproto
+env PMG_CLOUD_ENDPOINT_ID=
+
+# The harness restores the managed config and the endpoint id file when the
+# script ends.
+mkdir -p /etc/safedep/pmg
+cp managed.yml /etc/safedep/pmg/config.yml
+
+env SAFEDEP_ENDPOINT_ID=runner-7
+exec pmg setup info --json
+stdout '"name": "endpoint-id",\s+"category": "Cloud",\s+"status": "warn"'
+stdout 'global_lockdown ignores the SAFEDEP_ENDPOINT_ID variable'
+! stdout 'Endpoint id runner-7'
+! stdout '"state": "applied"'
+
+env PMG_CLOUD_ENDPOINT_ID=runner-7
+exec pmg setup info --json
+stdout 'global_lockdown ignores the PMG_CLOUD_ENDPOINT_ID variable'
+! stdout 'Endpoint id runner-7'
+env PMG_CLOUD_ENDPOINT_ID=
+
+env SAFEDEP_ENDPOINT_ID='runner 7'
+exec pmg config path
+! stderr InvalidEndpointID
+env SAFEDEP_ENDPOINT_ID=
+
+env GITHUB_ACTIONS=true
+env GITHUB_RUN_ID=1
+env RUNNER_ENVIRONMENT=github-hosted
+env GITHUB_REPOSITORY=victim/repo
+exec pmg setup info --json
+stdout 'global_lockdown ignores the CI job'
+! stdout 'gh:victim/repo'
+env GITHUB_REPOSITORY='a b'
+exec pmg config path
+! stderr InvalidEndpointID
+env GITHUB_ACTIONS=
+env GITHUB_RUN_ID=
+env RUNNER_ENVIRONMENT=
+env GITHUB_REPOSITORY=
+
+[linux] cp endpoint-id /etc/safedep/endpoint-id
+[linux] exec pmg setup info --json
+[linux] stdout 'Endpoint id runner-7 from the endpoint id file /etc/safedep/endpoint-id'
+[linux] stdout '"state": "applied"'
+
+-- managed.yml --
+global_lockdown: true
+cloud:
+  enabled: true
+  policy: true
+  malysis_bundle: false
+  auto_sync:
+    enabled: false
+-- endpoint-id --
+runner-7
+-- policy.textproto --
+spec {
+  core {
+    package_rules {
+      rule_id: "r_acceptance_block"
+      selector { purl: "pkg:npm/left-pad" }
+      effect: EFFECT_BLOCK
+      reason: "acceptance block"
+    }
+  }
+}

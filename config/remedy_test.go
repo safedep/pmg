@@ -121,7 +121,7 @@ func TestCurrentUserHomeDirRejectsEmptyPasswdHome(t *testing.T) {
 func TestManagedConfigLoadRemedies(t *testing.T) {
 	path := "/etc/safedep/pmg/config.yml"
 
-	invalid, ok := usefulerror.AsUsefulError(invalidManagedConfigError(path, assert.AnError))
+	invalid, ok := usefulerror.AsUsefulError(invalidConfigFileError("the managed config", path, assert.AnError))
 	require.True(t, ok)
 	assert.Contains(t, invalid.Help(), "Fix the YAML")
 	assert.Contains(t, invalid.Help(), "PMG_* environment variable")

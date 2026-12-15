@@ -15,6 +15,7 @@ import (
 	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	servicev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/environment"
 	"github.com/safedep/pmg/internal/runerror"
 	"github.com/safedep/pmg/sandbox"
 	"github.com/stretchr/testify/assert"
@@ -550,16 +551,26 @@ func TestFailedChildQueuesSessionErrorBeforeExit(t *testing.T) {
 	assert.Equal(t, uint32(42), info.GetExitCode())
 }
 
-func TestCloudSinkSetsKubernetesContextOnEveryEvent(t *testing.T) {
+// SafeDep Cloud links the events of one CI run or one Pod across tools by
+// these fields, so every event must carry them.
+func TestCloudSinkSetsHostContextOnEveryEvent(t *testing.T) {
 	sink, walPath := newTestCloudSink(t)
-	sink.kubernetes = &cloudSinkKubernetesContext{
-		Cluster:      "prod-eu",
-		Namespace:    "payments",
-		WorkloadName: "checkout",
-		WorkloadKind: "Deployment",
-		PodName:      "checkout-75d84f5bdf-abc12",
-		PodUID:       "pod-uid-123",
-	}
+	sink.env = environment.New(
+		environment.CI{
+			Provider:   environment.CIProviderGitHubActions,
+			Hosted:     true,
+			RunID:      "12345",
+			Repository: "safedep/pmg",
+		},
+		environment.Kubernetes{
+			Cluster:      "prod-eu",
+			Namespace:    "payments",
+			WorkloadName: "checkout",
+			WorkloadKind: "Deployment",
+			PodName:      "checkout-75d84f5bdf-abc12",
+			PodUID:       "pod-uid-123",
+		},
+	)
 
 	ctx := context.Background()
 
@@ -596,6 +607,12 @@ func TestCloudSinkSetsKubernetesContextOnEveryEvent(t *testing.T) {
 	require.Equal(t, 2, len(events))
 
 	for _, event := range events {
+		ci := event.GetInvocationContext().GetCi()
+		require.NotNil(t, ci, "event %s has no CI context", event.GetPmgEvent().GetEventType())
+		assert.Equal(t, controltowerv1.EndpointCIProvider_ENDPOINT_CI_PROVIDER_GITHUB_ACTIONS, ci.GetProvider())
+		assert.Equal(t, "12345", ci.GetRunId())
+		assert.Equal(t, "safedep/pmg", ci.GetRepository())
+
 		k8s := event.GetInvocationContext().GetKubernetes()
 		require.NotNil(t, k8s, "event %s has no Kubernetes context", event.GetPmgEvent().GetEventType())
 		assert.Equal(t, "prod-eu", k8s.GetCluster())

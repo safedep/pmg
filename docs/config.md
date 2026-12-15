@@ -12,6 +12,25 @@ To see the configuration file path and activated configuration, run:
 pmg setup info
 ```
 
+To read only local state, for example for a status screen, add `--local`:
+
+```bash
+pmg setup info --json --local
+```
+
+With `--local`, PMG reads no keychain, makes no network call for the report and starts no
+background cloud sync. The JSON output keeps its shape:
+
+- The `cloud-credentials` check does not run. It has the status `off`, and its message starts with
+  `Not checked with --local`. `cloud.credentials` is `not checked with --local`.
+- On macOS the trust store of the CA is in the keychain, so the `ca-cert` check does not run.
+  `layers.ca.scope` is `unknown`.
+- A check that does not run has no effect on `health`.
+- PMG loads the cloud policy cache without the tenant check, because the tenant comes from the
+  keychain.
+
+`--local` does not stop telemetry. To stop it, set `PMG_DISABLE_TELEMETRY=true`.
+
 To edit configuration file:
 
 ```bash
@@ -40,8 +59,10 @@ pmg config set cloud.enabled true
 See [config template](../config/config.template.yml) for the configuration schema.
 PMG ignores unknown keys without a warning. Check spelling and nesting after every edit.
 A YAML syntax error or a value that PMG cannot decode can discard the whole file.
-PMG then uses a compiled-in fallback and shows no warning.
+PMG then uses a compiled-in fallback. Each command prints a warning that names the file, and
+`pmg setup doctor` fails the config file check.
 This can disable configured sandbox or paranoid protection.
+`pmg config set` refuses a value that stops the file from loading, such as `abc` for a duration.
 The fallback is not the config template.
 It trusts no package and has no sandbox policies.
 It also ignores most `PMG_*` overrides.
@@ -102,13 +123,14 @@ policy in the background at most every 5 minutes. Set `cloud.policy: false` to s
 - PMG fetches the policy in the background after a command, at most every 5 minutes, also when
   `cloud.auto_sync.enabled` is false. `pmg cloud sync` fetches it at once.
 - A new machine has no policy cache, so its first command applies only the PMG config.
-- `pmg cloud sync --require-policy` fetches the policy when no policy applies, and when the 5
-  minutes since the last fetch have passed. It waits up to 5 seconds for the sync lock, then
-  fetches for up to `--timeout`, which defaults to 10 seconds. The command fails when no policy
-  applies after the fetch. When the fetch fails and the last policy applies, it prints a warning.
-  When your SafeDep plan does not include the cloud policy, it prints a warning and does not fail.
-  Set `cloud.policy: false` to turn off that warning. With `cloud.enabled` or `cloud.policy` off,
-  the command does nothing and does not fail.
+- `pmg cloud sync --require-policy` requires a current cloud policy. It fetches the policy when no
+  policy applies, and when the 5 minutes since the last fetch have passed. It waits up to 5 seconds
+  for the sync lock, then fetches for up to `--timeout`, which defaults to 10 seconds. The command
+  fails in these cases:
+  - `cloud.enabled` or `cloud.policy` is off.
+  - The fetch fails. This includes a fetch that fails while the last policy still applies.
+  - Your SafeDep plan does not include the cloud policy.
+  - No policy applies after the fetch.
 - Run `pmg cloud sync --require-policy` as the first step of a CI job, so the first install of the
   job applies the policy and the job stops when no policy applies. The GitHub Action runs it for
   you. `pmg proxy start` does not need a policy to start. The daemon fetches the policy in the
@@ -136,6 +158,50 @@ policy in the background at most every 5 minutes. Set `cloud.policy: false` to s
 
 `pmg setup doctor` and `pmg setup info --json` show the applied revision and the age of the cache.
 
+### Where PMG finds the API key
+
+PMG reads the SafeDep Cloud credentials in this order. The first source that has them wins.
+
+1. The file that `PMG_CLOUD_CREDENTIAL_FILE` names. The GitHub Action sets it.
+2. `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID`. Set both or neither.
+3. The login of the keychain profile that `SAFEDEP_PROFILE` names, or `default`.
+
+`pmg cloud login` saves the key, and the SafeDep CLI and the other SafeDep tools read it from the
+same place. The SafeDep user cloud file tells where the key is:
+
+| OS      | User cloud file                                                             |
+| ------- | --------------------------------------------------------------------------- |
+| Linux   | `$XDG_CONFIG_HOME/safedep/cloud.yml`, default `~/.config/safedep/cloud.yml` |
+| macOS   | `~/Library/Application Support/safedep/cloud.yml`                           |
+| Windows | `%APPDATA%\safedep\cloud.yml`                                               |
+
+- With `cloud.key_storage: keychain`, or with no file, the key is in the OS keychain. PMG does not
+  read the plaintext key file.
+- With `cloud.key_storage: file`, the key is in the plaintext key file of the SafeDep CLI. Use it on
+  a machine with no OS keychain. PMG does not open the OS keychain.
+- When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
+  the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
+  file. An install uses the community malware analysis. With `cloud.enabled: true`, it prints a
+  warning.
+
+`pmg cloud login` says where it saved the key. `pmg setup info` and `pmg setup doctor` name the
+keychain or the key file as the source. `pmg cloud login` warns when `SAFEDEP_API_KEY` or
+`SAFEDEP_TENANT_ID` is set, because PMG reads the environment before the login.
+`pmg cloud logout` clears the login of the keychain profile from the OS keychain and from the
+plaintext key file, whatever `cloud.key_storage` says. A key saved before a change of
+`cloud.key_storage` does not stay on disk.
+
+When only one of `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` is set, PMG does not read the login.
+Commands that need the key fail with the error code `IncompleteCloudCredentials` and name the fix.
+An install uses the community malware analysis. With `cloud.enabled: true`, it prints a warning.
+
+With `cloud.enabled: true` and no credentials, an install uses the community malware analysis and
+prints one warning for each run.
+
+`SAFEDEP_TENANT_ID` with no `SAFEDEP_API_KEY` is an error of this kind. PMG does not exchange the
+workload identity of a CI job by itself. In GitHub Actions, use the
+[GitHub Action](github-action.md), which exchanges it once for the job.
+
 ### API key expiry
 
 The keychain records the expiry of an API key that was saved with it. `pmg cloud login` saves a
@@ -157,6 +223,53 @@ decides if it accepts the key.
 To replace the key, run `pmg cloud login` with a new API key. When SafeDep Cloud rejects a key,
 `pmg cloud sync` names the fix for the source of the key: the keychain, `SAFEDEP_API_KEY` and
 `SAFEDEP_TENANT_ID`, or the file that `PMG_CLOUD_CREDENTIAL_FILE` names.
+
+## SafeDep Threat Intel bundle
+
+The bundle is a local copy of the packages that SafeDep verified as malware. PMG blocks a package
+in the bundle without a call to SafeDep Cloud, so the block also works when SafeDep Cloud is down.
+
+```bash
+pmg config set cloud.malysis_bundle true
+pmg cloud sync
+```
+
+`cloud.malysis_bundle` defaults to `false`. `PMG_CLOUD_MALYSIS_BUNDLE` sets it for one process.
+
+- A bundle hit blocks the package as verified malware. A miss continues to the malware analysis
+  as before. The bundle never allows a package.
+- A block entry of the policy wins over the bundle. `PMG_INSECURE_INSTALLATION` and
+  `trusted_packages` allow the package before PMG reads the bundle.
+- A download needs `cloud.enabled: true` and a SafeDep plan that includes the bundle. Without the
+  plan, `pmg cloud sync` prints a warning and does not fail. PMG reads a bundle that is on disk
+  also when `cloud.enabled` is `false`.
+- A new machine has no bundle until its first download. Run `pmg cloud sync` after you turn the
+  bundle on.
+- PMG checks the SHA-256 that SafeDep Cloud sends for each download. PMG refuses a bundle revision
+  below the one it holds. When a download fails, PMG keeps the old bundle and it continues to block.
+- PMG does not expire a bundle. An old bundle continues to block the packages that it holds.
+
+### Refresh
+
+- PMG refreshes the bundle in the background after a command, when the refresh is due.
+  `cloud.malysis_bundle_refresh_interval` sets the interval. It defaults to `1h`, and the minimum
+  is `15m`. After a failed refresh, PMG tries again after 5 minutes.
+- A command reads the bundle when it starts. A new bundle applies from the next command. The
+  daemon of `pmg proxy start` loads a new bundle while it runs.
+- `pmg cloud sync` downloads the bundle at once. `pmg cloud sync --require-malysis-bundle` uses the
+  bundle on the machine when the last refresh succeeded within the interval. Otherwise it downloads
+  the bundle. The command fails if bundle sync is disabled or the required refresh fails.
+  The GitHub Action runs it before the first install when its `malysis-bundle` input is `true`.
+
+PMG records the result of the last refresh in `malysis-bundle.lastrun`: `ok`, `failed` or
+`unavailable`. `unavailable` means that SafeDep Cloud did not serve a bundle, because the plan does
+not include it or the PMG version is too old. `pmg setup doctor` shows the revision of the bundle.
+It warns when the last refresh failed, when SafeDep Cloud did not serve a bundle, and when the
+bundle is more than 7 days old.
+
+If PMG holds a revision above the revision of SafeDep Cloud, for example after you copy a state
+directory from another machine, PMG refuses each download. `pmg cloud sync` then names the two
+revisions. Delete the `malysis-bundle` directory, then run `pmg cloud sync`.
 
 ## Environment Variables
 
@@ -187,6 +300,7 @@ A decode failure can trigger the whole-file fallback described above.
 | `sandbox.enabled`             | `PMG_SANDBOX_ENABLED`             |
 | `dependency_cooldown.enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` |
 | `cloud.enabled`               | `PMG_CLOUD_ENABLED`               |
+| `cloud.malysis_bundle`        | `PMG_CLOUD_MALYSIS_BUNDLE`        |
 | `disable_update_check`        | `PMG_DISABLE_UPDATE_CHECK`        |
 
 A variable for a list key replaces the whole list. The `--enforce-*` flags of `pmg proxy start`
@@ -276,6 +390,7 @@ By default, these files are in the config directory and in the cache directory.
 | Event logs (`logs/`) | The config directory, or local data on Windows | `$PMG_STATE_DIR/logs` |
 | Cloud sync queue, lock and timestamps (`cloud-sync.*`, `cloud-checkin.lastrun`) | The config directory | `$PMG_STATE_DIR` |
 | Cloud policy cache (`cloud-policy/`, `cloud-policy.lastrun`) | The config directory | `$PMG_STATE_DIR` |
+| SafeDep Threat Intel bundle (`malysis-bundle/`, `malysis-bundle.lock`, `malysis-bundle.lastrun`) | The config directory | `$PMG_STATE_DIR` |
 | Proxy state file and daemon log (`proxy-state.json`, `proxy.log`) | The cache directory | `$PMG_STATE_DIR` |
 
 When `PMG_STATE_DIR` is not set, every file stays in its default location.
@@ -377,6 +492,9 @@ When lockdown is on:
 - **Configuration environment overrides do not apply.** This includes `PMG_INSECURE_INSTALLATION`,
   which otherwise bypasses malware blocking. `PMG_SANDBOX_DRIVER` and `PMG_DISABLE_TELEMETRY`
   still apply.
+- **PMG takes no endpoint ID from the environment.** `SAFEDEP_ENDPOINT_ID`, `PMG_CLOUD_ENDPOINT_ID`
+  and the CI and Kubernetes variables do not apply, so the user cannot move the endpoint. See
+  [Endpoint identity](#endpoint-identity).
 - **Project overlays do not apply.** PMG ignores saved overlays and refuses `pmg sandbox allow`.
 - **A sandbox profile resolves from managed locations only.** `sandbox.policies.<pm>.profile` and a parent a profile inherits resolve to a built-in profile, a template of the global config, an absolute path, or a path next to the global config file. PMG does not read the user profile directory, the user preset directory or the working directory, because the user writes them.
 
@@ -416,6 +534,11 @@ See [System Install](system-install.md) for system shims, PATH, permissions, and
 
 PMG groups its cloud events under an endpoint identity. By default PMG uses the machine identity. Set an explicit identity with `cloud.endpoint_id` (or `PMG_CLOUD_ENDPOINT_ID`). PMG also derives a stable identity in CI and Kubernetes.
 
+PMG, vet and the other SafeDep tools use the same rules, so the tools on one host report as one
+endpoint. To name the endpoint of every SafeDep tool at once, set `SAFEDEP_ENDPOINT_ID`, for example
+in the start script of a runner or a VDI pool. Under [lockdown](#lockdown), PMG ignores the
+variable. Write the ID to the endpoint ID file instead.
+
 A shared fleet baseline should normally leave `cloud.endpoint_id` empty.
 Set the same value on many hosts only when you want them to be one endpoint.
 To keep hosts separate, leave it empty or set a distinct value on each host.
@@ -423,9 +546,101 @@ To keep hosts separate, leave it empty or set a distinct value on each host.
 Precedence (highest to lowest):
 
 1. The configured `cloud.endpoint_id` or `PMG_CLOUD_ENDPOINT_ID`.
-2. A hosted CI identity.
-3. A Kubernetes identity.
-4. The machine identity.
+2. `SAFEDEP_ENDPOINT_ID`.
+3. `cloud.endpoint_id` in the SafeDep user cloud file, which the SafeDep CLI writes.
+4. A hosted CI identity.
+5. A Kubernetes identity.
+6. The machine identity.
+
+The user cloud file names the endpoint for every shell and scheduled job of the user, also with no
+`SAFEDEP_ENDPOINT_ID`. When PMG cannot read the file, or its `cloud.endpoint_id` is not valid, each
+PMG command that checks in stops with the error code `InvalidUserCloudFile`. The error names the
+file. A `cloud.key_storage` that is not valid does not stop it, because the endpoint ID does not
+need the key. PMG does not read the file when `PMG_CLOUD_ENDPOINT_ID` or `SAFEDEP_ENDPOINT_ID` is
+set.
+
+Under [lockdown](#lockdown), PMG takes no endpoint ID from the environment. The user sets the
+environment, so it must not move a locked endpoint to the policy of another endpoint. PMG ignores
+`PMG_CLOUD_ENDPOINT_ID`, `SAFEDEP_ENDPOINT_ID`, the user cloud file and the CI and Kubernetes
+identities. Precedence under
+lockdown (highest to lowest):
+
+1. `cloud.endpoint_id` in the global config.
+2. The endpoint ID file that the administrator writes:
+   - Linux: `/etc/safedep/endpoint-id`
+   - macOS: `/Library/Application Support/safedep/endpoint-id`
+   - Windows: `%ProgramData%\safedep\endpoint-id`
+3. The machine identity.
+
+The endpoint ID file holds one ID. PMG removes white space around it and a leading byte order
+mark. Give each machine of a pool whose machines share a cloned machine identity its own file.
+Otherwise the pool reports as one endpoint. PMG does not check an ignored variable, so a value that
+is not valid does not stop PMG.
+
+The administrator account must control the file. On Linux and macOS, root owns the file, its
+folder and each folder above it. No group or other account can write them, except a sticky folder
+above the folder of the file. PMG refuses a file that an account other than root can write, for example a
+root-owned file with mode `0664`. On Windows, Administrators or SYSTEM own the file, its folder and
+the folder above it. No other account can change or delete the file or its folder. The file and
+the two folders are not a link or a junction. On macOS, PMG does not read access control lists
+(ACLs). Do not give another account write access to the file or its folders through an ACL.
+
+Under lockdown with `cloud.enabled: true` and no `cloud.endpoint_id`, an endpoint ID file that is
+not valid, that PMG cannot read, or that another account can change stops each PMG command with the
+error code `InvalidEndpointID`.
+The `pmg setup` and `pmg config` commands still run. The commands that do not check in also run:
+`pmg version`, `pmg completion`, `pmg cloud login`, `pmg cloud logout`, `pmg proxy stop` and
+`pmg proxy status`. The Endpoint id
+check of `pmg setup doctor` shows the cause. It also warns when lockdown ignores an ID from the environment, and names the
+file.
+
+> [!WARNING]
+> On Windows, every user can create a folder or a file in `%ProgramData%`, and the PMG installers
+> do not restrict `%ProgramData%\safedep`. A standard user can then create
+> `%ProgramData%\safedep\endpoint-id`. PMG refuses that file, and the refusal stops PMG for every
+> account. Before you turn on lockdown on Windows, do one of these:
+>
+> - Set `cloud.endpoint_id` in the global config. PMG then does not read the endpoint ID file.
+> - Give `%ProgramData%\safedep` an ACL that only Administrators and SYSTEM control. For example,
+>   run this as an administrator:
+>
+>   ```powershell
+>   New-Item -ItemType Directory -Force "$env:ProgramData\safedep" | Out-Null
+>   icacls "$env:ProgramData\safedep" /setowner "*S-1-5-32-544"
+>   icacls "$env:ProgramData\safedep" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
+>   ```
+>
+>   Administrators then own the folder. Administrators and SYSTEM get full control, and users get
+>   read access. Then remove an `endpoint-id` file that an administrator did not write.
+
+An empty `SAFEDEP_ENDPOINT_ID` is the same as an unset one. PMG checks `SAFEDEP_ENDPOINT_ID` and
+the identity that PMG derives in CI or in Kubernetes. A valid ID has 1 to 200 characters and no
+white space, control character or format character. PMG does not check the configured
+`cloud.endpoint_id` or `PMG_CLOUD_ENDPOINT_ID`. PMG sends that value as written. With
+`cloud.enabled: true`, an ID that fails the check stops each PMG command with the error code
+`InvalidEndpointID`, before PMG checks in. The error names the variable and the rule. PMG does
+not fall back to the machine identity, because machines that share a cloned machine identity would
+then report as one endpoint. The `pmg setup` and `pmg config` commands still run, so you can set
+`cloud.endpoint_id` to repair the ID. The commands that do not check in also run: `pmg version`,
+`pmg completion`, `pmg cloud login`, `pmg cloud logout`, `pmg proxy stop` and `pmg proxy status`.
+The Endpoint id
+check of `pmg setup doctor` shows the cause.
+
+A host with no machine identity, such as a container with no `/etc/machine-id`, needs an endpoint
+ID. With `cloud.enabled: true` and no ID, each PMG command that checks in stops with the error code
+`InvalidEndpointID`. Set `SAFEDEP_ENDPOINT_ID` or `PMG_CLOUD_ENDPOINT_ID` to the name of the
+endpoint, or set `cloud.endpoint_id` in the SafeDep user cloud file. Under `global_lockdown`, the
+administrator sets `cloud.endpoint_id` in the managed config or writes the endpoint ID file.
+
+### Context of each event
+
+Each cloud event carries the context that PMG detects once for each command:
+
+- In CI: the provider, the run ID, the repository, the branch, the commit, the actor, the pull
+  request number and the other values of the provider, such as the workflow name.
+- In Kubernetes: the cluster, the namespace, the workload name and kind, the Pod name and the Pod UID.
+- In a command that Claude Code starts (`CLAUDECODE=1`): the agent name `claude-code` and the Claude
+  Code session ID from `CLAUDE_CODE_SESSION_ID`.
 
 ### GitHub Actions
 
@@ -434,19 +649,33 @@ This is the automatic hosted-CI provider currently supported.
 A self-hosted runner keeps machine identity, or gets Kubernetes workload identity in a Pod.
 Set an explicit ID for an ephemeral fleet that needs another stable grouping.
 
-The `safedep/pmg` action sets the same `gh:<owner>/<repo>` ID when its cloud credential inputs are set.
+With `api-key`, the `safedep/pmg` action sets the same `gh:<owner>/<repo>` ID.
 The action also sets this ID on a self-hosted runner.
+With OIDC, SafeDep Cloud sets the endpoint ID from the claims of the ID token.
+When the exchanged credential names an endpoint ID, the action exports it as `PMG_CLOUD_ENDPOINT_ID`.
+That ID wins over `SAFEDEP_ENDPOINT_ID`.
+When the job sets `SAFEDEP_ENDPOINT_ID`, the action sets no default.
+PMG then uses `SAFEDEP_ENDPOINT_ID`, unless `cloud.endpoint_id` in `config-file` or `PMG_CLOUD_ENDPOINT_ID` sets an ID.
 Its `endpoint-id` input overrides that default.
 That exported value overrides `cloud.endpoint_id` in `config-file` unless lockdown ignores overrides.
+Under lockdown, PMG ignores `SAFEDEP_ENDPOINT_ID`, the `endpoint-id` input and the `gh:<owner>/<repo>` ID.
+See [Endpoint identity](#endpoint-identity).
 Use the action input when configuring this identity.
 See [GitHub Action](github-action.md) to set the input or to keep the old ID after an upgrade.
 
 ### Kubernetes
 
-PMG derives a stable identity for each workload, so you do not set `cloud.endpoint_id` per workload. The identity has one of these forms:
+PMG derives a stable identity for each workload, so you do not set `cloud.endpoint_id` per workload.
+The identity contains the cluster name from `KUBE_CLUSTER_NAME` when it is set, the namespace and the workload name.
+It has one of these forms:
 
 - `k8s:<namespace>/<workload>`
 - `k8s:<cluster>/<namespace>/<workload>`
+
+A `/` in the cluster, the namespace or the workload name becomes `%2F`, and a `%` becomes `%25`.
+The identity does not contain the workload kind.
+A Deployment and a StatefulSet with the same workload name in one namespace get the same identity.
+To keep two such workloads separate, give each a different `KUBE_WORKLOAD_NAME`, or set an explicit ID on each.
 
 PMG detects Kubernetes from `KUBERNETES_SERVICE_HOST`, the service-account namespace file,
 or `KUBE_NAMESPACE` together with `KUBE_POD_NAME` or `KUBE_WORKLOAD_NAME`.
@@ -479,3 +708,14 @@ Set `KUBE_WORKLOAD_NAME` for a stable identity.
 Otherwise PMG derives it from `KUBE_POD_NAME`, or from the Pod hostname.
 If it cannot recognize a generated controller suffix, it uses the full Pod name
 and writes a diagnostic log warning. Normal output does not show that warning.
+
+PMG removes only a suffix that Kubernetes generates. Set `KUBE_WORKLOAD_KIND` to remove the suffix
+of that kind only:
+
+- `DaemonSet` removes the random suffix of five characters.
+- `StatefulSet` removes the ordinal.
+- `Pod` keeps the full Pod name.
+
+A StatefulSet whose name ends in a number or in a segment of 6 to 10 generated characters, such as
+`db-245678`, must set `KUBE_WORKLOAD_KIND` or `KUBE_WORKLOAD_NAME`. A DaemonSet whose name ends in
+such a segment, such as `scanner-2026`, must do the same.

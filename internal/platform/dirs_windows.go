@@ -77,5 +77,3 @@ func VenvPipPath(venvDir string) string {
 func pythonCommands() []PythonCommand {
 	return []PythonCommand{{Name: "py", Args: []string{"-3"}}, {Name: "python"}, {Name: "python3"}}
 }
-
-func extraSharedManagedFilePaths() []string { return nil }

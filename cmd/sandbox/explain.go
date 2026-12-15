@@ -137,7 +137,7 @@ func readLatestFromCache(factory cacheFactory) (*pmgsandbox.ViolationCacheRecord
 	if entry == nil {
 		return nil, newExplainFailError(
 			errcodes.NotFound,
-			"no violations cached yet — run a sandboxed command first",
+			"no violations cached yet. Run a sandboxed command first",
 			"Run a sandboxed package manager command first, then retry `pmg sandbox explain --last`.",
 		)
 	}
@@ -210,7 +210,7 @@ func recordFromListEnvelope(data []byte, factory cacheFactory) (*pmgsandbox.Viol
 	if len(entries) == 0 {
 		return nil, true, newExplainFailError(
 			errcodes.NotFound,
-			"the violation list is empty — run a sandboxed command first",
+			"the violation list is empty. Run a sandboxed command first",
 			explainUsageHelp(),
 		)
 	}

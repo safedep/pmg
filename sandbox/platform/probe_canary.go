@@ -236,7 +236,7 @@ func driverInstallFix(driver sandbox.DriverName) sandbox.ProbeFix {
 		}
 	case sandbox.DriverSeatbelt:
 		return sandbox.ProbeFix{
-			Description: "sandbox-exec ships with macOS — check SIP and PATH.",
+			Description: "sandbox-exec ships with macOS. Check SIP and PATH.",
 		}
 	}
 	return sandbox.ProbeFix{Description: "Install the " + string(driver) + " sandbox driver."}

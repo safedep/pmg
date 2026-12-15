@@ -178,7 +178,7 @@ func TestPolicyRuleBlockMessage(t *testing.T) {
 				RuleID: "r_9c1", Reason: "IR-2291 credential stealer", Cloud: true, Revision: 48, DefaultPolicyRevision: 12,
 			}),
 			expected: "pmg: blocked pkg:npm/evil@1.2.4 by the policy of your tenant\n" +
-				"     rule r_9c1 · policy revision 48 · default policy revision 12 · IR-2291 credential stealer\n" +
+				"     rule r_9c1, policy revision 48, default policy revision 12, IR-2291 credential stealer\n" +
 				"     To ask for an exception, send the rule id and the reason to your security admin.\n" +
 				"     They can run: safedep policy rule show r_9c1",
 		},
@@ -189,7 +189,7 @@ func TestPolicyRuleBlockMessage(t *testing.T) {
 			}),
 			advisory: "Contact #security-help",
 			expected: "pmg: blocked pkg:npm/evil@1.2.4 by blocked_packages in /etc/safedep/pmg/config.yml\n" +
-				"     rule local:3f9a1c0b2e7d · IR-2291 credential stealer\n" +
+				"     rule local:3f9a1c0b2e7d, IR-2291 credential stealer\n" +
 				"     The owner of that file can change the list\n\nContact #security-help",
 		},
 		{
@@ -198,7 +198,7 @@ func TestPolicyRuleBlockMessage(t *testing.T) {
 				RuleID: "r_\x1b[2J9c1", Reason: "evil\x1b[31m\r\nreason\a", Cloud: true, Revision: 48, DefaultPolicyRevision: 12,
 			}),
 			expected: "pmg: blocked pkg:npm/evil@1.2.4 by the policy of your tenant\n" +
-				"     rule r_[2J9c1 · policy revision 48 · default policy revision 12 · evil[31mreason\n" +
+				"     rule r_[2J9c1, policy revision 48, default policy revision 12, evil[31mreason\n" +
 				"     To ask for an exception, send the rule id and the reason to your security admin.\n" +
 				"     They can run: safedep policy rule show r_[2J9c1",
 		},
@@ -211,7 +211,7 @@ func TestPolicyRuleBlockMessage(t *testing.T) {
 				PolicyRule:     &proxy.PolicyRuleBlock{RuleID: "r_9c1", Cloud: true, Revision: 48, DefaultPolicyRevision: 12},
 			},
 			expected: "pmg: blocked pkg:npm/@types/ms@2.1.0 by the policy of your tenant\n" +
-				"     rule r_9c1 · policy revision 48 · default policy revision 12\n" +
+				"     rule r_9c1, policy revision 48, default policy revision 12\n" +
 				"     To ask for an exception, send the rule id and the reason to your security admin.\n" +
 				"     They can run: safedep policy rule show r_9c1",
 		},
@@ -250,55 +250,55 @@ func TestBlockedPackageLine(t *testing.T) {
 			name:     "a cloud rule names the rule and the revision",
 			reason:   proxy.BlockReasonPolicyRule,
 			blockCtx: npm("@types/ms", "2.1.0", &proxy.PolicyRuleBlock{RuleID: "r_caa0632yb5", Cloud: true, Revision: 125}),
-			expected: "pkg:npm/@types/ms@2.1.0 · rule r_caa0632yb5 · policy revision 125",
+			expected: "pkg:npm/@types/ms@2.1.0: rule r_caa0632yb5, policy revision 125",
 		},
 		{
 			name:     "a local rule names the file",
 			reason:   proxy.BlockReasonPolicyRule,
 			blockCtx: npm("ms", "2.1.2", &proxy.PolicyRuleBlock{RuleID: "local_1", File: "/etc/pmg/config.yml"}),
-			expected: "pkg:npm/ms@2.1.2 · blocked_packages in /etc/pmg/config.yml",
+			expected: "pkg:npm/ms@2.1.2: blocked_packages in /etc/pmg/config.yml",
 		},
 		{
 			name:     "malware",
 			reason:   proxy.BlockReasonMalware,
 			blockCtx: npm("safedep-test-pkg", "0.1.3", nil),
-			expected: "pkg:npm/safedep-test-pkg@0.1.3 · malware",
+			expected: "pkg:npm/safedep-test-pkg@0.1.3: malware",
 		},
 		{
 			name:     "a suspicious package that the daemon declined",
 			reason:   proxy.BlockReasonUserDeclined,
 			blockCtx: npm("odd", "1.0.0", nil),
-			expected: "pkg:npm/odd@1.0.0 · suspicious",
+			expected: "pkg:npm/odd@1.0.0: suspicious",
 		},
 		{
 			name:     "a suspicious package whose confirmation failed",
 			reason:   proxy.BlockReasonConfirmationFailed,
 			blockCtx: npm("odd", "1.0.0", nil),
-			expected: "pkg:npm/odd@1.0.0 · suspicious",
+			expected: "pkg:npm/odd@1.0.0: suspicious",
 		},
 		{
 			name:     "a package with no verdict",
 			reason:   proxy.BlockReasonNoVerdict,
 			blockCtx: npm("lodash", "4.17.20", nil),
-			expected: "pkg:npm/lodash@4.17.20 · no malware verdict",
+			expected: "pkg:npm/lodash@4.17.20: no malware verdict",
 		},
 		{
 			name:     "a cooldown block",
 			reason:   proxy.BlockReasonDependencyCooldown,
 			blockCtx: &proxy.BlockContext{Ecosystem: packagev1.Ecosystem_ECOSYSTEM_PYPI, PackageName: "young", PackageVersion: "1.0.0"},
-			expected: "pkg:pypi/young@1.0.0 · dependency cooldown",
+			expected: "pkg:pypi/young@1.0.0: dependency cooldown",
 		},
 		{
 			name:     "a context with no ecosystem",
 			reason:   proxy.BlockReasonDependencyCooldown,
 			blockCtx: &proxy.BlockContext{PackageName: "young", PackageVersion: "1.0.0"},
-			expected: "young@1.0.0 · dependency cooldown",
+			expected: "young@1.0.0: dependency cooldown",
 		},
 		{
 			name:     "a reason that this version does not know",
 			reason:   proxy.BlockReasonNone,
 			blockCtx: npm("ms", "2.1.2", nil),
-			expected: "pkg:npm/ms@2.1.2 · blocked",
+			expected: "pkg:npm/ms@2.1.2: blocked",
 		},
 	}
 

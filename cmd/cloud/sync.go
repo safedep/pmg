@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"syscall"
 	"time"
 
 	"github.com/safedep/dry/cloud"
@@ -40,10 +42,10 @@ func newSyncCommand() *cobra.Command {
 
 	cmd.Flags().DurationVar(&syncTimeout, "timeout", cloudsync.DefaultBundleTimeout, "Maximum time to spend on the sync")
 	cmd.Flags().BoolVar(&requirePolicy, "require-policy", false,
-		"Fetch only the cloud policy, and fail when no cloud policy applies. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
+		"Require a current cloud policy. Fetch only the cloud policy. Fail if policy sync is disabled or the fetch fails. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
 	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
-		"Fetch a missing or due Malysis (SafeDep Threat Intel) bundle when enabled. Fail if the client still has no readable file.")
+		"Require a readable Malysis (SafeDep Threat Intel) bundle. Fail if sync is disabled or a required refresh fails.")
 	return cmd
 }
 
@@ -65,20 +67,24 @@ func runSync(cmd *cobra.Command, args []string) error {
 			timeout = syncTimeout
 		}
 		st, key, err := cloudsync.RequirePolicy(ctx, cfg, timeout)
-		warnings, err := requirePolicyOutcome(err, key)
+		var applied uint64
+		if st.Applied != nil {
+			applied = st.Applied.Revision
+		}
+		warning, err := requirePolicyOutcome(err, key, applied)
 		if err != nil {
 			ui.ErrorExit(err)
 		}
-		for _, warning := range warnings {
+		if warning != "" {
 			ui.ShowWarning(warning)
 		}
 		if st.Applied != nil {
 			ui.Successf("Cloud policy revision %d applies", st.Applied.Revision)
 		}
 	}
-	if requireBundle && cfg.MalysisBundleSyncEnabled() {
+	if requireBundle {
 		state, fetchErr := cloudsync.RequireBundle(ctx, cfg, syncTimeout)
-		if err := reportBundle(state, fetchErr); err != nil {
+		if err := reportBundle(state, fetchErr, true); err != nil {
 			ui.ErrorExit(err)
 		}
 	}
@@ -114,7 +120,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	var bundleErr error
 	if res.BundleRan {
-		bundleErr = reportBundle(res.Bundle, res.BundleErr)
+		bundleErr = reportBundle(res.Bundle, res.BundleErr, false)
 	}
 	warning, err := syncOutcome(res, appliedPolicyRevision(cfg))
 	if runErr != nil {
@@ -135,8 +141,8 @@ func runSync(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func reportBundle(state malysisbundle.State, fetchErr error) error {
-	warning, err := bundleOutcome(state, fetchErr)
+func reportBundle(state malysisbundle.State, fetchErr error, required bool) error {
+	warning, err := bundleOutcome(state, fetchErr, required)
 	if warning != "" {
 		ui.ShowWarning(warning)
 	} else if err == nil {
@@ -145,43 +151,71 @@ func reportBundle(state malysisbundle.State, fetchErr error) error {
 	return err
 }
 
-func bundleOutcome(state malysisbundle.State, fetchErr error) (string, error) {
+func bundleOutcome(state malysisbundle.State, fetchErr error, required bool) (string, error) {
+	if errors.Is(fetchErr, cloudsync.ErrBundleSyncDisabled) {
+		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
+			WithHumanError("SafeDep Threat Intel bundle sync is disabled").
+			WithHelp("Enable cloud.enabled and cloud.malysis_bundle in the PMG config.")
+	}
 	if errors.Is(fetchErr, malysisbundle.ErrNotEntitled) {
+		if required {
+			return "", usefulerror.NewUsefulError().WithCode(usefulerror.ErrMissingEntitlements).Wrap(fetchErr).
+				WithHumanError("The tenant plan does not include the SafeDep Threat Intel bundle").
+				WithHelp("Use a tenant plan that includes the bundle.")
+		}
 		return "The tenant plan does not include the SafeDep Threat Intel bundle.", nil
 	}
 	if fetchErr == nil && state.Readable {
 		return "", nil
 	}
-	help := "Check your SafeDep Cloud credentials and connection, then run 'pmg cloud sync' again."
-	if errors.Is(fetchErr, audit.ErrSyncInProgress) {
-		help = "Wait for the other bundle sync to finish, then run 'pmg cloud sync' again."
-	}
 	if errors.Is(fetchErr, malysisbundle.ErrUpgradeRequired) {
 		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
 			WithHumanError("SafeDep Cloud no longer serves this bundle format").WithHelp("Upgrade PMG and run 'pmg cloud sync' again.")
 	}
-	if state.Readable {
+	help := bundleFailureHelp(fetchErr, config.Get().MalysisBundleDir())
+	if state.Readable && !required {
 		return fmt.Sprintf("SafeDep Threat Intel bundle refresh failed (%v). %s. %s", fetchErr, cloudsync.DescribeBundle(state), help), nil
 	}
+	human := "PMG has no readable SafeDep Threat Intel bundle"
+	if state.Readable {
+		human = "SafeDep Threat Intel bundle refresh failed"
+	}
+	if fetchErr != nil {
+		human = fmt.Sprintf("%s: %v", human, fetchErr)
+	}
 	return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
-		WithHumanError("PMG has no readable SafeDep Threat Intel bundle").WithHelp(help)
+		WithHumanError(human).WithHelp(help)
+}
+
+// bundleFailureHelp names the fix for the cause of a failed bundle sync. dir
+// is the bundle directory.
+func bundleFailureHelp(err error, dir string) string {
+	switch {
+	case errors.Is(err, audit.ErrSyncInProgress):
+		return "Wait for the other bundle sync to finish, then run 'pmg cloud sync' again."
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Sprintf("Give your user read and write access to %s and its parent directory, then run 'pmg cloud sync' again.", dir)
+	case errors.Is(err, syscall.ENOSPC):
+		return fmt.Sprintf("Free disk space for %s, then run 'pmg cloud sync' again.", dir)
+	case errors.Is(err, cloud.ErrIncompleteCredentials):
+		return cloudauth.IncompleteCredentialsError(err).Help() + ", then run 'pmg cloud sync' again."
+	case errors.Is(err, cloud.ErrMissingCredentials), isRejection(err):
+		return cloudauth.CredentialHelp(cloudauth.KeyOriginUnknown) + ", then run 'pmg cloud sync' again."
+	case errors.Is(err, cloud.ErrInvalidUserCloudFile):
+		return cloudauth.UserCloudFileHelp() + ", then run 'pmg cloud sync' again."
+	default:
+		return "Check your connection to SafeDep Cloud, then run 'pmg --debug cloud sync' to see each step."
+	}
 }
 
 // requirePolicyOutcome maps the result of cloudsync.RequirePolicy to the
-// warnings and the error of pmg cloud sync --require-policy.
-func requirePolicyOutcome(err error, key *cloudauth.KeyStatus) ([]string, error) {
-	var warnings []string
-	var policyWarning *cloudsync.PolicyWarning
-	switch {
-	case errors.As(err, &policyWarning):
-		warnings = append(warnings, policyWarningText(policyWarning, key))
-	case err != nil:
-		return nil, requirePolicyError(err, key)
+// warning and the error of pmg cloud sync --require-policy. applied is the
+// revision of the cloud policy that applies, or 0.
+func requirePolicyOutcome(err error, key *cloudauth.KeyStatus, applied uint64) (string, error) {
+	if err != nil {
+		return "", requirePolicyError(err, key, applied)
 	}
-	if expiry := keyExpiryWarning(key, err); expiry != "" {
-		warnings = append(warnings, expiry)
-	}
-	return warnings, nil
+	return keyExpiryWarning(key, nil), nil
 }
 
 // syncOutcome maps the result of a sync to its warning and its error. applied
@@ -232,37 +266,31 @@ func keyOrigin(key *cloudauth.KeyStatus) cloudauth.KeyOrigin {
 	return key.Origin
 }
 
-// policyWarningText is the warning of a failed policy fetch that does not
-// stop pmg cloud sync --require-policy.
-func policyWarningText(w *cloudsync.PolicyWarning, key *cloudauth.KeyStatus) string {
-	if w.Revision > 0 {
-		text := fmt.Sprintf("Cannot fetch the cloud policy (%v). The last policy still applies (revision %d).", w.Err, w.Revision)
-		switch {
-		case expiredKeyRejected(w.Err, key):
-			text += fmt.Sprintf(" The SafeDep Cloud API key expired on %s. %s.", key.ExpiryText(), cloudauth.CredentialHelp(key.Origin))
-		case isRejection(w.Err):
-			text += " " + cloudauth.CredentialHelp(keyOrigin(key)) + "."
-		}
-		return text
-	}
-	return "Your SafeDep plan does not include the cloud policy, so no cloud policy applies. " +
-		"Set 'cloud.policy: false' in the PMG config to turn off this warning."
-}
-
-// requirePolicyError maps the error of pmg cloud sync --require-policy, when
-// no cloud policy applies, to a user-facing error.
-func requirePolicyError(err error, key *cloudauth.KeyStatus) error {
+// requirePolicyError maps the error of pmg cloud sync --require-policy to a
+// user-facing error. applied is the revision of the cloud policy that
+// applies, or 0.
+func requirePolicyError(err error, key *cloudauth.KeyStatus, applied uint64) error {
 	switch {
-	case errors.Is(err, cloudsync.ErrPolicyRejected):
+	case errors.Is(err, cloudsync.ErrPolicySyncDisabled):
 		return usefulerror.NewUsefulError().
 			Wrap(err).
 			WithCode(errcodes.Lifecycle).
-			WithHumanError("No cloud policy applies. pmg did not accept the policy that it fetched").
+			WithHumanError("Cloud policy sync is disabled").
+			WithHelp("Enable cloud.enabled and cloud.policy in the PMG config")
+	case errors.Is(err, cloudsync.ErrPolicyRejected):
+		human := "No cloud policy applies. pmg did not accept the policy that it fetched"
+		if applied > 0 {
+			human = fmt.Sprintf("pmg did not accept the cloud policy that it fetched. The last policy still applies (revision %d)", applied)
+		}
+		return usefulerror.NewUsefulError().
+			Wrap(err).
+			WithCode(errcodes.Lifecycle).
+			WithHumanError(human).
 			WithHelp("Run 'pmg setup doctor' to see why the cloud policy does not apply")
 	case errors.Is(err, audit.ErrSyncInProgress), errors.Is(err, cloud.ErrMissingCredentials):
 		return syncFailureError(err, key)
 	default:
-		return policyFetchFailureError(err, 0, key)
+		return policyFetchFailureError(err, applied, key)
 	}
 }
 
@@ -297,8 +325,14 @@ func policyFetchFailureError(err error, applied uint64, key *cloudauth.KeyStatus
 		WithAdditionalHelp("Run 'pmg setup doctor' to see the policy that pmg applies")
 }
 
+// isCredentialCode reports whether the user must fix the login or the key
+// storage, so the error keeps its own text and help.
 func isCredentialCode(code string) bool {
-	return isRejectionCode(code) || code == usefulerror.ErrMissingEntitlements
+	switch code {
+	case usefulerror.ErrMissingEntitlements, errcodes.InvalidUserCloudFile, errcodes.IncompleteCloudCredentials:
+		return true
+	}
+	return isRejectionCode(code)
 }
 
 // isRejectionCode reports whether SafeDep Cloud rejected the credentials.
@@ -338,6 +372,12 @@ func syncFailureError(err error, key *cloudauth.KeyStatus) error {
 			WithCode(errcodes.Lifecycle).
 			WithHumanError("Another cloud sync is already in progress").
 			WithHelp("Wait for the in-progress sync to finish, then try again")
+	}
+
+	// One half of the credentials wraps cloud.ErrMissingCredentials too. A
+	// login does not fix it, so it keeps its own help.
+	if errors.Is(err, cloud.ErrIncompleteCredentials) {
+		return cloudauth.IncompleteCredentialsError(err)
 	}
 
 	if errors.Is(err, cloud.ErrMissingCredentials) {

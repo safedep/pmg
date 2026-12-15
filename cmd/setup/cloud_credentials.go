@@ -61,6 +61,19 @@ func credentialsErrorResult(origin cloudauth.KeyOrigin, err error) doctor.CheckR
 			Message: fmt.Sprintf("pmg cannot use the credential file that %s names (%v)", cloudauth.CredentialFileEnv, causeOf(err)),
 			Fix:     cloudauth.CredentialHelp(origin),
 		}
+	case errors.Is(err, cloud.ErrInvalidUserCloudFile):
+		return doctor.CheckResult{
+			Status:  doctor.StatusFail,
+			Message: fmt.Sprintf("pmg cannot read the key storage from the SafeDep user cloud file (%v)", err),
+			Fix:     cloudauth.UserCloudFileHelp(),
+		}
+	case errors.Is(err, cloud.ErrIncompleteCredentials):
+		usefulErr := cloudauth.IncompleteCredentialsError(err)
+		return doctor.CheckResult{
+			Status:  doctor.StatusFail,
+			Message: usefulErr.HumanError(),
+			Fix:     usefulErr.Help(),
+		}
 	case errors.Is(err, cloud.ErrMissingCredentials):
 		return doctor.CheckResult{
 			Status:  doctor.StatusWarn,
@@ -80,6 +93,8 @@ func originName(origin cloudauth.KeyOrigin) string {
 	switch origin {
 	case cloudauth.KeyOriginKeychain:
 		return "keychain"
+	case cloudauth.KeyOriginKeyFile:
+		return "key file"
 	case cloudauth.KeyOriginEnvironment:
 		return "environment"
 	case cloudauth.KeyOriginCredentialFile:

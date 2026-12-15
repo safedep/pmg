@@ -35,6 +35,14 @@ type TestCase struct {
 	// so a case can turn cloud.policy off again.
 	Policy *specv1.ResolvedPolicy
 
+	// BeforeLoad sets the environment or writes the files that the policy
+	// load reads. It runs before the runner loads the policy.
+	BeforeLoad func(t *testing.T)
+
+	// LoadLogin loads the policy with the tenant of the cloud login, as the
+	// root command does. Otherwise the runner reads no credentials.
+	LoadLogin bool
+
 	// StateDir sets PMG_STATE_DIR to a folder of the case, so the runner
 	// writes Policy into the state directory cache.
 	StateDir bool
@@ -105,6 +113,9 @@ func loadPolicy(t *testing.T, tc TestCase) cloudpolicy.Source {
 		platformtest.StubSudo(t, home)
 		sudoCache = filepath.Join(platform.HomeDirs(home).Config, "safedep", "pmg", "cloud-policy")
 	}
+	if tc.BeforeLoad != nil {
+		tc.BeforeLoad(t)
+	}
 	config.Reload()
 
 	applyConfig(t, func(rc *config.RuntimeConfig) {
@@ -129,7 +140,11 @@ func loadPolicy(t *testing.T, tc TestCase) cloudpolicy.Source {
 	}
 
 	rt := &cloudpolicy.Runtime{}
-	rt.LoadAtStartForTenant(cfg, "")
+	if tc.LoadLogin {
+		rt.LoadAtStart(cfg)
+	} else {
+		rt.LoadAtStartForTenant(cfg, "")
+	}
 	rt.Publish(cfg)
 	return rt
 }

@@ -45,6 +45,12 @@
   tier: P1
   guarantee: "pmg config set sets a key of the template when the config file does not have its section, and keeps the other values and comments of the file."
   labels: [config, offline]
+- id: setup/config/ignored-file-warns
+  title: "a per-user config file that does not load is reported"
+  category: setup
+  tier: P1
+  guarantee: "When the per-user config file does not load, pmg warns on every command and fails the doctor config row. pmg config set refuses a value that stops a good file from loading, and repairs a broken file."
+  labels: [config, offline]
 - id: cloud/analyzer/authenticated-query-blocks-malware
   title: "authenticated (cloud-mode) query blocks known malware"
   category: cloud
@@ -434,6 +440,24 @@
   tier: P2
   guarantee: "With cloud sync on, pmg setup doctor fails the Cloud credentials check when PMG_CLOUD_CREDENTIAL_FILE names a file that pmg cannot use, also when SAFEDEP_API_KEY is set, and names the fix. pmg setup info names the credential file, not the environment key."
   labels: [cloud, doctor, offline]
+- id: cloud/credentials/key-storage-file
+  title: "pmg finds the API key in the key file that the user cloud file names"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud.key_storage set to file in the SafeDep user cloud file, pmg cloud login saves the API key in the plaintext key file, and pmg finds the key there with no OS keychain. After a switch of cloud.key_storage to keychain, pmg cloud logout still removes the key from the plaintext key file."
+  labels: [cloud, credentials, offline]
+- id: cloud/credentials/invalid-user-cloud-file
+  title: "an invalid user cloud file is reported, not hidden"
+  category: cloud
+  tier: P1
+  guarantee: "When the SafeDep user cloud file names an unknown key storage, pmg cloud sync fails with the code InvalidUserCloudFile and names the file and the valid values. The bad key storage does not stop the endpoint ID, and pmg still reads cloud.endpoint_id from the file. pmg setup doctor fails the Cloud credentials check."
+  labels: [cloud, credentials, offline]
+- id: cloud/credentials/setup-info-local-starts-no-sync
+  title: "setup info --local reads no credentials and starts no background sync"
+  category: cloud
+  tier: P1
+  guarantee: "pmg setup info --local does not check the cloud credentials and does not start the background sync. Without --local, the same run checks the credentials and starts the sync."
+  labels: [cloud, doctor, offline]
 # The two rows below have no script. A script must write an API key with an
 # expiry to the OS keychain. The Linux runners have no keychain, and on macOS
 # the script would write to the login keychain of the user who runs it.
@@ -495,7 +519,7 @@
   title: "pmg cloud sync --require-policy fails when no cloud policy applies"
   category: cloud
   tier: P0
-  guarantee: "With cloud.policy on, no policy cache and an unreachable cloud, pmg cloud sync --require-policy exits with an error that names the cause."
+  guarantee: "With cloud.policy on, no policy cache and an unreachable cloud, pmg cloud sync --require-policy exits with an error that names the cause. With cloud.policy off, it exits with an error before a fetch."
   labels: [cloud, policy, offline]
 - id: cloud/policy/off-behaves-as-today
   title: "cloud.policy off ignores the policy cache"
@@ -509,6 +533,24 @@
   tier: P1
   guarantee: "A config file that pmg wrote from the template applies the cloud policy when cloud.enabled is true. With the cloud off, doctor does not warn about the cloud policy."
   labels: [cloud, policy, offline]
+- id: cloud/policy/invalid-endpoint-id
+  title: "an endpoint id that is not valid stops pmg"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud sync on and a SAFEDEP_ENDPOINT_ID that is not valid, pmg fails with the code InvalidEndpointID and names the variable and the rule. pmg setup doctor fails the Endpoint id check and the Cloud policy check. pmg proxy stop still runs. pmg version, pmg completion, pmg proxy status and pmg cloud logout still run, because they do not check in. pmg config set cloud.endpoint_id still runs and repairs the id."
+  labels: [cloud, policy, endpoint, offline]
+- id: cloud/policy/shared-endpoint-id
+  title: "SAFEDEP_ENDPOINT_ID names the endpoint of pmg"
+  category: cloud
+  tier: P1
+  guarantee: "With no PMG_CLOUD_ENDPOINT_ID, pmg names its endpoint SAFEDEP_ENDPOINT_ID and applies the policy cache of that endpoint. PMG_CLOUD_ENDPOINT_ID wins over SAFEDEP_ENDPOINT_ID."
+  labels: [cloud, policy, endpoint, offline]
+- id: cloud/policy/lockdown-ignores-shared-endpoint-id
+  title: "global_lockdown takes no endpoint id from the environment"
+  category: cloud
+  tier: P1
+  guarantee: "Under global_lockdown pmg ignores SAFEDEP_ENDPOINT_ID, PMG_CLOUD_ENDPOINT_ID and the variables of a CI job. They do not move the endpoint, the policy cache of the endpoint that they name does not apply, and a value that is not valid does not stop pmg. pmg setup doctor warns that lockdown ignores the id. The endpoint id file of the administrator names the endpoint."
+  labels: [cloud, policy, endpoint, managed, lockdown]
 - id: cloud/policy/doctor-shows-revision
   title: "doctor shows the applied policy revision"
   category: cloud
@@ -526,6 +568,12 @@
   category: cloud
   tier: P1
   guarantee: "When the API rejects the credentials, pmg falls back to community analysis instead of failing open."
+  labels: [cloud, fallback]
+- id: cloud/analyzer/no-credentials-warns-once
+  title: "cloud on with no credentials warns once"
+  category: cloud
+  tier: P1
+  guarantee: "With cloud.enabled and no SafeDep Cloud credentials, pmg installs with the community analysis and prints one warning on stderr for the run. With cloud.enabled false, pmg prints no warning."
   labels: [cloud, fallback]
 - id: cloud/analyzer/tenant-exclusion-honored
   title: "a tenant exclusion is honored on the authenticated path"
@@ -905,7 +953,7 @@
   title: "CI can require a readable Malysis bundle"
   category: cloud
   tier: P0
-  guarantee: "A cold runner with the bundle enabled fails its strict sync when it cannot reach the cloud."
+  guarantee: "Strict bundle sync fails when sync is disabled or a cold runner cannot reach the cloud."
   labels: [cloud, offline]
 - id: cloud/malysis-bundle/setup-info
   title: "Setup info shows the local Threat Intel bundle"
@@ -929,5 +977,5 @@
   title: "PMG honors the bundle refresh interval"
   category: cloud
   tier: P0
-  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes."
+  guarantee: "PMG checks for bundle updates after one hour by default and uses a minimum interval of 15 minutes. A failed required refresh returns an error even with a readable bundle."
   labels: [cloud, offline]

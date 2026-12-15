@@ -17,5 +17,3 @@ func homeDirs(home string) Dirs {
 }
 
 func systemConfigDir() string { return "/Library/Application Support/safedep/pmg" }
-
-func extraSharedManagedFilePaths() []string { return []string{"/etc/safedep/cloud.yml"} }

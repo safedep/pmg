@@ -892,6 +892,10 @@ func (s *seccompSupervisor) deny(id uint64) {
 	warnRespond("deny", id, respondDeny(s.notifyFd, id))
 }
 
+func (s *seccompSupervisor) failExists(id uint64) {
+	warnRespond("exists", id, respondErrno(s.notifyFd, id, unix.EEXIST))
+}
+
 func (s *seccompSupervisor) denyConnRefused(id uint64) {
 	warnRespond("network deny", id, respondDenyConnRefused(s.notifyFd, id))
 }

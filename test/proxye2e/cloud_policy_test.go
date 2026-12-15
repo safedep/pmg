@@ -6,8 +6,10 @@ import (
 	"time"
 
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/cloudauth/cloudauthtest"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	cpt "github.com/safedep/pmg/internal/cloudpolicy/cloudpolicytest"
 	"github.com/stretchr/testify/assert"
@@ -67,7 +69,7 @@ func TestCloudPolicy_BlockEntries(t *testing.T) {
 				assertRuleBlocked(t, h, res, "r_9c1", true)
 				body := res.Requests[len(res.Requests)-1].Body
 				assert.Contains(t, body, "pmg: blocked pkg:npm/evil@1.2.4 by the policy of your tenant")
-				assert.Contains(t, body, "rule r_9c1 · policy revision 48 · default policy revision 12 · IR-2291 credential stealer")
+				assert.Contains(t, body, "rule r_9c1, policy revision 48, default policy revision 12, IR-2291 credential stealer")
 			},
 		},
 		{
@@ -618,6 +620,56 @@ func TestCloudPolicy_StateDirUnderSudo(t *testing.T) {
 			Exec:            install,
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				assertRuleBlocked(t, h, res, "r_own", true)
+			},
+		},
+	})
+}
+
+// A broken cloud setup must not turn off a block. An unknown key storage in
+// the user cloud file stops the read of the login, and pmg still applies the
+// cached policy and still blocks malware. An invalid SAFEDEP_ENDPOINT_ID does
+// not matter when PMG names its own endpoint, because that id wins.
+func TestCloudPolicy_ABrokenCloudSetupKeepsTheBlock(t *testing.T) {
+	invalidUserCloudFile := func(t *testing.T) {
+		path := cloudauthtest.IsolateKeyStorage(t)
+		cloudauthtest.WriteUserCloudFile(t, path, "vault")
+	}
+
+	RunCases(t, []TestCase{
+		{
+			Name:       "a cached block rule blocks when the user cloud file is not valid",
+			Policy:     cpt.Policy(cpt.Block("r_9c1", "pkg:npm/evil", "", "incident")),
+			BeforeLoad: invalidUserCloudFile,
+			LoadLogin:  true,
+			Setup:      func(h *Harness) { addEvil(h, Clean()) },
+			Exec:       func(h *Harness) ExecResult { return h.Npm().Install("evil", "1.2.4") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assertRuleBlocked(t, h, res, "r_9c1", true)
+			},
+		},
+		{
+			Name:       "malware blocks when the user cloud file is not valid",
+			Policy:     cpt.Policy(),
+			BeforeLoad: invalidUserCloudFile,
+			LoadLogin:  true,
+			Setup:      func(h *Harness) { addEvil(h, VerifiedMalware()) },
+			Exec:       func(h *Harness) ExecResult { return h.Npm().Install("evil", "1.2.4") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.True(t, res.Blocked())
+				assert.False(t, h.Registry.DownloadedTarball("evil", "1.2.4"))
+				assert.Len(t, h.BlockedPackages(), 1)
+			},
+		},
+		{
+			Name:   "a cached block rule blocks when SAFEDEP_ENDPOINT_ID is not valid and PMG names its endpoint",
+			Policy: cpt.Policy(cpt.Block("r_9c1", "pkg:npm/evil", "", "incident")),
+			BeforeLoad: func(t *testing.T) {
+				t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
+			},
+			Setup: func(h *Harness) { addEvil(h, Clean()) },
+			Exec:  func(h *Harness) ExecResult { return h.Npm().Install("evil", "1.2.4") },
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assertRuleBlocked(t, h, res, "r_9c1", true)
 			},
 		},
 	})

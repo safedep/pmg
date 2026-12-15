@@ -41,7 +41,7 @@ func runProfileEdit(out, errOut io.Writer, name string, factory registryFactory)
 
 	if shadowed {
 		if _, err := fmt.Fprintf(errOut,
-			"Warning: user profile %q is shadowed by a built-in profile of the same name — pmg resolves the built-in, so edits here have no effect.\n",
+			"Warning: user profile %q is shadowed by a built-in profile of the same name. pmg resolves the built-in, so edits here have no effect.\n",
 			name); err != nil {
 			return err
 		}

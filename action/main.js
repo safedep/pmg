@@ -37,7 +37,8 @@ function main() {
   const profile = lib.input('network-profile');
   const serverMode = resolveServerMode(profile);
   const enforce = choice('enforce', ['auto', 'true', 'false'], 'auto');
-  checkInputs(serverMode, enforce);
+  const bundle = choice('malysis-bundle', ['true', 'false'], 'false') === 'true';
+  checkInputs(serverMode, enforce, bundle);
 
   const { outputs } = lib.group('Install PMG', () =>
     lib.run('sh', 'install.sh', { INPUT_VERSION: lib.input('version'), INPUT_CACHE: lib.input('cache') }));
@@ -64,6 +65,7 @@ function main() {
     IN_EXPORT_CREDENTIAL: String(cloud.exportCredential),
     IN_CREDENTIAL_FILE: cloud.credentialFile,
     IN_CLOUD_OFF: String(cloud.cloudOff),
+    IN_MALYSIS_BUNDLE: String(bundle),
     IN_PARANOID: lib.input('paranoid'),
     IN_COOLDOWN_ENABLED: lib.input('cooldown-enabled'),
     IN_COOLDOWN_DAYS: lib.input('cooldown-days'),
@@ -78,9 +80,9 @@ function main() {
   }));
 
   if (serverMode) {
-    startProxy(binDir, profile, enforce, jobContainer, cloud.workload);
+    startProxy(binDir, profile, enforce, jobContainer, cloud.workload, bundle);
   } else {
-    lib.group('Install the PMG shims', () => lib.run('sh', 'shim.sh'));
+    lib.group('Install the PMG shims', () => lib.run('sh', 'shim.sh', { IN_MALYSIS_BUNDLE: String(bundle) }));
   }
 
   const verify = spawnSync('sh', ['-c', 'pmg version && printf "%s\\n" "npm resolves to: $(command -v npm || printf "%s" "<not installed>")"'], { stdio: 'inherit', env: lib.helperEnv() });
@@ -179,11 +181,18 @@ function choice(name, allowed, fallback) {
   return value;
 }
 
-// checkInputs fails on an input that asks for enforcement the action cannot
-// give, and warns on an input that has no effect.
-function checkInputs(serverMode, enforce) {
+// checkInputs fails on an input that asks for enforcement or a bundle the
+// action cannot give, and warns on an input that has no effect. A fork pull
+// request has no SafeDep Cloud credential, so it runs without the bundle.
+function checkInputs(serverMode, enforce, bundle = false) {
   if (enforce === 'true' && !serverMode) {
     throw new Error('enforce true needs server mode. sandbox true and server-mode false select shim mode. Remove one of them.');
+  }
+  if (bundle && workload.cloudMode() === '') {
+    if (!workload.isForkPullRequest()) {
+      throw new Error('malysis-bundle true needs SafeDep Cloud. Set tenant-id, or set api-key and tenant-id.');
+    }
+    lib.warning('This pull_request run comes from a fork and has no SafeDep Cloud credential. PMG runs without the SafeDep Threat Intel bundle.');
   }
   if (lib.boolInput('sandbox') && serverMode) {
     lib.warning('sandbox applies only with shim mode. network-profile or server-mode true turns on server mode, so PMG runs without the sandbox.');
@@ -254,11 +263,12 @@ function enforceInputsSet() {
   return enforceInputs.some((name) => lib.input(name) !== '');
 }
 
-function startProxy(binDir, profile, enforceInput, jobContainer, cred) {
+function startProxy(binDir, profile, enforceInput, jobContainer, cred, bundle) {
   const network = networkInputs(profile);
   const env = {
     INPUT_NETWORK_PROFILE: network.profile,
     INPUT_NETWORK_MODE: network.mode,
+    IN_MALYSIS_BUNDLE: String(bundle),
   };
   // The proxy that runs as the job user gets the credential in its
   // environment. PMG_CLOUD_CREDENTIAL_FILE makes pmg use it before a

@@ -103,7 +103,7 @@ func TestProxyFlow_TransparentRedirect(t *testing.T) {
 			Name:    "redirected plain HTTP without Host is refused",
 			Options: []Option{WithTransparent(plainResolver)},
 			Setup: func(h *Harness) {
-				plainResolver.Addr = h.MockPlainRegistryAddrPort()
+				plainResolver.Set(h.MockPlainRegistryAddrPort())
 			},
 			Exec: func(h *Harness) ExecResult {
 				var res ExecResult
@@ -168,7 +168,7 @@ func TestProxyFlow_TransparentNoSNIIsDropped(t *testing.T) {
 	resolver := &StaticOriginalDestination{}
 	h := New(t, WithTransparent(resolver))
 	defer h.Close()
-	resolver.Addr = h.MockRegistryAddrPort()
+	resolver.Set(h.MockRegistryAddrPort())
 
 	_, err := h.RedirectedTLSPeerCert("")
 	require.Error(t, err)

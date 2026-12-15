@@ -141,7 +141,7 @@ func TestRunProtectionCheckReportsAllCandidatesWhenNoneAvailable(t *testing.T) {
 
 	result := RunProtectionCheck(tc, "pmg")
 	assert.Equal(t, StatusWarn, result.Status)
-	assert.Contains(t, result.Message, "pip/pip3 not available")
+	assert.Contains(t, result.Message, "pip/pip3 is not available")
 }
 
 func TestProtectionTestCases(t *testing.T) {

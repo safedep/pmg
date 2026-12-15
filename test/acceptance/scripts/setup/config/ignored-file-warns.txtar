@@ -1,0 +1,33 @@
+# guarantee: when the per-user config file does not load, pmg uses the
+# defaults, warns on every command and fails the doctor config row. pmg
+# config set refuses a value that stops a good file from loading, and it
+# repairs a broken file.
+
+env HOME=$WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+mkdir $WORK/home
+
+exec pmg version
+stderr 'Cannot load the config file .*config\.yml, so PMG uses the defaults'
+
+exec pmg setup info
+stdout 'Config Warning +: Cannot load the config file'
+
+! exec pmg setup doctor
+stdout 'FAIL +Config file +Cannot load the config file'
+
+exec pmg config set cloud.malysis_bundle_refresh_interval 1h
+exec pmg version
+! stderr 'Cannot load the config file'
+exec pmg config get paranoid
+stdout '^true$'
+
+cp $WORK/config/config.yml $WORK/good.yml
+! exec pmg config set cloud.malysis_bundle_refresh_interval abc
+stderr 'invalid value "abc" for cloud.malysis_bundle_refresh_interval'
+cmp $WORK/config/config.yml $WORK/good.yml
+
+-- config/config.yml --
+paranoid: true
+cloud:
+  malysis_bundle_refresh_interval: abc

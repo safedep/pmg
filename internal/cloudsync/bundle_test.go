@@ -119,6 +119,10 @@ func TestBundleSyncWithAuthenticatedClient(t *testing.T) {
 			time.AfterFunc(6*time.Second, func() {
 				assert.NoError(t, os.Rename(pending, path))
 				recordBundleAttempt(cfg, nil)
+				// The file system records the real time, which is in the
+				// future of the synctest clock.
+				now := time.Now()
+				assert.NoError(t, os.Chtimes(cfg.MalysisBundleLastRunPath(), now, now))
 				assert.NoError(t, lock.Unlock())
 			})
 			state, err := s.requireBundle(t.Context(), cfg, 10*time.Second)

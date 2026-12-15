@@ -54,6 +54,12 @@ func main() {
 		Use:              "pmg",
 		TraverseChildren: true,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			// Each exit path below runs the exit hook, and the hook starts the
+			// background sync. A local-only status run must start none.
+			if setup.LocalOnly(cmd) {
+				audit.SuppressBackgroundSync()
+			}
+
 			// Always set this first because we will override the log
 			// level if debug or verbose is set
 			if logFile != "" {
@@ -96,7 +102,7 @@ func main() {
 
 			// A fleet must see that the managed policy, and global_lockdown with
 			// it, does not apply. Package init cannot print this.
-			if warning := config.Get().ManagedConfigWarning(); warning != "" {
+			if warning := config.Get().ConfigWarning(); warning != "" {
 				ui.ShowWarning(warning)
 			}
 
@@ -125,6 +131,12 @@ func main() {
 				ui.ErrorExit(eventlogInitError(eventlogErr))
 			}
 
+			if endpointIDCheckWanted(cmd) {
+				if err := audit.CheckEndpointID(config.Get()); err != nil {
+					ui.ErrorExit(err)
+				}
+			}
+
 			if err := audit.Initialize(config.Get()); err != nil {
 				ui.ErrorExit(err)
 			}
@@ -143,8 +155,14 @@ func main() {
 			// The cloud layer applies after the config loads and before the
 			// flags are final, so a flag on a key that the cloud policy sets
 			// fails. An internal command loads no policy: it does not touch
-			// the keychain for each run of a sandbox helper.
-			if !isInternalCommand(cmd) {
+			// the keychain for each run of a sandbox helper. A local-only
+			// status run reads no keychain, so it loads the cache without the
+			// tenant of the login.
+			switch {
+			case isInternalCommand(cmd):
+			case setup.LocalOnly(cmd):
+				cloudpolicy.Global().LoadAtStartForTenant(config.Get(), "")
+			default:
 				cloudpolicy.Global().LoadAtStart(config.Get())
 			}
 			if err := config.RejectCloudPolicyFlagOverrides(cmd); err != nil {
@@ -310,14 +328,44 @@ func isInternalCommand(cmd *cobra.Command) bool {
 	return false
 }
 
-// isProxyCommand reports whether cmd is `pmg proxy` or one of its subcommands.
-func isProxyCommand(cmd *cobra.Command) bool {
+// isSetupCommand reports whether cmd is `pmg setup` or one of its subcommands.
+func isSetupCommand(cmd *cobra.Command) bool {
+	return isUnder(cmd, "setup")
+}
+
+func isUnder(cmd *cobra.Command, name string) bool {
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Name() == "proxy" {
+		if c.Name() == name {
 			return true
 		}
 	}
 	return false
+}
+
+// endpointIDCheckWanted reports whether cmd stops on an endpoint id that is
+// not valid, before it checks in. pmg setup reports the id as a check result.
+// pmg config must set an id that repairs it. The commands in noCheckInCommands
+// and pmg completion do not send the id, so a bad id must not stop them.
+func endpointIDCheckWanted(cmd *cobra.Command) bool {
+	return !isInternalCommand(cmd) && !isSetupCommand(cmd) && !isUnder(cmd, "config") &&
+		!isUnder(cmd, "completion") && !noCheckInCommands[subcommandPath(cmd)]
+}
+
+var noCheckInCommands = map[string]bool{
+	"version":      true,
+	"cloud login":  true,
+	"cloud logout": true,
+	"proxy stop":   true,
+	"proxy status": true,
+}
+
+func subcommandPath(cmd *cobra.Command) string {
+	return strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
+}
+
+// isProxyCommand reports whether cmd is `pmg proxy` or one of its subcommands.
+func isProxyCommand(cmd *cobra.Command) bool {
+	return isUnder(cmd, "proxy")
 }
 
 // packageManagerCommands get the update notice. Other commands print their own

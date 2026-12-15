@@ -5,8 +5,10 @@ package acceptance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,6 +24,7 @@ import (
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
 	"github.com/oklog/ulid/v2"
 	"github.com/rogpeppe/go-internal/testscript"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/config"
@@ -202,19 +205,25 @@ const cloudPolicyDir = "cloud/policy"
 var managedConfigSerial sync.Mutex
 
 // isolateManagedConfig runs the cloud policy scripts one at a time and
-// restores the managed config when a script ends, also when it fails. A
-// script that tests global_lockdown writes the managed config, and the file
-// governs every later pmg run on the host.
+// restores the managed config and the endpoint id file when a script ends,
+// also when it fails. A script that tests global_lockdown writes them, and
+// the files govern every later pmg run on the host.
 func isolateManagedConfig(env *testscript.Env) error {
 	managedConfigSerial.Lock()
-	saved, err := saveManagedConfig(config.SystemConfigFilePath())
+	savedConfig, err := saveManagedConfig(config.SystemConfigFilePath())
+	if err != nil {
+		managedConfigSerial.Unlock()
+		return err
+	}
+	savedEndpointID, err := saveManagedConfig(endpointsync.ManagedEndpointIDFilePath())
 	if err != nil {
 		managedConfigSerial.Unlock()
 		return err
 	}
 	env.Defer(func() {
 		defer managedConfigSerial.Unlock()
-		saved.restore()
+		savedConfig.restore()
+		savedEndpointID.restore()
 	})
 	return nil
 }
@@ -369,10 +378,15 @@ func isolateEnforcement(env *testscript.Env, pmgBin string) error {
 	enforceSerial.Lock()
 	statePath := filepath.Join(env.WorkDir, "proxy-state.json")
 	env.Setenv("ENFORCE_STATE", statePath)
-	saved, err := saveManagedConfig(config.SystemConfigFilePath())
-	if err != nil {
-		enforceSerial.Unlock()
-		return err
+	// A host that cannot enforce skips each script that changes the managed
+	// config, so its managed config needs no snapshot.
+	var saved managedConfigSnapshot
+	if hostCanEnforce() {
+		var err error
+		if saved, err = saveManagedConfig(config.SystemConfigFilePath()); err != nil {
+			enforceSerial.Unlock()
+			return err
+		}
 	}
 	env.Defer(func() {
 		defer enforceSerial.Unlock()
@@ -400,14 +414,22 @@ func saveManagedConfig(path string) (managedConfigSnapshot, error) {
 	if path == "" {
 		return s, nil
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return s, nil
 	}
 	if err != nil {
 		return s, fmt.Errorf("acceptance: stat managed config %s: %w", path, err)
 	}
+	if !info.Mode().IsRegular() {
+		return s, fmt.Errorf("acceptance: managed config %s is not a regular file, and the suite does not change it", path)
+	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrPermission) {
+		// A run that cannot read the file cannot write it, and the scripts
+		// that write it skip that run.
+		return managedConfigSnapshot{}, nil
+	}
 	if err != nil {
 		return s, fmt.Errorf("acceptance: read managed config %s: %w", path, err)
 	}

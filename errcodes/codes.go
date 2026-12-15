@@ -61,6 +61,21 @@ const (
 	// keychain or environment.
 	CloudCredentialsNotFound = "CloudCredentialsNotFound"
 
+	// InvalidUserCloudFile is returned when the SafeDep user cloud file
+	// exists but pmg cannot read cloud.key_storage from it. pmg then does
+	// not know where the API key is, and it does not guess.
+	InvalidUserCloudFile = "InvalidUserCloudFile"
+
+	// IncompleteCloudCredentials is returned when a credential source holds
+	// one half of the SafeDep Cloud credentials. pmg then does not read the
+	// next source.
+	IncompleteCloudCredentials = "IncompleteCloudCredentials"
+
+	// InvalidEndpointID is returned when cloud sync is on and the endpoint id
+	// that pmg resolves is not valid. Each check-in and each policy fetch
+	// would fail, so pmg stops.
+	InvalidEndpointID = "InvalidEndpointID"
+
 	// Workload identity error codes. WorkloadIdentityNotFound is returned when
 	// the environment has no workload identity, such as a GitHub Actions job
 	// without "id-token: write". WorkloadExchangeRefused is returned when

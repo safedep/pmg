@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/safedep/dry/cloud/configsync"
-	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/internal/cloudpolicy"
 )
 
@@ -17,41 +16,24 @@ var ErrNoPolicy = errors.New("no cloud policy applies")
 // accept it.
 var ErrPolicyRejected = errors.New("pmg did not accept the cloud policy")
 
-// PolicyWarning is a failed policy fetch that does not stop the command.
-// Revision is the revision of the cached policy that still applies. It is 0
-// when the plan of the tenant has no policy management.
-type PolicyWarning struct {
-	Revision uint64
-	Err      error
-}
-
-func (w *PolicyWarning) Error() string {
-	return fmt.Sprintf("fetch cloud policy (revision %d applies): %v", w.Revision, w.Err)
-}
-
-func (w *PolicyWarning) Unwrap() error { return w.Err }
+var ErrPolicySyncDisabled = errors.New("cloud policy sync is disabled")
 
 // checkPolicy turns the result of the fetch into the decision of
-// RequirePolicy: nil, a *PolicyWarning, or an error that wraps ErrNoPolicy.
+// RequirePolicy. It returns nil only when a cloud policy applies and no fetch
+// failed. A failed fetch is an error also when the last policy still applies.
+// The error wraps ErrNoPolicy when no cloud policy applies.
 func checkPolicy(fetchErr error, st *cloudpolicy.Status) error {
-	if st != nil && st.Applied != nil {
-		if fetchErr != nil {
-			return &PolicyWarning{Revision: st.Applied.Revision, Err: fetchErr}
-		}
-		return nil
+	applies := st != nil && st.Applied != nil
+	if isRejectedPolicy(fetchErr) {
+		fetchErr = fmt.Errorf("%w: %w", ErrPolicyRejected, fetchErr)
 	}
-
-	// A tenant whose plan has no policy management cannot have a policy, so
-	// a missing policy is expected there and does not stop the command.
-	if usefulErr, ok := usefulerror.AsUsefulError(fetchErr); ok && usefulErr.Code() == usefulerror.ErrMissingEntitlements {
-		return &PolicyWarning{Err: fetchErr}
-	}
-
 	switch {
+	case fetchErr == nil && applies:
+		return nil
 	case fetchErr == nil:
 		return fmt.Errorf("%w: %w", ErrNoPolicy, ErrPolicyRejected)
-	case isRejectedPolicy(fetchErr):
-		return fmt.Errorf("%w: %w: %w", ErrNoPolicy, ErrPolicyRejected, fetchErr)
+	case applies:
+		return fetchErr
 	default:
 		return fmt.Errorf("%w: %w", ErrNoPolicy, fetchErr)
 	}

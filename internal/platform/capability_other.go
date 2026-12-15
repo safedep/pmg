@@ -12,6 +12,8 @@ func supports(c Capability) bool {
 		return false
 	case OwnerOnlyFiles:
 		return true
+	case KeychainTrustStore:
+		return true
 	case EnforcingProxy:
 		return false
 	}

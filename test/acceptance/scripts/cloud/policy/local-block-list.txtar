@@ -11,7 +11,7 @@ mkdir $WORK/home
 exec pmg npm init -y
 ! exec pmg npm --no-cache --prefer-online install left-pad@1.3.0
 stdout 'pmg: blocked pkg:npm/left-pad@1\.3\.0 by blocked_packages in'
-stdout 'rule local:[0-9a-f]{12} · IR-2291 credential stealer'
+stdout 'rule local:[0-9a-f]{12}, IR-2291 credential stealer'
 stdout 'The owner of that file can change the list'
 ! exists node_modules/left-pad
 

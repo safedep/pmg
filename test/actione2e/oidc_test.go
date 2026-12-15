@@ -82,7 +82,9 @@ func newJob(t *testing.T, stub map[string]string, inputs map[string]string) *job
 	for _, d := range []string{"home", "workspace", "temp"} {
 		require.NoError(t, os.Mkdir(filepath.Join(dir, d), 0o755))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "workspace", "pmg.yml"), []byte("cloud:\n  policy: false\n"), 0o644))
+	// With SafeDep Cloud on, the action requires the cloud policy. The stub
+	// serves an empty one.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "workspace", "pmg.yml"), []byte("cloud:\n  policy: true\n"), 0o644))
 
 	j := &job{t: t, dir: dir, env: map[string]string{
 		"PATH":                    os.Getenv("PATH"),

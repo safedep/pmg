@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -82,7 +83,7 @@ func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	cfg := config.Get()
 
 	bundle := readMalysisBundleInfo(cfg)
-	coreResults := runCoreChecks(cfg, bundle)
+	coreResults := runCoreChecks(cfg, bundle, false)
 	protectionResults := runProtectionChecks(coreResults)
 	allResults := append(coreResults, protectionResults...)
 
@@ -101,13 +102,16 @@ func executeDoctorChecks(out io.Writer, jsonOut bool) error {
 	return nil
 }
 
-func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []doctor.CheckResult {
+// runCoreChecks runs the checks that do not install a package. With local,
+// a check that reads a keychain does not run. Its result is StatusOff, so it
+// is not a failure and the health ignores it.
+func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local bool) []doctor.CheckResult {
 	checks := []doctor.Check{
 		{
 			Name:     checkConfigFile,
 			Category: "Configuration",
 			Run: func() doctor.CheckResult {
-				return checkConfigFileResult(cfg.ConfigFilePath(), config.LoadError())
+				return checkConfigFileResult(cfg.ConfigFilePath(), cmp.Or(config.LoadError(), cfg.IgnoredConfigError()))
 			},
 		},
 		{
@@ -234,7 +238,12 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 		{
 			Name:     checkCA,
 			Category: "Security",
-			Run:      func() doctor.CheckResult { return caCheck(newKeypairLayout(cfg)) },
+			Run: func() doctor.CheckResult {
+				if skipsTrustStore(local) {
+					return skippedByLocal("The check reads the trust store in the keychain")
+				}
+				return caCheck(newKeypairLayout(cfg))
+			},
 		},
 		{
 			Name:     checkProxyEnforce,
@@ -260,15 +269,22 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 			Name:     checkCloudCredentials,
 			Category: categoryCloud,
 			Run: func() doctor.CheckResult {
+				if local {
+					return skippedByLocal("The check reads the credentials in the keychain")
+				}
 				status, err := cloudauth.ResolveStatus(time.Now())
 				return cloudCredentialsResult(status, err)
 			},
+		}, doctor.Check{
+			Name:     checkEndpointID,
+			Category: categoryCloud,
+			Run:      func() doctor.CheckResult { return endpointIDCheck(cfg) },
 		})
 	}
 
 	if bundle != nil {
 		checks = append(checks, doctor.Check{Name: checkMalysisBundle, Category: categoryCloud, Run: func() doctor.CheckResult {
-			if bundle.Readable {
+			if bundle.problem == "" {
 				return doctor.CheckResult{Status: doctor.StatusPass, Message: bundle.summary()}
 			}
 			fix := "Run pmg cloud sync"
@@ -307,6 +323,14 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo) []docto
 		results = append(results, r)
 	}
 	return results
+}
+
+func skippedByLocal(reason string) doctor.CheckResult {
+	return doctor.CheckResult{
+		Status:  doctor.StatusOff,
+		Message: "Not checked with --local. " + reason,
+		Fix:     "Run pmg setup info without --local",
+	}
 }
 
 func checkSystemBinaryResult() doctor.CheckResult {
@@ -607,6 +631,7 @@ var checkDisplayNames = map[string]string{
 	checkCloudPolicy:        "Cloud policy",
 	checkMalysisBundle:      "Threat Intel bundle",
 	checkCloudCredentials:   "Cloud credentials",
+	checkEndpointID:         "Endpoint id",
 }
 
 var checkFixes = map[string]string{

@@ -6,8 +6,9 @@ env SAFEDEP_CLOUD_DATA_ADDR=127.0.0.1:1
 env PMG_CLOUD_ENABLED=true
 mkdir $WORK/home
 
-# The switch defaults off. A cold runner can use the old setup with no fetch.
-exec pmg cloud sync --require-malysis-bundle --timeout 1s
+# The bundle switch defaults off. Strict sync must fail before it tries a fetch.
+! exec pmg cloud sync --require-malysis-bundle --timeout 1s
+stderr 'bundle sync is disabled'
 ! exists $WORK/config/malysis-bundle.lastrun
 
 env PMG_CLOUD_MALYSIS_BUNDLE=true
@@ -19,6 +20,8 @@ exists $WORK/config/malysis-bundle.lastrun
 exec pmg setup info --json
 stdout '"message": "No readable SafeDep Threat Intel bundle",\s+"fix": "Run pmg cloud sync"'
 env PMG_CLOUD_ENABLED=false
+! exec pmg cloud sync --require-malysis-bundle
+stderr 'bundle sync is disabled'
 exec pmg setup info --json
 stdout '"message": "No readable SafeDep Threat Intel bundle",\s+"fix": "Enable cloud.enabled, then run pmg cloud sync"'
 
