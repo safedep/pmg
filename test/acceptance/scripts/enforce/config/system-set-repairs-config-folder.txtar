@@ -8,6 +8,9 @@
 env HOME=$WORK/home
 mkdir $WORK/home
 
+# The cleanup removes each moved folder, so the host must have none before.
+exec sh -c 'if ls -d /etc/safedep/pmg.untrusted-* 2>/dev/null; then echo "remove the moved folders first" >&2; exit 1; fi'
+
 # Keep the folder of the runner, and give it back at the end.
 exec sh -c 'if [ -e /etc/safedep/pmg ]; then mv /etc/safedep/pmg /etc/safedep/pmg.keep; fi'
 
