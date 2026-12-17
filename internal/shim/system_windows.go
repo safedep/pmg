@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 
 	"github.com/safedep/dry/systemtrust"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/usefulerror"
 
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/alias"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/fsutil"
 	"github.com/safedep/pmg/internal/platform"
 )
@@ -47,6 +49,10 @@ func systemConfigFile() string {
 	}
 	return config.SystemConfigFilePath()
 }
+
+// systemShimProtected reports whether the shim at path carries the PMG owner
+// and the protected DACL.
+func systemShimProtected(path string) bool { return platform.RequireProtected(path) == nil }
 
 func (l systemLayout) vendorDir() string { return filepath.Dir(l.ProductDir) }
 
@@ -154,6 +160,13 @@ func (l systemLayout) installPath() error {
 // directory stays on it: the binary stays on disk, and a typed `pmg` must
 // still run after `pmg setup remove --system`.
 func (l systemLayout) removePath() error { return platform.MachinePath.Remove(l.BinDir) }
+
+func (l systemLayout) pathFootprint() []toolcontract.Wrote {
+	if !l.pathInstalled() {
+		return nil
+	}
+	return []toolcontract.Wrote{{Kind: contract.WrotePathEntry, Path: l.BinDir}}
+}
 
 func (l systemLayout) pathInstalled() bool {
 	found, err := platform.MachinePath.Contains(l.BinDir)

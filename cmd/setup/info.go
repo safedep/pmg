@@ -56,11 +56,26 @@ func NewInfoCommand() *cobra.Command {
 	return cmd
 }
 
-// LocalOnly reports whether cmd runs with the --local flag of pmg setup info.
-// The root command then loads the cloud policy cache without a keychain read.
+// readOnlyAnnotation marks a command that writes nothing outside the state
+// and cache folders of pmg.
+const readOnlyAnnotation = "pmg.read-only"
+
+// LocalOnly reports whether cmd reads only local state: pmg status, or pmg
+// setup info with the --local flag. The root command then loads the cloud
+// policy cache without a keychain read.
 func LocalOnly(cmd *cobra.Command) bool {
+	if ReadOnly(cmd) {
+		return true
+	}
 	f := cmd.Flags().Lookup(localFlag)
 	return f != nil && f.Value.String() == "true"
+}
+
+// ReadOnly reports whether cmd must write nothing outside the state and
+// cache folders of pmg. The root command then starts no event log and no
+// audit sink for it.
+func ReadOnly(cmd *cobra.Command) bool {
+	return cmd.Annotations[readOnlyAnnotation] == "true"
 }
 
 // skipsTrustStore reports whether a --local run must not read the OS trust

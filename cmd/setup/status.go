@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/analytics"
@@ -120,6 +121,14 @@ type cloudInfo struct {
 	Credentials string `json:"credentials,omitempty"`
 	AutoSync    string `json:"auto_sync,omitempty"`
 	LastSync    string `json:"last_sync,omitempty"`
+
+	// Tenant, Fetcher, ApplyState and Revision are the keys of the cloud
+	// link in the SafeDep tool contract. They repeat parts of Policy for a
+	// reader that knows only the contract.
+	Tenant     string                  `json:"tenant,omitempty"`
+	Fetcher    toolcontract.Fetcher    `json:"fetcher,omitempty"`
+	ApplyState toolcontract.ApplyState `json:"apply_state,omitempty"`
+	Revision   uint64                  `json:"revision,omitempty"`
 
 	// Policy is the cloud policy that pmg applies. The object is optional, so
 	// the schema version stays.
@@ -381,16 +390,23 @@ func collectCloudInfo(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, loca
 		return nil
 	}
 
-	return &cloudInfo{
+	info := &cloudInfo{
 		Enabled:       true,
 		SyncDB:        cfg.CloudSyncDBPath(),
 		EndpointID:    cfg.Config.Cloud.EndpointID,
 		Credentials:   describeCloudCredentials(local),
 		AutoSync:      describeAutoSync(cfg.Config.Cloud.AutoSync),
 		LastSync:      describeLastSync(cfg.CloudSyncLastRunPath()),
+		Fetcher:       toolcontract.FetcherTool,
 		Policy:        collectCloudPolicyInfo(cloudPolicyStatus(cfg)),
 		MalysisBundle: bundle,
 	}
+	if p := info.Policy; p != nil {
+		info.Tenant = p.Tenant
+		info.ApplyState = toolcontract.ApplyState(strings.ToUpper(p.State))
+		info.Revision = p.Revision
+	}
+	return info
 }
 
 func collectCAInfo(cfg *config.RuntimeConfig, local bool) caInfo {

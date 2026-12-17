@@ -137,18 +137,32 @@ func shimsPresent(dir string) bool {
 
 // firstShimContent returns the content of the first managed shim script in dir.
 func firstShimContent(dir string) (string, bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", false
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		content, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err == nil && strings.Contains(string(content), shimScriptMarker) {
+	for _, path := range shimFiles(dir) {
+		content, err := os.ReadFile(path)
+		if err == nil {
 			return string(content), true
 		}
 	}
 	return "", false
+}
+
+// shimFiles returns the path of each managed shim script in dir, in name
+// order.
+func shimFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		content, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(content), shimScriptMarker) {
+			files = append(files, path)
+		}
+	}
+	return files
 }
