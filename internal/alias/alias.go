@@ -148,15 +148,14 @@ func (a *AliasManager) Install() error {
 
 // Remove deletes the RC file and removes source lines from shell configurations.
 func (a *AliasManager) Remove() error {
-	if err := a.rcFileManager.Remove(); err != nil {
-		log.Warnf("Warning: %v", err)
+	// Each step runs, and each failure reaches the caller, so a setup report
+	// does not say that a shell still loads aliases after a removal.
+	rcErr := a.rcFileManager.Remove()
+	shellErr := a.removeSourceLinesFromShells()
+	if shellErr != nil {
+		shellErr = fmt.Errorf("failed to clean shell configs: %w", shellErr)
 	}
-
-	if err := a.removeSourceLinesFromShells(); err != nil {
-		return fmt.Errorf("failed to clean shell configs: %w", err)
-	}
-
-	return nil
+	return errors.Join(rcErr, shellErr)
 }
 
 // GetRcPath returns the path to the alias RC file managed by AliasManager.
@@ -239,15 +238,15 @@ func (a *AliasManager) removeSourceLinesFromShells() error {
 		return err
 	}
 
+	var errs []error
 	for _, shell := range a.config.Shells {
 		for _, configPath := range shell.CandidateRcFiles(homeDir) {
 			if err := RewriteFileDroppingLines(configPath, dropAliasSourceLine); err != nil {
-				log.Warnf("Warning: failed to update %s: %s", configPath, err)
+				errs = append(errs, fmt.Errorf("failed to update %s: %w", configPath, err))
 			}
 		}
 	}
-
-	return nil
+	return errors.Join(errs...)
 }
 
 // dropAliasSourceLine reports whether a shell rc line is one pmg wrote to

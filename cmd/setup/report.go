@@ -30,27 +30,40 @@ func footprint(scope toolcontract.Scope) ([]toolcontract.Wrote, error) {
 		return systemFootprint()
 	}
 
+	// The aliases and the shims are read apart, so an error on one keeps the
+	// entries of the other.
 	var entries []toolcontract.Wrote
+	var errs []error
 	if platform.Supports(platform.ShellAliases) {
-		cfg := alias.DefaultConfig()
-		rcFileManager, err := alias.NewDefaultRcFileManager(config.Get().ConfigDir(), cfg.RcFileName)
+		aliases, err := aliasFootprint()
 		if err != nil {
-			return nil, fmt.Errorf("failed to create alias manager: %w", err)
-		}
-		aliases, err := alias.New(cfg, rcFileManager).Footprint()
-		if err != nil {
-			return nil, fmt.Errorf("failed to find the alias files: %w", err)
+			errs = append(errs, err)
 		}
 		entries = append(entries, aliases...)
 	}
 
 	shimMgr, err := shim.NewDefaultShimManager()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create shim manager: %w", err)
+		errs = append(errs, fmt.Errorf("failed to create shim manager: %w", err))
+	} else {
+		entries = append(entries, shimMgr.Footprint()...)
 	}
 	// The alias source block and the shim PATH block can share one shell
 	// startup file. The report names the file once.
-	return uniqueEntries(append(entries, shimMgr.Footprint()...)), nil
+	return uniqueEntries(entries), errors.Join(errs...)
+}
+
+func aliasFootprint() ([]toolcontract.Wrote, error) {
+	cfg := alias.DefaultConfig()
+	rcFileManager, err := alias.NewDefaultRcFileManager(config.Get().ConfigDir(), cfg.RcFileName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create alias manager: %w", err)
+	}
+	aliases, err := alias.New(cfg, rcFileManager).Footprint()
+	if err != nil {
+		return nil, fmt.Errorf("failed to find the alias files: %w", err)
+	}
+	return aliases, nil
 }
 
 // systemFootprint is a variable so that a test does not see the system setup

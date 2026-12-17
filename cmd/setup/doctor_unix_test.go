@@ -31,18 +31,22 @@ func TestCheckEventLogDirResultUnwritable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: directory permissions are not enforced")
 	}
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o555))
-	t.Cleanup(func() {
-		require.NoError(t, os.Chmod(dir, 0o755))
-	})
-
 	_, expectedFix := config.UnwritableConfigDirRemedy(configDir)
-	for _, probe := range []bool{true, false} {
-		result := checkEventLogDirResult(false, dir, configDir, probe)
-		assert.Equal(t, doctor.StatusFail, result.Status, "probe %t", probe)
-		assert.Equal(t, "Event log directory not writable", result.Message, "probe %t", probe)
-		assert.Equal(t, expectedFix, result.Fix, "probe %t", probe)
+	// 0o555 has no write permission. 0o600 has no search permission, so no
+	// file can be created in it either.
+	for _, mode := range []os.FileMode{0o555, 0o600} {
+		dir := t.TempDir()
+		require.NoError(t, os.Chmod(dir, mode))
+		t.Cleanup(func() {
+			require.NoError(t, os.Chmod(dir, 0o755))
+		})
+
+		for _, probe := range []bool{true, false} {
+			result := checkEventLogDirResult(false, dir, configDir, probe)
+			assert.Equal(t, doctor.StatusFail, result.Status, "mode %o, probe %t", mode, probe)
+			assert.Equal(t, "Event log directory not writable", result.Message, "mode %o, probe %t", mode, probe)
+			assert.Equal(t, expectedFix, result.Fix, "mode %o, probe %t", mode, probe)
+		}
 	}
 }
 

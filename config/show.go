@@ -26,8 +26,10 @@ const LockedByGlobalLockdown toolcontract.LockedBy = "global_lockdown"
 func Show(flagChanged func(name string) bool) toolcontract.ConfigShow {
 	r := Get()
 	v := r.viper
-	if v == nil {
-		// The config did not load, so pmg runs on the defaults.
+	// The config did not load, so pmg runs on DefaultConfig. The template
+	// names the keys, and the runtime config gives each value.
+	fromRuntime := v == nil
+	if fromRuntime {
 		v = viper.New()
 		v.SetConfigType("yaml")
 		if err := readTemplate(v); err != nil {
@@ -71,6 +73,9 @@ func Show(flagChanged func(name string) bool) toolcontract.ConfigShow {
 	}
 	for _, key := range keys {
 		entry := toolcontract.ConfigKey{Key: key, Value: v.Get(key), Origin: toolcontract.Origin{Layer: toolcontract.LayerDefault}}
+		if fromRuntime {
+			entry.Value = r.effectiveValue(key, entry.Value)
+		}
 		cloud, fromCloud := r.cloudKey(key)
 		switch {
 		case flags[key] != "":

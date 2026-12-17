@@ -99,9 +99,9 @@ func TestShowMarksTheKeysThatGlobalLockdownKeeps(t *testing.T) {
 	assert.Nil(t, skip.Locked)
 }
 
-// pmg runs on the defaults when it ignores a config file that does not
-// decode. config show must not send an admin to that file for a value, nor
-// say that the file locks a key.
+// pmg runs on DefaultConfig when it ignores a config file that does not
+// decode. config show must show those values, must not send an admin to that
+// file for a value, and must not say that the file locks a key.
 func TestShowNamesNoIgnoredFileAsTheOrigin(t *testing.T) {
 	const content = "global_lockdown: true\nparanoid: true\ndependency_cooldown:\n  days: abc\n"
 	tests := []struct {
@@ -128,11 +128,15 @@ func TestShowNamesNoIgnoredFileAsTheOrigin(t *testing.T) {
 			t.Cleanup(initConfig)
 			require.Error(t, errors.Join(Get().IgnoredConfigError(), Get().ManagedConfigError()))
 
-			paranoid := showKey(t, Show(func(string) bool { return false }), "paranoid")
+			show := Show(func(string) bool { return false })
+			paranoid := showKey(t, show, "paranoid")
 
 			assert.Equal(t, false, paranoid.Value)
 			assert.Equal(t, toolcontract.Origin{Layer: toolcontract.LayerDefault}, paranoid.Origin)
 			assert.Nil(t, paranoid.Locked)
+			// pmg runs on DefaultConfig, which trusts no package. The template
+			// that names the keys trusts pmg itself.
+			assert.Empty(t, showKey(t, show, "trusted_packages").Value)
 		})
 	}
 }

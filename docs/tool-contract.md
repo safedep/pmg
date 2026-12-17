@@ -61,8 +61,9 @@ file outside the state and cache folders of PMG. `pmg status -o json` prints a r
 schema `safedep.tool.report/1` and these fields:
 
 - `state`: `ok`, `degraded`, `broken` or `not_set_up`. `not_set_up` means that no user setup and
-  no system setup of PMG is on this machine. The other states map from `health`: `protected` is
-  `ok`, `degraded` is `degraded` and `unprotected` is `broken`.
+  no system setup of PMG is on this machine. When PMG cannot read a setup and finds no entry, the
+  state is `broken` with the issue `SETUP_UNREADABLE`. The other states map from `health`:
+  `protected` is `ok`, `degraded` is `degraded` and `unprotected` is `broken`.
 - `checks`, `wrote`, `issues` and `updates.self_update`.
 - `cloud`: the cloud link. The keys `tenant`, `fetcher`, `apply_state` and `revision` are the keys
   of the contract. The keys of `pmg setup info --json` stay in place.

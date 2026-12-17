@@ -24,6 +24,8 @@ func useTempHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	// Under sudo, pmg finds the home of SUDO_USER and not HOME.
+	t.Setenv("SUDO_USER", "")
 	for name, rel := range map[string]string{
 		"XDG_CONFIG_HOME": ".config",
 		"XDG_DATA_HOME":   ".local/share",

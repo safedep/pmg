@@ -201,6 +201,7 @@ func TestAliasDetectionIgnoresUnrelatedRcPaths(t *testing.T) {
 func TestAliasIsInstalledNeedsTheAliasFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("SUDO_USER", "")
 	t.Setenv("SHELL", "/bin/zsh")
 	mgr := newTestAliasManager(t, testConfigDir(t, home))
 	require.NoError(t, mgr.Install())
@@ -213,6 +214,28 @@ func TestAliasIsInstalledNeedsTheAliasFile(t *testing.T) {
 	installed, err = mgr.IsInstalled()
 	require.NoError(t, err)
 	assert.False(t, installed)
+}
+
+// pmg setup remove -o json tells a fleet whether the shells still load the
+// aliases. A shell file that pmg cannot clean must fail the removal, and the
+// other steps still run.
+func TestAliasRemoveReportsAShellFileItCannotClean(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SUDO_USER", "")
+	t.Setenv("SHELL", "/bin/zsh")
+	mgr := newTestAliasManager(t, testConfigDir(t, home))
+	require.NoError(t, mgr.Install())
+
+	zshrc := filepath.Join(home, ".zshrc")
+	require.NoError(t, os.Remove(zshrc))
+	require.NoError(t, os.Mkdir(zshrc, 0o755))
+
+	err := mgr.Remove()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), zshrc)
+	assert.NoFileExists(t, mgr.GetRcPath())
 }
 
 func TestAliasInstallReplacesStaleSourceLine(t *testing.T) {

@@ -89,16 +89,23 @@ func buildToolStatus(cfg *config.RuntimeConfig, results []doctor.CheckResult, bu
 		status.Issues = append(status.Issues, toolcontract.Issue{Code: issueConfigIgnored, Detail: err.Error()})
 	}
 
+	unreadable := false
 	for _, scope := range []toolcontract.Scope{toolcontract.ScopeUser, toolcontract.ScopeSystem} {
 		entries, err := footprint(scope)
 		if err != nil {
 			log.Warnf("failed to list the %s setup of pmg: %v", scope, err)
 			status.Issues = append(status.Issues, toolcontract.Issue{Code: issueSetupUnreadable, Detail: err.Error()})
+			unreadable = true
 		}
 		status.Wrote = append(status.Wrote, entries...)
 	}
 
 	status.State = contractState(report.Health, len(status.Wrote) > 0)
+	// not_set_up says that no setup is present. A setup that pmg could not
+	// read is not that.
+	if unreadable && status.State == toolcontract.StateNotSetUp {
+		status.State = toolcontract.StateBroken
+	}
 	return status
 }
 

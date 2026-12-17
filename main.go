@@ -62,6 +62,13 @@ func main() {
 			jsonOutput := contract.JSONRequested(cmd)
 			if setup.LocalOnly(cmd) || jsonOutput {
 				audit.SuppressBackgroundSync()
+			} else {
+				// A local-only run and a JSON document promise no network call,
+				// so they queue no telemetry. Analytics are best-effort. Do not
+				// flush on exit because the PostHog client can block the CLI
+				// while it drains its queue.
+				analytics.TrackCommandRun()
+				analytics.TrackCI()
 			}
 
 			// Always set this first because we will override the log
@@ -255,11 +262,6 @@ func main() {
 	})
 	ui.SetExitHook(cleanup)
 	defer cleanup()
-
-	// Analytics are best-effort. Do not flush on exit because the PostHog
-	// client can block the CLI while draining its queue.
-	analytics.TrackCommandRun()
-	analytics.TrackCI()
 
 	if err := cmd.Execute(); err != nil {
 		cleanup()

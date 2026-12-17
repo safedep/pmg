@@ -3,6 +3,7 @@ package setup
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/safedep/dry/toolcontract"
@@ -70,4 +71,18 @@ func TestContractStateFromHealth(t *testing.T) {
 			assert.Equal(t, tt.want, contractState(tt.health, tt.setUp))
 		})
 	}
+}
+
+// not_set_up tells a fleet that pmg is absent. When pmg cannot read a setup,
+// status must not claim that, and it names the error.
+func TestStatusOfASetupThatPMGCannotRead(t *testing.T) {
+	useTempHome(t)
+	systemFootprint = func() ([]toolcontract.Wrote, error) { return nil, errors.New("cannot read the system setup") }
+
+	report, _, code := runStatusJSON(t)
+
+	assert.Equal(t, toolcontract.StateBroken, report.State)
+	assert.NotEqual(t, toolcontract.ExitOK, code)
+	require.Len(t, report.Issues, 1)
+	assert.Equal(t, issueSetupUnreadable, report.Issues[0].Code)
 }
