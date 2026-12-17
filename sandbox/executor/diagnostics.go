@@ -9,12 +9,18 @@ import (
 	"github.com/safedep/pmg/sandbox"
 )
 
+// Observation reports what ObserveViolations recorded for a run.
+type Observation struct {
+	Recorded int // all violations in the report, including environment scrubs
+	Denials  int // distinct denials, excluding environment scrubs and driver noise
+}
+
 // ObserveViolations collects any sandbox violation report associated with the
 // run, folds in the environment scrubs recorded by the executor, persists the
 // result to the violation cache for forensic review (via
 // `pmg sandbox violations list` / `pmg sandbox explain`), records the denials
-// in the audit log, and returns the number of violations recorded. Failures
-// are logged and swallowed. Observability MUST NOT affect command exit.
+// in the audit log, and returns the violation and denial counts.
+// PMG logs diagnostic errors without changing the command exit status.
 //
 // Call it after every run, once the result holds the exit error. A program
 // can catch a denial and exit 0, so a clean run can still carry a denial.
@@ -23,9 +29,9 @@ import (
 // deliberately does not classify or shape the failure: causation cannot be
 // inferred from EPERM/EACCES returns alone, so attribution is left to the
 // execution layer (see internal/runner classify).
-func ObserveViolations(result *sandbox.ExecutionResult) int {
+func ObserveViolations(result *sandbox.ExecutionResult) Observation {
 	if result == nil {
-		return 0
+		return Observation{}
 	}
 	runErr := result.ExitError()
 
@@ -41,20 +47,22 @@ func ObserveViolations(result *sandbox.ExecutionResult) int {
 	// runs scrub an environment variable, and a scrub-only record for each
 	// clean run would push the denials out of the cache.
 	if runErr == nil && (report == nil || len(report.Violations) == 0) {
-		return 0
+		return Observation{}
 	}
 
 	report = sandbox.MergeEnvScrub(report, result.EnvScrub())
 	if report == nil || len(report.Violations) == 0 {
-		return 0
+		return Observation{}
 	}
 	report.CleanExit = runErr == nil
 
 	persistViolationReport(report)
+	obs := Observation{Recorded: len(report.Violations)}
 	if denials, ok := auditReport(report); ok {
+		obs.Denials = len(denials.Violations)
 		audit.LogSandboxViolations(denials)
 	}
-	return len(report.Violations)
+	return obs
 }
 
 type denialKey struct {

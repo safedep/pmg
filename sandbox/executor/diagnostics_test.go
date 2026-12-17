@@ -75,7 +75,24 @@ func TestObserveViolationsCountsObservedViolations(t *testing.T) {
 	}))
 
 	result.SetExitError(errors.New("npm failed"))
-	assert.Equal(t, 1, ObserveViolations(result))
+	assert.Equal(t, Observation{Recorded: 1, Denials: 1}, ObserveViolations(result))
+}
+
+func TestObserveViolationsCountsDistinctDenials(t *testing.T) {
+	isolateViolationCache(t)
+	noise := []sandbox.Violation{
+		{Kind: sandbox.ViolationKindFSWrite, Target: "/dev/dtracehelper"},
+		{Kind: sandbox.ViolationKindGenericDeny},
+	}
+	report := &sandbox.ViolationReport{SandboxName: sandbox.DriverSeatbelt, Violations: noise}
+	result := sandbox.NewExecutionResult(sandbox.WithExecutionResultSandbox(&fakeViolationSandbox{report: report}))
+	result.SetExitError(errors.New("npm failed"))
+	assert.Equal(t, Observation{Recorded: 2}, ObserveViolations(result))
+
+	denial := sandbox.Violation{Kind: sandbox.ViolationKindFSRead, Target: "./.env", Process: "node"}
+	report.Violations = append(noise, denial, denial)
+	result.SetEnvScrub(sandbox.EnvScrub{Names: []string{"AWS_SECRET_ACCESS_KEY"}, SandboxName: sandbox.DriverSeatbelt})
+	assert.Equal(t, Observation{Recorded: 5, Denials: 1}, ObserveViolations(result))
 }
 
 func TestObserveViolationsReturnsZeroWhenNoReport(t *testing.T) {
@@ -85,11 +102,11 @@ func TestObserveViolationsReturnsZeroWhenNoReport(t *testing.T) {
 	}))
 
 	result.SetExitError(errors.New("npm failed"))
-	assert.Equal(t, 0, ObserveViolations(result))
+	assert.Equal(t, Observation{}, ObserveViolations(result))
 }
 
 func TestObserveViolationsReturnsZeroOnNilResult(t *testing.T) {
-	assert.Equal(t, 0, ObserveViolations(nil))
+	assert.Equal(t, Observation{}, ObserveViolations(nil))
 }
 
 func TestObserveViolationsCountsEnvScrubsWithoutDriverReport(t *testing.T) {
@@ -103,7 +120,7 @@ func TestObserveViolationsCountsEnvScrubsWithoutDriverReport(t *testing.T) {
 	})
 
 	result.SetExitError(errors.New("pipx failed"))
-	assert.Equal(t, 2, ObserveViolations(result))
+	assert.Equal(t, Observation{Recorded: 2}, ObserveViolations(result))
 }
 
 func TestObserveViolationsKeepsEnvScrubsWhenDiagnosticsFail(t *testing.T) {
@@ -119,7 +136,7 @@ func TestObserveViolationsKeepsEnvScrubsWhenDiagnosticsFail(t *testing.T) {
 	})
 
 	result.SetExitError(errors.New("npm failed"))
-	assert.Equal(t, 1, ObserveViolations(result))
+	assert.Equal(t, Observation{Recorded: 1}, ObserveViolations(result))
 }
 
 func TestObserveViolationsPersistsEnvScrubToCache(t *testing.T) {
@@ -134,7 +151,7 @@ func TestObserveViolationsPersistsEnvScrubToCache(t *testing.T) {
 	})
 
 	result.SetExitError(errors.New("pipx failed"))
-	require.Equal(t, 1, ObserveViolations(result))
+	require.Equal(t, Observation{Recorded: 1}, ObserveViolations(result))
 
 	entry, err := cache.Latest()
 	require.NoError(t, err)
@@ -166,20 +183,20 @@ func TestObserveViolationsOnCleanRun(t *testing.T) {
 		report    *sandbox.ViolationReport
 		diagErr   error
 		scrub     *sandbox.EnvScrub
-		wantCount int
+		want      Observation
 		wantKinds []sandbox.ViolationKind
 	}{
 		{
 			name:      "denial is recorded",
 			report:    envFileReadReport(),
-			wantCount: 1,
+			want:      Observation{Recorded: 1, Denials: 1},
 			wantKinds: []sandbox.ViolationKind{sandbox.ViolationKindFSRead},
 		},
 		{
 			name:      "denial is recorded with the env scrub",
 			report:    envFileReadReport(),
 			scrub:     &scrub,
-			wantCount: 2,
+			want:      Observation{Recorded: 2, Denials: 1},
 			wantKinds: []sandbox.ViolationKind{sandbox.ViolationKindFSRead, sandbox.ViolationKindEnvScrub},
 		},
 		{
@@ -207,11 +224,11 @@ func TestObserveViolationsOnCleanRun(t *testing.T) {
 				result.SetEnvScrub(*tc.scrub)
 			}
 
-			assert.Equal(t, tc.wantCount, ObserveViolations(result))
+			assert.Equal(t, tc.want, ObserveViolations(result))
 
 			entry, err := cache.Latest()
 			require.NoError(t, err)
-			if tc.wantCount == 0 {
+			if tc.want.Recorded == 0 {
 				assert.Nil(t, entry)
 				return
 			}

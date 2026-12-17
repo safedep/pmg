@@ -414,6 +414,12 @@
   tier: P1
   guarantee: "After a sandboxed program catches a credential read denial and exits 0, `pmg sandbox violations list` names the denied file. A clean run records nothing."
   labels: [sandbox, observe]
+- id: sandbox/observe/denial-hint-on-failure
+  title: "sandbox points to explain after a failed run with recorded denials"
+  category: sandbox
+  tier: P1
+  guarantee: "A failed run with recorded denials points to `pmg sandbox explain --last`. Silent mode and failures without denials omit the hint."
+  labels: [sandbox, observe]
 - id: sandbox/observe/env-scrub-recorded
   title: "sandbox records env scrubs to the violation cache"
   category: sandbox
