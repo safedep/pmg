@@ -29,6 +29,8 @@ func useTempHome(t *testing.T) string {
 		"XDG_DATA_HOME":   ".local/share",
 		"XDG_STATE_HOME":  ".local/state",
 		"XDG_CACHE_HOME":  ".cache",
+		"APPDATA":         "AppData/Roaming",
+		"LOCALAPPDATA":    "AppData/Local",
 	} {
 		t.Setenv(name, filepath.Join(home, rel))
 	}

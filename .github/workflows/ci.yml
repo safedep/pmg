@@ -85,7 +85,7 @@ jobs:
           go test -c -o toolcontract.test ./test/toolcontract
           sudo install -d -m 0755 /opt/pmg-conformance
           sudo install -m 0755 pmg /opt/pmg-conformance/pmg
-          sudo env PMG_BIN=/opt/pmg-conformance/pmg PMG_CONFORMANCE_DISPOSABLE_HOST=1 SAFEDEP_CONFORMANCE_STRICT=1 \
+          sudo env PMG_CONFORMANCE_BIN=/opt/pmg-conformance/pmg PMG_CONFORMANCE_DISPOSABLE_HOST=1 SAFEDEP_CONFORMANCE_STRICT=1 \
             ./toolcontract.test -test.v -test.run TestToolContract
 
   # The enforcement BPF object is committed, so a release build needs no

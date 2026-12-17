@@ -21,6 +21,11 @@ import (
 // the PATH of the user in the registry and removes it again.
 const disposableHostEnv = "PMG_CONFORMANCE_DISPOSABLE_HOST"
 
+// binaryEnv names a pmg binary to test in place of a fresh build. A CI job
+// that installs a release of pmg exports PMG_BIN for that release, so the
+// harness reads a name of its own.
+const binaryEnv = "PMG_CONFORMANCE_BIN"
+
 // The paths that the system case leaves behind on purpose: setup remove
 // --system keeps the managed config and the product folder. The test removes
 // each one that did not exist before it ran.
@@ -34,7 +39,7 @@ func TestToolContract(t *testing.T) {
 		t.Skipf("the harness changes this machine as root and on Windows. Set %s=1 on a disposable host", disposableHostEnv)
 	}
 
-	binary := os.Getenv("PMG_BIN")
+	binary := os.Getenv(binaryEnv)
 	if binary == "" {
 		binary = buildPMG(t)
 	}

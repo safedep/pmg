@@ -1,2 +1,6 @@
 scripts/mdm/standalone/** text eol=lf
 scripts/mdm/windows/*.ps1 text eol=lf
+# pmg embeds the template. The YAML merge of setup install reads a CRLF line
+# end as two line ends, so a CRLF checkout on Windows grows the config file on
+# each install.
+config/config.template.yml text eol=lf
