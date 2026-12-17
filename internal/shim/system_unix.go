@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/internal/platform"
 )
 
@@ -55,6 +56,13 @@ func (l systemLayout) installPath() error {
 func (l systemLayout) removePath() error { return platform.RemoveSystemProfile(l.ProfilePath) }
 
 func (l systemLayout) pathInstalled() bool { return platform.SystemProfileInstalled(l.ProfilePath) }
+
+func (l systemLayout) pathFootprint() []toolcontract.Wrote {
+	if !l.pathInstalled() {
+		return nil
+	}
+	return []toolcontract.Wrote{{Kind: toolcontract.WroteFile, Path: l.ProfilePath}}
+}
 
 // validateBinary rejects binaries unsafe for system-wide shims. Shims
 // hard-code this path, so the binary must be executable by all users, not

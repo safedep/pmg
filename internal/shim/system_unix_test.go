@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/internal/platform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,7 +60,17 @@ func TestSystemShimManagerInstallAndRemove(t *testing.T) {
 	assert.Contains(t, string(profile), mgr.GetBinDir())
 	assert.Contains(t, string(profile), platform.SystemProfileMarker)
 
+	footprint := mgr.Footprint()
+	assert.Contains(t, footprint, toolcontract.Wrote{Kind: toolcontract.WroteDirectory, Path: SystemBinDir(), Scope: toolcontract.ScopeSystem})
+	assert.Contains(t, footprint, toolcontract.Wrote{Kind: toolcontract.WroteFile, Path: npmShim, Scope: toolcontract.ScopeSystem})
+	assert.Contains(t, footprint, toolcontract.Wrote{Kind: toolcontract.WroteFile, Path: SystemProfilePath(), Scope: toolcontract.ScopeSystem})
+
+	// A second system install with nothing to change must not write: not the
+	// shims, not their folder and not the profile.d file.
+	old := setOldTimes(t, SystemBinDir(), npmShim, SystemProfilePath())
 	require.NoError(t, mgr.Install())
+	assertTimes(t, old, SystemBinDir(), npmShim, SystemProfilePath())
+	assert.Equal(t, footprint, mgr.Footprint())
 	profile2, err := os.ReadFile(SystemProfilePath())
 	require.NoError(t, err)
 	assert.Equal(t, string(profile), string(profile2))
@@ -67,6 +78,7 @@ func TestSystemShimManagerInstallAndRemove(t *testing.T) {
 	require.NoError(t, mgr.Remove())
 	assert.False(t, SystemShimsInstalled())
 	assert.False(t, SystemProfileInstalled())
+	assert.Empty(t, mgr.Footprint())
 	require.NoError(t, mgr.Remove())
 }
 

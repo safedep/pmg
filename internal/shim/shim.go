@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/fsutil"
@@ -224,6 +225,15 @@ func (m *ShimManager) writeShimScript(pm string) error {
 	shimPath := filepath.Join(m.config.BinDir, shimFileName(pm))
 	content := shimScript(m.config.PMGBin, pm)
 
+	// A second install must not touch a shim that is already correct. The
+	// mode and the owner still get fixed, which does not change the file time.
+	if regularFileHolds(shimPath, content) {
+		if m.config.System != nil {
+			return platform.ProtectSystemPath(shimPath, 0o755)
+		}
+		return os.Chmod(shimPath, 0o755)
+	}
+
 	if m.config.System != nil {
 		return replaceSystemShim(shimPath, content)
 	}
@@ -234,6 +244,46 @@ func (m *ShimManager) writeShimScript(pm string) error {
 	// WriteFile honors the process umask (e.g. root umask 077 births the shim
 	// as 0700); chmod so the shim stays executable by every user.
 	return os.Chmod(shimPath, 0o755)
+}
+
+// regularFileHolds reports whether path is a regular file, not a link, with
+// exactly content.
+func regularFileHolds(path, content string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && string(data) == content
+}
+
+// Footprint names the entries of this install that pmg owns: the shim
+// folder, each shim in it, and the entry that puts the folder on PATH.
+func (m *ShimManager) Footprint() []toolcontract.Wrote {
+	scope := toolcontract.ScopeUser
+	if m.config.System != nil {
+		scope = toolcontract.ScopeSystem
+	}
+
+	var entries []toolcontract.Wrote
+	if info, err := os.Lstat(m.config.BinDir); err == nil && info.IsDir() {
+		entries = append(entries, toolcontract.Wrote{Kind: toolcontract.WroteDirectory, Path: m.config.BinDir})
+		for _, path := range shimFiles(m.config.BinDir) {
+			entries = append(entries, toolcontract.Wrote{Kind: toolcontract.WroteFile, Path: path})
+		}
+	}
+
+	switch {
+	case m.config.System != nil:
+		entries = append(entries, m.config.System.pathFootprint()...)
+	case !m.config.SkipUserPath:
+		entries = append(entries, m.userPathFootprint()...)
+	}
+
+	for i := range entries {
+		entries[i].Scope = scope
+	}
+	return entries
 }
 
 // replaceSystemShim writes and secures a sibling first, then renames it over

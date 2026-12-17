@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/safedep/dry/toolcontract"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -113,9 +116,31 @@ func TestAliasInstallIdempotent(t *testing.T) {
 
 	mgr := newTestAliasManager(t, testConfigDir(t, home))
 	require.NoError(t, mgr.Install())
-	require.NoError(t, mgr.Install())
 
-	data, err := os.ReadFile(filepath.Join(home, ".zshrc"))
+	zshrc := filepath.Join(home, ".zshrc")
+	rcPath := mgr.GetRcPath()
+	wantFootprint := []toolcontract.Wrote{
+		{Kind: toolcontract.WroteFile, Path: rcPath, Scope: toolcontract.ScopeUser},
+		{Kind: contract.WroteShellBlock, Path: zshrc, Scope: toolcontract.ScopeUser},
+	}
+	footprint, err := mgr.Footprint()
+	require.NoError(t, err)
+	assert.Equal(t, wantFootprint, footprint)
+
+	// A second install with nothing to change must not write the alias file
+	// or the shell startup file.
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, p := range []string{rcPath, zshrc} {
+		require.NoError(t, os.Chtimes(p, old, old))
+	}
+	require.NoError(t, mgr.Install())
+	for _, p := range []string{rcPath, zshrc} {
+		info, err := os.Stat(p)
+		require.NoError(t, err)
+		assert.Equal(t, old, info.ModTime(), "%s changed", p)
+	}
+
+	data, err := os.ReadFile(zshrc)
 	require.NoError(t, err)
 
 	count := 0
