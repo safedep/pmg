@@ -405,6 +405,14 @@ func checkEventLogDirResult(skipEventLogging bool, logDir, configDir string, pro
 		}
 	}
 	if !probe {
+		if !dirWritable(logDir) {
+			_, fix := config.UnwritableConfigDirRemedy(configDir)
+			return doctor.CheckResult{
+				Status:  doctor.StatusFail,
+				Message: "Event log directory not writable",
+				Fix:     fix,
+			}
+		}
 		return doctor.CheckResult{
 			Status:  doctor.StatusPass,
 			Message: "Event log directory found",

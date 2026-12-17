@@ -164,14 +164,15 @@ func (a *AliasManager) GetRcPath() string {
 	return a.rcFileManager.GetRcPath()
 }
 
-// IsInstalled checks if the PMG aliases are sourced in any of the shell config files.
+// IsInstalled reports whether a shell config file sources the alias file and
+// the alias file exists. A source line without the file defines no alias.
 func (a *AliasManager) IsInstalled() (bool, error) {
 	homeDir, err := config.UserHomeDir()
 	if err != nil {
 		return false, err
 	}
 
-	return len(RcFilesWith(a.config.Shells, homeDir, isAliasSourceLine)) > 0, nil
+	return fileExists(a.GetRcPath()) && len(RcFilesWith(a.config.Shells, homeDir, isAliasSourceLine)) > 0, nil
 }
 
 // Footprint names the entries that the aliases own: the alias file and the

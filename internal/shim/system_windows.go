@@ -50,6 +50,10 @@ func systemConfigFile() string {
 	return config.SystemConfigFilePath()
 }
 
+// systemShimProtected reports whether the shim at path carries the PMG owner
+// and the protected DACL.
+func systemShimProtected(path string) bool { return platform.RequireProtected(path) == nil }
+
 func (l systemLayout) vendorDir() string { return filepath.Dir(l.ProductDir) }
 
 // systemInstallPresent looks at the footprint: the shim directory on disk or

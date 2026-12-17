@@ -27,14 +27,7 @@ const issueSetupFailed toolcontract.IssueCode = "SETUP_FAILED"
 // now. The config file is not one of them: pmg setup remove keeps it.
 func footprint(scope toolcontract.Scope) ([]toolcontract.Wrote, error) {
 	if scope == toolcontract.ScopeSystem {
-		if !platform.Supports(platform.SystemInstall) {
-			return nil, nil
-		}
-		shimMgr, err := shim.NewSystemShimManager()
-		if err != nil {
-			return nil, fmt.Errorf("failed to create system shim manager: %w", err)
-		}
-		return shimMgr.Footprint(), nil
+		return systemFootprint()
 	}
 
 	var entries []toolcontract.Wrote
@@ -58,6 +51,19 @@ func footprint(scope toolcontract.Scope) ([]toolcontract.Wrote, error) {
 	// The alias source block and the shim PATH block can share one shell
 	// startup file. The report names the file once.
 	return uniqueEntries(append(entries, shimMgr.Footprint()...)), nil
+}
+
+// systemFootprint is a variable so that a test does not see the system setup
+// of the host.
+var systemFootprint = func() ([]toolcontract.Wrote, error) {
+	if !platform.Supports(platform.SystemInstall) {
+		return nil, nil
+	}
+	shimMgr, err := shim.NewSystemShimManager()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create system shim manager: %w", err)
+	}
+	return shimMgr.Footprint(), nil
 }
 
 func uniqueEntries(entries []toolcontract.Wrote) []toolcontract.Wrote {
@@ -181,13 +187,26 @@ func sameEntries(a, b []toolcontract.Wrote) bool {
 
 // stamp is the mode, the time and the content digest of a path, or "" when
 // the path does not exist. A write of the same bytes still changes the
-// stamp, because it changes the time.
+// stamp, because it changes the time. A link adds its target and the stamp
+// of the file it points to, because setup writes through a link to the
+// config file.
 func stamp(path string) string {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return ""
 	}
 	s := fmt.Sprintf("%v %d", info.Mode(), info.ModTime().UnixNano())
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return s
+		}
+		s += " -> " + target
+		if info, err = os.Stat(path); err != nil {
+			return s
+		}
+		s += fmt.Sprintf(" %v %d", info.Mode(), info.ModTime().UnixNano())
+	}
 	if info.Mode().IsRegular() {
 		if data, err := os.ReadFile(path); err == nil {
 			s += fmt.Sprintf(" %x", sha256.Sum256(data))

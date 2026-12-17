@@ -45,6 +45,12 @@
   tier: P1
   guarantee: "pmg setup install -o json reports what it changed. A second run with nothing to change reports changed false and names the same entries. pmg setup remove -o json removes the shims."
   labels: [shims, offline, contract]
+- id: setup/install/json-start-failure
+  title: "pmg setup install -o json prints a report when pmg fails before setup runs"
+  category: setup
+  tier: P1
+  guarantee: "Under -o json, stdout holds only the JSON document. When pmg fails before setup runs, such as on an event log that it cannot open, pmg setup install -o json still prints one report. --debug does not write to stdout."
+  labels: [shims, offline, contract]
 - id: setup/status/not-set-up
   title: "pmg status reports an account where setup never ran"
   category: setup

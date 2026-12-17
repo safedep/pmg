@@ -28,6 +28,7 @@ import (
 	"github.com/safedep/pmg/internal/analytics"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/eventlog"
 	"github.com/safedep/pmg/internal/ui"
 	"github.com/safedep/pmg/internal/updatecheck"
@@ -55,8 +56,11 @@ func main() {
 		TraverseChildren: true,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
 			// Each exit path below runs the exit hook, and the hook starts the
-			// background sync. A local-only status run must start none.
-			if setup.LocalOnly(cmd) {
+			// background sync. A local-only status run must start none. A
+			// caller of -o json waits for the end of the process, so a
+			// detached sync child must not outlive it.
+			jsonOutput := contract.JSONRequested(cmd)
+			if setup.LocalOnly(cmd) || jsonOutput {
 				audit.SuppressBackgroundSync()
 			}
 
@@ -72,8 +76,9 @@ func main() {
 				setLogEnv("APP_LOG_LEVEL", "debug")
 			}
 
-			// Skip stdout logging when debugging is not enabled
-			if !debug {
+			// Skip stdout logging when debugging is not enabled. Under -o json,
+			// stdout holds only the document, so debug logs go to --log only.
+			if !debug || jsonOutput {
 				setLogEnv("APP_LOG_SKIP_STDOUT_LOGGER", "true")
 			}
 
@@ -110,16 +115,18 @@ func main() {
 			// config-dependent initialization (event logging, audit) runs, so a
 			// managed flag like --skip-event-log cannot take effect first.
 			if err := config.RejectManagedFlagOverrides(cmd); err != nil {
-				ui.ErrorExit(err)
+				setup.ExitBeforeRun(cmd, err)
 			}
 
 			if err := config.InitError(); err != nil {
-				ui.ErrorExit(err)
+				setup.ExitBeforeRun(cmd, err)
 			}
 
 			// A read-only command logs no event, so it writes no event log
-			// and opens no sync database.
-			if !setup.ReadOnly(cmd) {
+			// and opens no sync database. Under -o json only a setup report
+			// changes the machine. The other documents only read, so an event
+			// log that pmg cannot open must not stop them.
+			if !setup.ReadOnly(cmd) && (!jsonOutput || setup.WritesReport(cmd)) {
 				initAudit(cmd)
 			}
 
@@ -148,7 +155,7 @@ func main() {
 				cloudpolicy.Global().LoadAtStart(config.Get())
 			}
 			if err := config.RejectCloudPolicyFlagOverrides(cmd); err != nil {
-				ui.ErrorExit(err)
+				setup.ExitBeforeRun(cmd, err)
 			}
 
 			config.FinalizeDependencyCooldownOverride()
@@ -277,17 +284,17 @@ func initAudit(cmd *cobra.Command) {
 	}
 
 	if eventlogErr != nil {
-		ui.ErrorExit(eventlogInitError(eventlogErr))
+		setup.ExitBeforeRun(cmd, eventlogInitError(eventlogErr))
 	}
 
 	if endpointIDCheckWanted(cmd) {
 		if err := audit.CheckEndpointID(config.Get()); err != nil {
-			ui.ErrorExit(err)
+			setup.ExitBeforeRun(cmd, err)
 		}
 	}
 
 	if err := audit.Initialize(config.Get()); err != nil {
-		ui.ErrorExit(err)
+		setup.ExitBeforeRun(cmd, err)
 	}
 }
 

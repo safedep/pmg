@@ -23,7 +23,9 @@ func TestShadowedFixIsEmptyOffWindows(t *testing.T) {
 }
 
 // os.Chmod cannot make a directory unwritable on Windows, so the probe
-// succeeds there and the failure path never runs.
+// succeeds there and the failure path never runs. pmg status checks without
+// the probe file, and must still see the folder that every other command
+// fails on.
 func TestCheckEventLogDirResultUnwritable(t *testing.T) {
 	configDir := "/home/dev/.config/safedep/pmg"
 	if os.Geteuid() == 0 {
@@ -35,11 +37,13 @@ func TestCheckEventLogDirResultUnwritable(t *testing.T) {
 		require.NoError(t, os.Chmod(dir, 0o755))
 	})
 
-	result := checkEventLogDirResult(false, dir, configDir, true)
-	assert.Equal(t, doctor.StatusFail, result.Status)
-	assert.Equal(t, "Event log directory not writable", result.Message)
 	_, expectedFix := config.UnwritableConfigDirRemedy(configDir)
-	assert.Equal(t, expectedFix, result.Fix)
+	for _, probe := range []bool{true, false} {
+		result := checkEventLogDirResult(false, dir, configDir, probe)
+		assert.Equal(t, doctor.StatusFail, result.Status, "probe %t", probe)
+		assert.Equal(t, "Event log directory not writable", result.Message, "probe %t", probe)
+		assert.Equal(t, expectedFix, result.Fix, "probe %t", probe)
+	}
 }
 
 // A managed config that PMG ignores drops global_lockdown on the machine,

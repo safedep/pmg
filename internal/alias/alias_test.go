@@ -196,6 +196,25 @@ func TestAliasDetectionIgnoresUnrelatedRcPaths(t *testing.T) {
 	assert.NotContains(t, string(data), aliasSourceMarker)
 }
 
+// pmg status reads an alias setup as protection. A source line whose alias
+// file is gone defines no alias, so it must not count.
+func TestAliasIsInstalledNeedsTheAliasFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/zsh")
+	mgr := newTestAliasManager(t, testConfigDir(t, home))
+	require.NoError(t, mgr.Install())
+
+	installed, err := mgr.IsInstalled()
+	require.NoError(t, err)
+	assert.True(t, installed)
+
+	require.NoError(t, os.Remove(mgr.GetRcPath()))
+	installed, err = mgr.IsInstalled()
+	require.NoError(t, err)
+	assert.False(t, installed)
+}
+
 func TestAliasInstallReplacesStaleSourceLine(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

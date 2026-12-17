@@ -225,13 +225,16 @@ func (m *ShimManager) writeShimScript(pm string) error {
 	shimPath := filepath.Join(m.config.BinDir, shimFileName(pm))
 	content := shimScript(m.config.PMGBin, pm)
 
-	// A second install must not touch a shim that is already correct. The
-	// mode and the owner still get fixed, which does not change the file time.
+	// A second install must not touch a shim that is already correct. A
+	// system shim stays only when only root can change it: a chown does not
+	// revoke a write handle that another account opened before it.
 	if regularFileHolds(shimPath, content) {
-		if m.config.System != nil {
-			return platform.ProtectSystemPath(shimPath, 0o755)
+		if m.config.System == nil {
+			return os.Chmod(shimPath, 0o755)
 		}
-		return os.Chmod(shimPath, 0o755)
+		if systemShimProtected(shimPath) {
+			return nil
+		}
 	}
 
 	if m.config.System != nil {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
@@ -43,6 +44,7 @@ func NewInstallCommand() *cobra.Command {
 	var output *contract.Format
 	cmd := &cobra.Command{
 		Use:          "install",
+		Annotations:  map[string]string{setupReportAnnotation: "true"},
 		Short:        "Setup PMG config, aliases, and shims for package managers (npm, pnpm, pip, and more)",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -71,16 +73,45 @@ func writeSetupReport(cmd *cobra.Command, system bool, action func() error) erro
 	// detached sync child must not outlive it.
 	audit.SuppressBackgroundSync()
 
-	scope := toolcontract.ScopeUser
-	if system {
-		scope = toolcontract.ScopeSystem
-	}
 	var report toolcontract.Report
-	contract.WithMessagesOnStderr(func() { report = reportSetup(scope, action) })
+	contract.WithMessagesOnStderr(func() { report = reportSetup(setupScope(system), action) })
 	if err := contract.Write(cmd.OutOrStdout(), report); err != nil {
 		return err
 	}
 	return contract.Exit(cmd, report.Result.ExitCode())
+}
+
+// setupReportAnnotation marks a setup command that prints a report under
+// -o json.
+const setupReportAnnotation = "pmg.setup-report"
+
+// ExitBeforeRun ends cmd with err when the root fails before cmd runs. A
+// setup command under -o json still prints its report, so its reader gets
+// one document. The message goes to stderr.
+func ExitBeforeRun(cmd *cobra.Command, err error) {
+	code := 1
+	if WritesReport(cmd) && contract.JSONRequested(cmd) {
+		system := cmd.Flags().Lookup("system")
+		report := reportSetup(setupScope(system != nil && system.Value.String() == "true"), func() error { return err })
+		if werr := contract.Write(cmd.OutOrStdout(), report); werr != nil {
+			log.Warnf("failed to write the setup report: %v", werr)
+		}
+		code = report.Result.ExitCode()
+	}
+	ui.ErrorExitWithCode(err, code)
+}
+
+// WritesReport reports whether cmd is a setup command that changes the
+// machine and prints a report under -o json.
+func WritesReport(cmd *cobra.Command) bool {
+	return cmd.Annotations[setupReportAnnotation] == "true"
+}
+
+func setupScope(system bool) toolcontract.Scope {
+	if system {
+		return toolcontract.ScopeSystem
+	}
+	return toolcontract.ScopeUser
 }
 
 func install(system bool) error {
@@ -181,6 +212,7 @@ func NewRemoveCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:          "remove",
+		Annotations:  map[string]string{setupReportAnnotation: "true"},
 		Short:        "Removes pmg aliases and shims from the user's shell config.",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

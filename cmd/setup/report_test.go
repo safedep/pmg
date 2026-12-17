@@ -38,6 +38,11 @@ func useTempHome(t *testing.T) string {
 	t.Setenv("PMG_CACHE_DIR", "")
 	config.Reload()
 	t.Cleanup(config.Reload)
+
+	// A system setup of pmg on the host is not part of the account.
+	saved := systemFootprint
+	systemFootprint = func() ([]toolcontract.Wrote, error) { return nil, nil }
+	t.Cleanup(func() { systemFootprint = saved })
 	return home
 }
 
@@ -55,6 +60,7 @@ func TestReportSetupResultFollowsTheErrorAndTheChange(t *testing.T) {
 
 	tests := []struct {
 		name        string
+		linkConfig  bool
 		action      func() error
 		wantResult  toolcontract.Result
 		wantExit    int
@@ -64,6 +70,8 @@ func TestReportSetupResultFollowsTheErrorAndTheChange(t *testing.T) {
 		{name: "no change", action: func() error { return nil },
 			wantResult: toolcontract.ResultOK, wantExit: 0},
 		{name: "a change", action: writeConfig,
+			wantResult: toolcontract.ResultOK, wantExit: 0, wantChanged: true},
+		{name: "a change through a linked config file", linkConfig: true, action: writeConfig,
 			wantResult: toolcontract.ResultOK, wantExit: 0, wantChanged: true},
 		{name: "an error after a change", action: func() error { return errors.Join(writeConfig(), errors.New("disk full")) },
 			wantResult: toolcontract.ResultPartial, wantExit: 10, wantChanged: true, wantIssue: issueSetupFailed},
@@ -78,6 +86,13 @@ func TestReportSetupResultFollowsTheErrorAndTheChange(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			useTempHome(t)
 			require.NoError(t, os.MkdirAll(config.Get().ConfigDir(), 0o700))
+			if tt.linkConfig {
+				target := filepath.Join(t.TempDir(), "config.yml")
+				require.NoError(t, os.WriteFile(target, []byte("paranoid: false\n"), 0o600))
+				if err := os.Symlink(target, config.Get().UserConfigFilePath()); err != nil {
+					t.Skipf("this account cannot create a link: %v", err)
+				}
+			}
 
 			report := reportSetup(toolcontract.ScopeUser, tt.action)
 

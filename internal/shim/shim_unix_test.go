@@ -108,6 +108,13 @@ func TestShimManagerInstallIdempotent(t *testing.T) {
 	assertTimes(t, old, binDir, npmShim, bashrc)
 	assert.Equal(t, wantFootprint, mgr.Footprint())
 
+	// A kept shim still gets its mode back, so other shells can run it.
+	require.NoError(t, os.Chmod(npmShim, 0o700))
+	require.NoError(t, mgr.Install())
+	info, err := os.Stat(npmShim)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+
 	content, err := os.ReadFile(bashrc)
 	require.NoError(t, err)
 

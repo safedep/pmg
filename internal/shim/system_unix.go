@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/internal/platform"
@@ -32,6 +33,18 @@ func newSystemLayout() (systemLayout, error) {
 func (systemLayout) validateConfig() error { return nil }
 
 func systemInstallPresent() bool { return SystemShimsInstalled() }
+
+// systemShimProtected reports whether only the installing account, root on a
+// real system install, can change the shim at path: it owns the shim, no
+// group or other may write it, and no other name links it.
+func systemShimProtected(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid() && st.Nlink == 1
+}
 
 // protect forces root ownership on both directories pmg owns even when
 // pre-created, so weaker modes are not inherited.

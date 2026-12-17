@@ -54,6 +54,17 @@ func (f *Format) Type() string { return "format" }
 // JSON reports whether the command prints one JSON document.
 func (f *Format) JSON() bool { return *f == FormatJSON }
 
+// JSONRequested reports whether cmd prints one JSON document. The root reads
+// it before the command runs, so nothing else reaches stdout.
+func JSONRequested(cmd *cobra.Command) bool {
+	f := cmd.Flags().Lookup("output")
+	if f == nil {
+		return false
+	}
+	format, ok := f.Value.(*Format)
+	return ok && format.JSON()
+}
+
 // AddOutputFlag adds -o, --output to cmd.
 func AddOutputFlag(cmd *cobra.Command) *Format {
 	f := FormatText

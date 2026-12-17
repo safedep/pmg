@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -96,4 +97,42 @@ func TestShowMarksTheKeysThatGlobalLockdownKeeps(t *testing.T) {
 	assert.Equal(t, false, skip.Value)
 	assert.Equal(t, toolcontract.Origin{Layer: toolcontract.LayerDefault}, skip.Origin)
 	assert.Nil(t, skip.Locked)
+}
+
+// pmg runs on the defaults when it ignores a config file that does not
+// decode. config show must not send an admin to that file for a value, nor
+// say that the file locks a key.
+func TestShowNamesNoIgnoredFileAsTheOrigin(t *testing.T) {
+	const content = "global_lockdown: true\nparanoid: true\ndependency_cooldown:\n  days: abc\n"
+	tests := []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{"per-user file", func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte(content), 0o644))
+			t.Setenv("PMG_CONFIG_DIR", dir)
+		}},
+		{"managed file", func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte(content), 0o644))
+			useManagedConfigDir(t, dir)
+			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PMG_SKIP_EVENT_LOGGING", "true")
+			tt.setup(t)
+			initConfig()
+			t.Cleanup(initConfig)
+			require.Error(t, errors.Join(Get().IgnoredConfigError(), Get().ManagedConfigError()))
+
+			paranoid := showKey(t, Show(func(string) bool { return false }), "paranoid")
+
+			assert.Equal(t, false, paranoid.Value)
+			assert.Equal(t, toolcontract.Origin{Layer: toolcontract.LayerDefault}, paranoid.Origin)
+			assert.Nil(t, paranoid.Locked)
+		})
+	}
 }

@@ -13,9 +13,11 @@ package of `safedep/dry`.
 | `pmg status -o json` | A status report |
 | `pmg config show --origin -o json` | The effective config with the origin of each value |
 
-Each command prints one JSON document on stdout. PMG prints its messages on stderr. Within the
-major of the contract, PMG only adds fields and values. A reader must accept a field or a value
-that it does not know.
+Each command prints one JSON document on stdout. PMG prints its messages on stderr. With
+`--debug`, PMG writes debug logs only to the `--log` file. A setup command prints its report also
+when PMG fails before the command runs. Under `-o json`, PMG starts no background sync. Only
+`setup install` and `setup remove` open the event log. Within the major of the contract, PMG only
+adds fields and values. A reader must accept a field or a value that it does not know.
 
 ## Version
 

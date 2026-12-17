@@ -42,9 +42,16 @@ func Show(flagChanged func(name string) bool) toolcontract.ConfigShow {
 	if r.IsManaged() {
 		fileLayer = toolcontract.LayerManaged
 	}
-	fileKeys, err := readConfigFileKeys(r.configFilePath)
-	if err != nil && !os.IsNotExist(err) {
-		log.Warnf("failed to read the keys of %s: %v", r.configFilePath, err)
+	// A file that pmg ignores sets no value, so it is the origin of no key.
+	var fileKeys map[string]any
+	var locked []string
+	if r.ignoredConfigErr == nil && (!r.IsManaged() || r.managedConfigErr == nil) {
+		var err error
+		fileKeys, err = readConfigFileKeys(r.configFilePath)
+		if err != nil && !os.IsNotExist(err) {
+			log.Warnf("failed to read the keys of %s: %v", r.configFilePath, err)
+		}
+		locked = r.ManagedFileLockedKeys(keys)
 	}
 
 	flags := map[string]string{}
@@ -56,8 +63,6 @@ func Show(flagChanged func(name string) bool) toolcontract.ConfigShow {
 			flags[key] = "--" + f.name
 		}
 	}
-
-	locked := r.ManagedFileLockedKeys(keys)
 
 	show := toolcontract.ConfigShow{
 		File:        r.ConfigFilePath(),
