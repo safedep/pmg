@@ -25,6 +25,7 @@ func NewConfigCommand() *cobra.Command {
 	cmd.AddCommand(newSetCommand())
 	cmd.AddCommand(newEditCommand())
 	cmd.AddCommand(newPathCommand())
+	cmd.AddCommand(newShowCommand())
 
 	return cmd
 }

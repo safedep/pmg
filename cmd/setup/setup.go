@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/alias"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/platform"
 	"github.com/safedep/pmg/internal/shim"
 	"github.com/safedep/pmg/internal/ui"
@@ -38,6 +40,7 @@ func NewSetupCommand() *cobra.Command {
 
 func NewInstallCommand() *cobra.Command {
 	var system bool
+	var output *contract.Format
 	cmd := &cobra.Command{
 		Use:          "install",
 		Short:        "Setup PMG config, aliases, and shims for package managers (npm, pnpm, pip, and more)",
@@ -49,12 +52,35 @@ func NewInstallCommand() *cobra.Command {
 			if system {
 				audit.SuppressBackgroundSync()
 			}
+			if output.JSON() {
+				return writeSetupReport(cmd, system, func() error { return install(system) })
+			}
 			fmt.Print(ui.GeneratePMGBanner(version.Version, version.Commit))
 			return install(system)
 		},
 	}
 	cmd.Flags().BoolVar(&system, "system", false, "Install system-wide for all users (Linux as root, Windows as administrator)")
+	output = contract.AddOutputFlag(cmd)
 	return cmd
+}
+
+// writeSetupReport runs action and prints its report as the only document on
+// stdout. The exit code follows the result of the report.
+func writeSetupReport(cmd *cobra.Command, system bool, action func() error) error {
+	// A caller that reads the report waits for the end of the process. A
+	// detached sync child must not outlive it.
+	audit.SuppressBackgroundSync()
+
+	scope := toolcontract.ScopeUser
+	if system {
+		scope = toolcontract.ScopeSystem
+	}
+	var report toolcontract.Report
+	contract.WithMessagesOnStderr(func() { report = reportSetup(scope, action) })
+	if err := contract.Write(cmd.OutOrStdout(), report); err != nil {
+		return err
+	}
+	return contract.Exit(cmd, report.Result.ExitCode())
 }
 
 func install(system bool) error {
@@ -151,6 +177,7 @@ func NewRemoveCommand() *cobra.Command {
 	var (
 		removeConfig bool
 		system       bool
+		output       *contract.Format
 	)
 	cmd := &cobra.Command{
 		Use:          "remove",
@@ -158,6 +185,9 @@ func NewRemoveCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			audit.SuppressBackgroundSync()
+			if output.JSON() {
+				return writeSetupReport(cmd, system, func() error { return remove(system, removeConfig) })
+			}
 			fmt.Print(ui.GeneratePMGBanner(version.Version, version.Commit))
 			return remove(system, removeConfig)
 		},
@@ -165,6 +195,7 @@ func NewRemoveCommand() *cobra.Command {
 
 	cmd.Flags().BoolVar(&removeConfig, "config-file", false, "Remove the config file")
 	cmd.Flags().BoolVar(&system, "system", false, "Remove system-wide install (Linux as root, Windows as administrator)")
+	output = contract.AddOutputFlag(cmd)
 	return cmd
 }
 

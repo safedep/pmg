@@ -57,6 +57,37 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  # The conformance harness of the SafeDep tool contract runs in run-test as a
+  # normal account, where the status case and the system case skip. This job
+  # runs every case as root on a disposable runner. Strict mode fails a case
+  # that cannot run, so a broken network sandbox does not pass in silence.
+  tool-contract:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      # The system install accepts only a pmg binary that root owns, in a
+      # folder that no other account can write.
+      - name: Run the tool contract harness as root
+        run: |
+          go build -o pmg .
+          go test -c -o toolcontract.test ./test/toolcontract
+          sudo install -d -m 0755 /opt/pmg-conformance
+          sudo install -m 0755 pmg /opt/pmg-conformance/pmg
+          sudo env PMG_BIN=/opt/pmg-conformance/pmg PMG_CONFORMANCE_DISPOSABLE_HOST=1 SAFEDEP_CONFORMANCE_STRICT=1 \
+            ./toolcontract.test -test.v -test.run TestToolContract
+
   # The enforcement BPF object is committed, so a release build needs no
   # clang. This job rebuilds it with the pinned clang and fails when the
   # result differs, so the source and the object cannot drift apart.

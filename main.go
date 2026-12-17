@@ -117,28 +117,10 @@ func main() {
 				ui.ErrorExit(err)
 			}
 
-			// Initialize event logging
-			var eventlogErr error
-			if logFile != "" {
-				// If a custom log file is specified, use it for event logging too
-				eventlogErr = eventlog.InitializeWithFile(logFile)
-			} else {
-				// Otherwise use the default log directory
-				eventlogErr = eventlog.Initialize()
-			}
-
-			if eventlogErr != nil {
-				ui.ErrorExit(eventlogInitError(eventlogErr))
-			}
-
-			if endpointIDCheckWanted(cmd) {
-				if err := audit.CheckEndpointID(config.Get()); err != nil {
-					ui.ErrorExit(err)
-				}
-			}
-
-			if err := audit.Initialize(config.Get()); err != nil {
-				ui.ErrorExit(err)
+			// A read-only command logs no event, so it writes no event log
+			// and opens no sync database.
+			if !setup.ReadOnly(cmd) {
+				initAudit(cmd)
 			}
 
 			// The proxy daemon delivers events itself (periodic sync + shutdown
@@ -227,6 +209,7 @@ func main() {
 	cmd.AddCommand(version.NewVersionCommand())
 	cmd.AddCommand(setup.NewSetupCommand())
 	cmd.AddCommand(setup.NewRemoveCommand())
+	cmd.AddCommand(setup.NewStatusCommand())
 	cmd.AddCommand(sandboxCmd.NewCommand())
 	cmd.AddCommand(cloud.NewCloudCommand())
 	cmd.AddCommand(configCmd.NewConfigCommand())
@@ -278,6 +261,33 @@ func main() {
 			os.Exit(ec.ExitCode())
 		}
 		os.Exit(1)
+	}
+}
+
+// initAudit starts the event log and the audit sinks. Event logging is
+// mandatory, so a failure ends the command.
+func initAudit(cmd *cobra.Command) {
+	var eventlogErr error
+	if logFile != "" {
+		// If a custom log file is specified, use it for event logging too
+		eventlogErr = eventlog.InitializeWithFile(logFile)
+	} else {
+		// Otherwise use the default log directory
+		eventlogErr = eventlog.Initialize()
+	}
+
+	if eventlogErr != nil {
+		ui.ErrorExit(eventlogInitError(eventlogErr))
+	}
+
+	if endpointIDCheckWanted(cmd) {
+		if err := audit.CheckEndpointID(config.Get()); err != nil {
+			ui.ErrorExit(err)
+		}
+	}
+
+	if err := audit.Initialize(config.Get()); err != nil {
+		ui.ErrorExit(err)
 	}
 }
 

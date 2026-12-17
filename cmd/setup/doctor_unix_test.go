@@ -35,7 +35,7 @@ func TestCheckEventLogDirResultUnwritable(t *testing.T) {
 		require.NoError(t, os.Chmod(dir, 0o755))
 	})
 
-	result := checkEventLogDirResult(false, dir, configDir)
+	result := checkEventLogDirResult(false, dir, configDir, true)
 	assert.Equal(t, doctor.StatusFail, result.Status)
 	assert.Equal(t, "Event log directory not writable", result.Message)
 	_, expectedFix := config.UnwritableConfigDirRemedy(configDir)

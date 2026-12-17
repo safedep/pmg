@@ -39,6 +39,18 @@
   tier: P1
   guarantee: "pmg setup install provisions shims for supported package managers."
   labels: [shims, offline]
+- id: setup/install/second-run-unchanged
+  title: "a second pmg setup install changes nothing"
+  category: setup
+  tier: P1
+  guarantee: "pmg setup install -o json reports what it changed. A second run with nothing to change reports changed false and names the same entries. pmg setup remove -o json removes the shims."
+  labels: [shims, offline, contract]
+- id: setup/status/not-set-up
+  title: "pmg status reports an account where setup never ran"
+  category: setup
+  tier: P1
+  guarantee: "pmg status -o json prints one report of the SafeDep tool contract. In an account where setup never ran, the state is not_set_up and pmg exits with a code other than zero."
+  labels: [status, offline, contract]
 - id: setup/config/set-adds-missing-section
   title: "pmg config set adds a missing section from the template"
   category: setup
@@ -598,11 +610,11 @@
 
 # config
 - id: config/show/reports-effective-config
-  title: "pmg config prints effective configuration"
+  title: "pmg config show prints the effective config and its origin"
   category: config
-  tier: P2
-  guarantee: "pmg config reports the effective merged configuration."
-  labels: [config, offline]
+  tier: P1
+  guarantee: "pmg config show prints the effective config. With --origin it names the layer and the source of each value, and the JSON form has the origin of each key."
+  labels: [config, offline, contract]
 - id: config/state-dir/holds-run-time-files
   title: "PMG_STATE_DIR holds the files pmg writes at run time"
   category: config
@@ -617,6 +629,12 @@
   tier: P2
   guarantee: "pmg version prints the build version and commit."
   labels: [version, offline]
+- id: version/contract-document
+  title: "pmg version -o json prints the version document of the tool contract"
+  category: version
+  tier: P1
+  guarantee: "pmg version -o json prints the tool, the version, the contract safedep.tool/1 and the use cases, and no banner."
+  labels: [version, offline, contract]
 - id: version/runs-without-home
   title: "pmg starts without HOME"
   category: version
