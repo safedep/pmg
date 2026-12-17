@@ -3,13 +3,14 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/safedep/dry/systemtrust"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/doctor"
-	"github.com/safedep/pmg/internal/platform/platformtest"
 	"github.com/safedep/pmg/internal/shim"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,13 +49,14 @@ func TestCheckManagedConfigResult(t *testing.T) {
 		name       string
 		content    string
 		fileMode   os.FileMode
+		checkErr   error
 		wantStatus doctor.CheckStatus
 		wantText   string
 		wantFix    string
 		skipAsRoot bool
 	}{
 		{name: "only the system account can change it", fileMode: 0o644, wantStatus: doctor.StatusPass, wantText: "Only the system account can change the managed config"},
-		{name: "the group may write it", fileMode: 0o664, wantStatus: doctor.StatusFail, wantText: "config.yml lets its group write it", wantFix: "sudo chmod go-w"},
+		{name: "the group may write it", fileMode: 0o664, checkErr: fmt.Errorf("%w: config.yml lets its group write it", systemtrust.ErrNotSystemControlled), wantStatus: doctor.StatusFail, wantText: "config.yml lets its group write it", wantFix: "sudo chmod go-w"},
 		{name: "the YAML does not load", content: "global_lockdown: [true\n", fileMode: 0o644, wantStatus: doctor.StatusFail, wantText: "Managed config ignored: failed to read config file", wantFix: "Fix the YAML"},
 		{name: "the account cannot read it", fileMode: 0o000, wantStatus: doctor.StatusFail, wantText: "permission denied", wantFix: "Let every account read", skipAsRoot: true},
 	}
@@ -75,7 +77,7 @@ func TestCheckManagedConfigResult(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			require.NoError(t, os.Chmod(path, tc.fileMode))
 			t.Setenv("PMG_CONFIG_DIR", t.TempDir())
-			platformtest.TrustCurrentUser(t)
+			t.Cleanup(config.TrustManagedConfigForTest(func(string) error { return tc.checkErr }))
 			t.Cleanup(config.SetManagedConfigDirForTest(dir))
 
 			result := checkManagedConfigResult(config.Get())

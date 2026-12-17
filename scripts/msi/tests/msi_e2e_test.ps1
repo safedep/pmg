@@ -79,7 +79,7 @@ function Assert-NoPendingRename {
   if ($pending) { Stop-OnFailure "a file operation for pmg waits for a restart: $($pending -join ' | ')" }
 }
 
-# A managed config that pmg did not write. Only Administrators and SYSTEM
+# A managed config that Users can change. Only Administrators and SYSTEM
 # control the vendor folder, so the install keeps the folder and does not
 # move it aside. `pmg setup install --system` refuses the file after the
 # shims are in place, so the install fails at the config step.
@@ -92,11 +92,12 @@ function New-UntrustedConfig {
   if ($LASTEXITCODE -ne 0) { Stop-OnFailure 'icacls could not restrict the vendor folder' }
   New-Item -ItemType Directory -Path $GlobalConfigDir -Force | Out-Null
   Set-Content -LiteralPath $GlobalConfig -Value 'paranoid: true' -Encoding Ascii
+  Set-UntrustedConfig
 }
 
-# Widen the DACL of the managed config. The install requires the exact PMG
-# descriptor, so the next `pmg setup install --system` fails at the config
-# step.
+# Let Users change the managed config. The install merges a managed config
+# only when only Administrators and SYSTEM can change it, so the next
+# `pmg setup install --system` fails at the config step.
 function Set-UntrustedConfig {
   & icacls $GlobalConfig /grant '*S-1-5-32-545:F' | Out-Null
   if ($LASTEXITCODE -ne 0) { Stop-OnFailure 'icacls could not widen the managed config' }

@@ -1,0 +1,16 @@
+# guarantee: pmg config set --system refuses a managed config that an
+# account other than root can change, and leaves the file as it is.
+
+[!enforce] skip 'enforcement needs root, kernel BTF and cgroup v2'
+
+env HOME=$WORK/home
+mkdir $WORK/home
+
+exec pmg config set --system paranoid false
+chmod 0666 /etc/safedep/pmg/config.yml
+
+! exec pmg config set --system paranoid true
+stderr 'Error: systemtrust: the path is not safe from other accounts: /etc/safedep/pmg/config\.yml'
+grep '^paranoid: false$' /etc/safedep/pmg/config.yml
+
+chmod 0644 /etc/safedep/pmg/config.yml
