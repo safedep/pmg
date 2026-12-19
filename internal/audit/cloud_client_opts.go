@@ -21,7 +21,7 @@ import (
 // Runs come minutes or hours apart, so a 15-minute window merges almost
 // none of them. A day leaves one first event and one count per key on each
 // machine. A new override set or a new denial has a new key and goes out at
-// once.
+// once. In CI, each run has its own keys.
 const (
 	hostObservationDedupWindow  = 15 * time.Minute
 	networkPolicyDedupWindow    = 15 * time.Minute
@@ -45,8 +45,26 @@ func pmgDedupRule(
 			if pmgEvent == nil || pmgEvent.GetEventType() != eventType {
 				return nil, false
 			}
-			return key(pmgEvent)
+			parts, ok := key(pmgEvent)
+			if !ok {
+				return nil, false
+			}
+			return append(parts, ciRunDedupKey(event.GetInvocationContext().GetCi())...), true
 		},
+	}
+}
+
+// ciRunDedupKey keeps the events of two CI runs on one machine apart. A
+// re-run keeps the run ID, so the attempt is also in the key.
+func ciRunDedupKey(ci *controltowerv1.EndpointCIContext) []string {
+	if ci == nil {
+		return nil
+	}
+	return []string{
+		ci.GetProvider().String(),
+		ci.GetRepository(),
+		ci.GetRunId(),
+		ci.GetMetadata()["run_attempt"],
 	}
 }
 
