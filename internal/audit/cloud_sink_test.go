@@ -278,6 +278,42 @@ func TestCloudSinkDeduplicatesAcrossInvocations(t *testing.T) {
 	assert.Equal(t, []uint64{1}, repeatCounts(transport))
 }
 
+// A self-hosted runner keeps one WAL for many CI runs.
+func TestCloudSinkKeepsCIRunsApart(t *testing.T) {
+	walPath := t.TempDir() + "/test-sync.db"
+	ciRun := func(repository, runID, attempt string) environment.CI {
+		return environment.CI{
+			Provider:   environment.CIProviderGitHubActions,
+			Repository: repository,
+			RunID:      runID,
+			Metadata:   map[string]string{"run_attempt": attempt},
+		}
+	}
+
+	for _, ci := range []environment.CI{
+		ciRun("safedep/pmg", "101", "1"),
+		ciRun("safedep/pmg", "101", "1"),
+		ciRun("safedep/pmg", "101", "2"),
+		ciRun("safedep/pmg", "102", "1"),
+		ciRun("safedep/vet", "102", "1"),
+	} {
+		sink := newTestCloudSinkAtPath(t, walPath)
+		sink.env = environment.New(ci)
+		require.NoError(t, sink.Handle(context.Background(), AuditEvent{
+			Type:            EventTypeProxyHostObserved,
+			HostObservation: HostObservation{Hostname: "registry.example.com", Method: "CONNECT"},
+		}))
+		require.NoError(t, sink.Close())
+	}
+
+	transport := &mockTransport{}
+	assert.Equal(t, 4, drainWAL(t, walPath, transport), "one event for each run and attempt")
+
+	expireDedupWindows(t, walPath)
+	assert.Equal(t, 1, drainWAL(t, walPath, transport))
+	assert.Equal(t, []uint64{1}, repeatCounts(transport))
+}
+
 // Every sandboxed run in a repository with a saved overlay logs the same
 // overrides. The translation lists them in map order, which changes from run
 // to run, and the runs must still collapse.
