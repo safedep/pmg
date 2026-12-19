@@ -55,7 +55,7 @@ func TestClassifyExit(t *testing.T) {
 
 		assert.True(t, d.transparent)
 		assert.Equal(t, 2, d.code)
-		assert.Equal(t, "↳ pmg: pnpm exited with code 2\n↳ pmg: sandbox recorded 2 denial(s) during this run. Run `pmg sandbox explain --last` to inspect.", d.message)
+		assert.Equal(t, "↳ pmg: pnpm exited with code 2\n↳ pmg: sandbox recorded 2 denial(s) during this run. Run `pmg sandbox violations list` to inspect.", d.message)
 		assert.True(t, d.notice)
 	})
 

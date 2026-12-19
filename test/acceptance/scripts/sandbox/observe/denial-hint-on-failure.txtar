@@ -9,13 +9,13 @@ env PMG_CACHE_DIR=$WORK/cache
 cd $WORK/proj
 
 ! exec pmg sandbox exec -- cat .env
-stderr 'sandbox recorded [1-9][0-9]* denial\(s\) during this run\. Run `pmg sandbox explain --last` to inspect\.'
+stderr 'sandbox recorded [1-9][0-9]* denial\(s\) during this run\. Run `pmg sandbox violations list` to inspect\.'
 ! stdout value-must-never-be-read
 ! stderr value-must-never-be-read
 ! stderr 'pmg: sandbox recorded .*\.env'
 
 ! exec pmg --silent sandbox exec -- cat .env
-! stderr 'sandbox recorded|pmg sandbox explain --last'
+! stderr 'sandbox recorded|pmg sandbox violations list'
 ! stdout value-must-never-be-read
 ! stderr value-must-never-be-read
 

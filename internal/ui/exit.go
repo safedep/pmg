@@ -63,7 +63,7 @@ func classifyExit(err error) exitDecision {
 		}
 		if dr, ok := te.(sandboxDenialReporter); ok && dr.SandboxDenialCount() > 0 {
 			d.message += fmt.Sprintf(
-				"\n↳ pmg: sandbox recorded %d denial(s) during this run. Run `pmg sandbox explain --last` to inspect.",
+				"\n↳ pmg: sandbox recorded %d denial(s) during this run. Run `pmg sandbox violations list` to inspect.",
 				dr.SandboxDenialCount())
 		}
 	}
