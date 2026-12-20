@@ -11,8 +11,9 @@ import (
 
 // Observation reports what ObserveViolations recorded for a run.
 type Observation struct {
-	Recorded int // all violations in the report, including environment scrubs
-	Denials  int // distinct denials, excluding environment scrubs and driver noise
+	Recorded int  // all violations in the report, including environment scrubs
+	Denials  int  // distinct denials, excluding environment scrubs and driver noise
+	Cached   bool // the report reached the violation cache that `pmg sandbox violations list` reads
 }
 
 // ObserveViolations collects any sandbox violation report associated with the
@@ -56,8 +57,7 @@ func ObserveViolations(result *sandbox.ExecutionResult) Observation {
 	}
 	report.CleanExit = runErr == nil
 
-	persistViolationReport(report)
-	obs := Observation{Recorded: len(report.Violations)}
+	obs := Observation{Recorded: len(report.Violations), Cached: persistViolationReport(report)}
 	if denials, ok := auditReport(report); ok {
 		obs.Denials = len(denials.Violations)
 		audit.LogSandboxViolations(denials)
@@ -144,13 +144,16 @@ func ObserveNetworkDenials(policyName string, denials []sandbox.Violation) {
 	})
 }
 
-func persistViolationReport(report *sandbox.ViolationReport) {
+// persistViolationReport reports whether the report reached the violation cache.
+func persistViolationReport(report *sandbox.ViolationReport) bool {
 	cfg := config.Get()
 	if cfg == nil || cfg.SandboxViolationCacheDir() == "" {
-		return
+		return false
 	}
 
 	if _, err := sandbox.NewViolationCache(cfg.SandboxViolationCacheDir()).Write(report); err != nil {
 		log.Warnf("failed to persist sandbox violation report: %v", err)
+		return false
 	}
+	return true
 }

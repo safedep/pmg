@@ -167,7 +167,12 @@ func ExecuteWithOptions(ctx context.Context, pc *packagemanager.ParsedCommand, o
 	result.SetExitError(childErr)
 	obs := executor.ObserveViolations(result)
 	if childErr != nil {
-		return classify(childErr, label, result.ScrubbedEnvCount(), obs.Denials)
+		// The denial hint points at the violation cache, so it needs the report there.
+		denials := obs.Denials
+		if !obs.Cached {
+			denials = 0
+		}
+		return classify(childErr, label, result.ScrubbedEnvCount(), denials)
 	}
 
 	log.Debugf("Command completed successfully")
