@@ -403,6 +403,7 @@ func addTrustEnv(proc map[string]any) {
 		"PIP_CERT=" + inDir + "/ca-bundle.pem",
 		"SSL_CERT_FILE=" + inDir + "/ca-bundle.pem",
 		"UV_NATIVE_TLS=1",
+		"UV_TLS_CA_STORE=system",
 	} {
 		k, _, _ := strings.Cut(kv, "=")
 		if !have[k] {

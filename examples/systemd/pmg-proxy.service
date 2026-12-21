@@ -9,6 +9,7 @@
 #
 #   NODE_USE_SYSTEM_CA=1
 #   UV_NATIVE_TLS=1
+#   UV_TLS_CA_STORE=system
 #
 # Before the first start, as root:
 #

@@ -286,6 +286,7 @@ func TestRepointCAVariableAndExec(t *testing.T) {
 		"PIP_CERT=/dev/pmg-ca/ca-bundle.pem",
 		"SSL_CERT_FILE=/dev/pmg-ca/ca-bundle.pem",
 		"UV_NATIVE_TLS=1",
+		"UV_TLS_CA_STORE=system",
 	}, proc.Env)
 
 	require.NoError(t, apply(parseArgs([]string{"--root", "/r", "delete", "--force", "abc123"})))

@@ -179,6 +179,10 @@ same place. The SafeDep user cloud file tells where the key is:
   read the plaintext key file.
 - With `cloud.key_storage: file`, the key is in the plaintext key file of the SafeDep CLI. Use it on
   a machine with no OS keychain. PMG does not open the OS keychain.
+- The plaintext key file is `safedep/creds.json` in the state directory. The state directory is
+  `$XDG_STATE_HOME` when it is an absolute path. Otherwise it is `~/.local/state` on Linux and
+  macOS, and `%LOCALAPPDATA%` on Windows. Earlier releases kept the file in the user config
+  directory. PMG moves a file from there when it first opens the key file.
 - When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
   the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
   file. An install uses the community malware analysis. With `cloud.enabled: true`, it prints a
@@ -405,6 +409,10 @@ For example, a CI job and a root proxy daemon can read one config directory, and
 The user that runs PMG must be able to write to `PMG_STATE_DIR`.
 `pmg setup` still writes the config file, the shell rc file and the CA to the config directory.
 
+PMG keeps a queued event until SafeDep Cloud accepts it. PMG drops an event that SafeDep Cloud
+refuses, except an event over the quota, which stays in the queue. When your SafeDep plan does not
+include event sync, PMG drops every queued event.
+
 Sudo can remove cloud credentials and CI or Kubernetes context from the environment.
 The managed file can hold settings. It does not replace those credentials or context variables.
 Preserve only the variables a root process needs under the host's sudo policy.
@@ -630,8 +638,10 @@ Each cloud event carries the context that PMG detects once for each command:
 - In CI: the provider, the run ID, the repository, the branch, the commit, the actor, the pull
   request number and the other values of the provider, such as the workflow name.
 - In Kubernetes: the cluster, the namespace, the workload name and kind, the Pod name and the Pod UID.
-- In a command that Claude Code starts (`CLAUDECODE=1`): the agent name `claude-code` and the Claude
-  Code session ID from `CLAUDE_CODE_SESSION_ID`.
+- In a command that an AI coding agent starts: the agent name, and the session ID when the agent
+  sets one. PMG detects `claude-code`, `codex`, `gemini`, `opencode`, `pi-agent`, `openclaw`,
+  `command-code`, `devin` and `cursor` from the variables that each agent sets. When two agents
+  set their variables, PMG uses the first agent in this list.
 
 ### GitHub Actions
 
