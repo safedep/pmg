@@ -1,12 +1,14 @@
 # guarantee: uv installs a clean package under enforcement with the system
-# trust store and UV_TLS_CA_STORE=system. uv validates against its own bundled
-# roots without it. uv 0.14 ignores UV_NATIVE_TLS.
+# trust store and the uv variables that PMG sets. uv validates against its own
+# bundled roots without them. uv 0.13.17 added UV_TLS_CA_STORE, and uv 0.14
+# ignores UV_NATIVE_TLS.
 
 [!enforce] skip 'enforcement needs root, kernel BTF and cgroup v2'
 [!exec:uv] skip 'uv not installed'
 
 env HOME=$WORK/home
 mkdir $WORK/home
+env UV_NATIVE_TLS=1
 env UV_TLS_CA_STORE=system
 
 exec pmg setup cert install --system

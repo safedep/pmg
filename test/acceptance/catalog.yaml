@@ -716,7 +716,7 @@
   title: "uv works under enforcement"
   category: enforce
   tier: P1
-  guarantee: "uv installs a clean package with the system trust store and UV_TLS_CA_STORE=system."
+  guarantee: "uv installs a clean package with the system trust store and the uv variables that PMG sets."
   labels: [clean, trust]
 - id: enforce/package-manager/go-clean-install
   title: "go works under enforcement"
