@@ -21,6 +21,7 @@ import (
 
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/policy/match"
+	"github.com/safedep/dry/systemtrust"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/dry/utils"
 	"github.com/safedep/pmg/errcodes"
@@ -1303,65 +1304,26 @@ func managedConfigFile() (string, error) {
 	if _, err := os.Lstat(global); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return "", nil
 	}
-	if err := requireSystemControlledConfig(global); err != nil {
-		return "", err
+	if err := requireManagedFile(global); err != nil {
+		return "", untrustedManagedConfigError(global, err)
 	}
 	return global, nil
 }
 
-// requireSystemControlledConfig checks that only a system account controls
-// the managed config. The file governs every account, so PMG obeys it only
-// when a system account owns the file and both directories above it, and no
-// other account may write any of the three. The system account is root on
-// Unix, and Administrators or SYSTEM on Windows. On Windows, ProgramData
-// lets any user create a directory or a file at the managed path. On Unix,
-// the check of each path also covers every directory above it.
-func requireSystemControlledConfig(path string) error {
-	if err := requireManagedConfigDirs(path); err != nil {
-		return err
-	}
-	if err := platform.RequireSystemControlled(path); err != nil {
-		return untrustedManagedConfigError(path, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return untrustedManagedConfigError(path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return untrustedManagedConfigError(path, fmt.Errorf("%s is not a regular file", path))
-	}
-	return nil
-}
+// requireManagedFile is a variable, so that a test can trust a managed config
+// that the test account owns. A test cannot create a file that root owns.
+var requireManagedFile = systemtrust.RequireManagedFile
 
-// requireSystemControlledBeforeWrite checks the directories of the managed
-// config, and the file when it exists, before the install writes or merges
-// it.
-func requireSystemControlledBeforeWrite(path string) error {
-	if err := requireManagedConfigDirs(path); err != nil {
-		return err
+// TrustManagedConfigForTest replaces the system trust check of the managed
+// config with check until the returned function runs. It panics outside a
+// test binary.
+func TrustManagedConfigForTest(check func(path string) error) (restore func()) {
+	if !testing.Testing() {
+		panic("config: TrustManagedConfigForTest called outside a test")
 	}
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return untrustedManagedConfigError(path, err)
-	}
-	return requireSystemControlledConfig(path)
-}
-
-// requireManagedConfigDirs checks the two directories above the managed
-// config. Only the system account may create an entry in them, also when they
-// are sticky, so no other account can create the file after a check.
-func requireManagedConfigDirs(path string) error {
-	dir := filepath.Dir(path)
-	for _, p := range []string{filepath.Dir(dir), dir} {
-		if err := platform.RequireSystemControlled(p); err != nil {
-			return untrustedManagedConfigError(path, err)
-		}
-		if err := platform.RequireExclusiveSystemDir(p); err != nil {
-			return untrustedManagedConfigError(path, err)
-		}
-	}
-	return nil
+	orig := requireManagedFile
+	requireManagedFile = check
+	return func() { requireManagedFile = orig }
 }
 
 func untrustedManagedConfigError(path string, err error) error {
@@ -1371,7 +1333,7 @@ func untrustedManagedConfigError(path string, err error) error {
 	return usefulerror.NewUsefulError().
 		WithCode(errcodes.PermissionDenied).
 		WithHumanError(fmt.Sprintf("The managed config %s does not apply, because an account other than the system account can change it", path)).
-		WithHelp(platform.SystemControlRemedy(path)).
+		WithHelp(systemtrust.Remedy(path, err)).
 		Wrap(err)
 }
 
@@ -1392,7 +1354,7 @@ func unreadableManagedConfigError(path string, err error) error {
 	return usefulerror.NewUsefulError().
 		WithCode(errcodes.PermissionDenied).
 		WithHumanError(fmt.Sprintf("PMG cannot read the managed config %s, so it does not apply for this account", path)).
-		WithHelp(platform.ReadAccessRemedy(path)).
+		WithHelp(systemtrust.Remedy(path, fs.ErrPermission)).
 		Wrap(err)
 }
 
@@ -1448,80 +1410,87 @@ func RemoveUserConfigFile() error {
 	return removeFileIfExists(path)
 }
 
-// PrepareSystemConfigDir creates the directories of the managed config. On
-// Windows it returns the path to which it moved a vendor directory that
-// another account controlled, or an empty string. `pmg setup install
-// --system` runs it before WriteSystemTemplateConfig to tell the
-// administrator.
+// PrepareSystemConfigDir creates the vendor directory and the directory of
+// the managed config, or makes them safe, so that only a system account
+// controls them. It returns the path to which it moved an entry that another
+// account controlled, or an empty string. `pmg setup install --system` runs
+// it before WriteSystemTemplateConfig to tell the administrator.
 func PrepareSystemConfigDir() (string, error) {
 	path := globalConfigFilePath()
 	if path == "" {
 		return "", fmt.Errorf("system config is not supported on %s", platform.OSName())
 	}
-	return platform.PrepareSystemDir(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	moved := ""
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		res, err := systemtrust.PrepareSystemDir(d)
+		moved = cmp.Or(res.MovedAside, moved)
+		if err != nil {
+			return moved, err
+		}
+	}
+	return moved, nil
 }
 
 // WriteSystemTemplateConfig writes the template configuration to the OS-level
 // managed config path (e.g. /etc/safedep/pmg/config.yml on Linux). Used by
-// `pmg setup install --system`.
+// `pmg setup install --system`. An existing config file is merged only when
+// only the system account controls it.
 func WriteSystemTemplateConfig() error {
 	path := globalConfigFilePath()
 	if path == "" {
 		return fmt.Errorf("system config is not supported on %s", platform.OSName())
 	}
 
-	// MkdirAll and WriteFile honor the process umask, so a hardened root
-	// umask (e.g. 077) would otherwise leave the managed config unreadable
-	// by non-root users, which would silently disable the system-wide policy
-	// for them. The directories are checked before any write: an account
-	// that can write them could plant a file that the merge below would take
-	// in and that ProtectSystemPath would then make root owned. An existing
-	// config file is merged only when PMG wrote it and only the system
-	// account controls it.
-	moved, err := platform.PrepareSystemDir(filepath.Dir(path))
+	moved, err := PrepareSystemConfigDir()
 	if err != nil {
 		if moved != "" {
-			return fmt.Errorf("moved %s, which another account controlled, to %s: %w", filepath.Dir(filepath.Dir(path)), moved, err)
+			return fmt.Errorf("moved an entry that another account controlled to %s: %w", moved, err)
 		}
 		return err
 	}
 	if moved != "" {
-		log.Warnf("moved %s, which another account controlled, to %s", filepath.Dir(filepath.Dir(path)), moved)
+		log.Warnf("moved an entry that another account controlled to %s", moved)
 	}
-	if err := requireTrustedManagedFile(path); err != nil {
-		return err
-	}
-	if err := requireSystemControlledBeforeWrite(path); err != nil {
-		return err
-	}
-
-	if err := writeTemplateConfigFile(path); err != nil {
-		return err
+	if _, err := os.Lstat(path); err == nil {
+		if err := requireTrustedManagedFile(path); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to inspect managed config %q: %w", path, err)
 	}
 
-	if err := platform.ProtectSystemPath(path, 0o644); err != nil {
+	data, err := templateConfigContent(path)
+	if err != nil {
 		return err
 	}
-
-	// PrepareSystemDir leaves an existing Unix directory unchanged. A
-	// directory that another account owns or may write makes the runtime
-	// ignore the file, so the install fails instead of reporting success.
-	return requireSystemControlledConfig(path)
+	if _, err := systemtrust.WriteSystemFile(path, data); err != nil {
+		if errors.Is(err, systemtrust.ErrNotSystemControlled) {
+			return untrustedManagedConfigError(path, err)
+		}
+		return err
+	}
+	return nil
 }
 
-// RemoveSystemConfigFile deletes the globally managed config file. A missing
-// file is not an error. Returns an error when the platform has no system path.
+// requireTrustedManagedFile checks an existing managed config before PMG
+// merges or changes it.
 func requireTrustedManagedFile(path string) error {
-	if err := platform.RequireTrustedSystemFile(path); err != nil {
+	if err := requireManagedFile(path); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return unreadableManagedConfigError(path, err)
+		}
 		return usefulerror.NewUsefulError().
 			WithCode(errcodes.PermissionDenied).
-			WithHumanError(fmt.Sprintf("the managed config %s is not a file PMG wrote", path)).
+			WithHumanError(fmt.Sprintf("PMG does not use the managed config %s, because an account other than the system account can change it", path)).
 			WithHelp("Inspect the file, delete it, and run the install again").
 			Wrap(err)
 	}
 	return nil
 }
 
+// RemoveSystemConfigFile deletes the globally managed config file. A missing
+// file is not an error. Returns an error when the platform has no system path.
 func RemoveSystemConfigFile() error {
 	path := globalConfigFilePath()
 	if path == "" {
@@ -1548,24 +1517,36 @@ func writeTemplateConfigFile(configFilePath string) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
-	existingConfig, err := os.ReadFile(configFilePath)
+	data, err := templateConfigContent(configFilePath)
+	if err != nil {
+		return err
+	}
+
+	if err := os.WriteFile(configFilePath, data, 0o644); err != nil {
+		return fmt.Errorf("failed to write config: %w", err)
+	}
+
+	return nil
+}
+
+// templateConfigContent returns the template merged into the config file at
+// path, or the template alone when the file does not exist. The merge keeps
+// all user values and comments.
+func templateConfigContent(path string) ([]byte, error) {
+	existingConfig, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return os.WriteFile(configFilePath, []byte(templateConfig), 0o644)
+		return []byte(templateConfig), nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to read existing config: %w", err)
+		return nil, fmt.Errorf("failed to read existing config: %w", err)
 	}
 
 	merged, err := utils.MergeYAML(existingConfig, []byte(templateConfig))
 	if err != nil {
-		return fmt.Errorf("failed to merge config: %w", err)
+		return nil, fmt.Errorf("failed to merge config: %w", err)
 	}
 
-	if err := os.WriteFile(configFilePath, merged, 0o644); err != nil {
-		return fmt.Errorf("failed to write merged config: %w", err)
-	}
-
-	return nil
+	return merged, nil
 }
 
 func removeFileIfExists(path string) error {

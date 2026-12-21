@@ -7,22 +7,30 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/safedep/dry/systemtrust"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/errcodes"
-	"github.com/safedep/pmg/internal/platform"
-	"github.com/safedep/pmg/internal/platform/platformtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// secureManagedConfigForTest makes the runtime accept a managed config that
-// the test user owns. The mode and link checks still apply.
-func secureManagedConfigForTest(t *testing.T, _ string) {
+// protectTestRoot does nothing. A temp directory that root creates passes
+// the check of a folder above the vendor directory.
+func protectTestRoot(*testing.T, string) {}
+
+// useRealManagedFileCheck makes the runtime check the managed config with
+// the check of the system account. A test account cannot create a file that
+// root owns, so the test skips without root.
+func useRealManagedFileCheck(t *testing.T) {
 	t.Helper()
-	platformtest.TrustCurrentUser(t)
+	if os.Geteuid() != 0 {
+		t.Skip("a file that root owns needs root")
+	}
+	t.Cleanup(TrustManagedConfigForTest(systemtrust.RequireManagedFile))
 }
 
 func TestWriteSystemTemplateConfigReadableUnderRestrictiveUmask(t *testing.T) {
@@ -67,14 +75,10 @@ func managedTree(t *testing.T) (dir, path string) {
 }
 
 // giveToAnotherAccount makes path belong to an account the check does not
-// trust. Root changes the owner. Another user stops trusting itself.
+// trust.
 func giveToAnotherAccount(t *testing.T, path string) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		require.NoError(t, os.Lchown(path, 65534, 65534))
-		return
-	}
-	t.Cleanup(platform.TrustOwnerForTest(uint32(os.Getuid()) + 1))
+	require.NoError(t, os.Lchown(path, 65534, 65534))
 }
 
 // The runtime obeys the managed config only when the system account owns
@@ -137,6 +141,7 @@ func TestManagedConfigFileRequiresSystemControl(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, path := managedTree(t)
+			useRealManagedFileCheck(t)
 			tc.change(t, dir, path)
 
 			got, err := managedConfigFile()
@@ -199,7 +204,9 @@ func TestIgnoredManagedConfigIsReported(t *testing.T) {
 	require.True(t, Get().IsLocked())
 	assert.Empty(t, Get().ManagedConfigWarning())
 
-	require.NoError(t, os.Chmod(path, 0o666))
+	t.Cleanup(TrustManagedConfigForTest(func(p string) error {
+		return fmt.Errorf("%w: %s lets its group write it", systemtrust.ErrNotSystemControlled, p)
+	}))
 	initConfig()
 
 	cfg := Get()
@@ -212,27 +219,30 @@ func TestIgnoredManagedConfigIsReported(t *testing.T) {
 	assert.Contains(t, warning, "sudo chmod go-w")
 }
 
-// PrepareSystemDir leaves an existing directory unchanged. The install then
-// fails, because the runtime would ignore the file it wrote.
-func TestWriteSystemTemplateConfigRefusesAnUncontrolledDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "safedep", "pmg")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.Chmod(filepath.Dir(dir), 0o775))
+// Another account can create the vendor directory before the install and
+// plant files in it. The install moves it aside, so that the administrator
+// can look at it, and creates a new one.
+func TestPrepareSystemConfigDirMovesAsideAVendorDirectoryOfAnotherAccount(t *testing.T) {
+	dir := systemConfigDirForTest(t)
 	useManagedConfigDir(t, dir)
+	vendor := filepath.Dir(dir)
+	require.NoError(t, os.Mkdir(vendor, 0o755))
+	giveToAnotherAccount(t, vendor)
 
-	err := WriteSystemTemplateConfig()
-	require.ErrorContains(t, err, "safedep lets its group write it")
-	usefulErr, ok := usefulerror.AsUsefulError(err)
-	require.True(t, ok)
-	assert.Equal(t, errcodes.PermissionDenied, usefulErr.Code())
-	assert.Contains(t, usefulErr.Help(), "sudo chown root")
-	assert.NoFileExists(t, filepath.Join(dir, "config.yml"))
+	moved, err := PrepareSystemConfigDir()
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(moved, vendor+".untrusted-"), moved)
+	assert.DirExists(t, moved)
+	assert.DirExists(t, dir)
 }
 
+// An existing managed config is merged into the template. A file that another
+// account can change must not seed the policy of the machine.
 func TestWriteSystemTemplateConfigRefusesToMergeAnUncontrolledFile(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "safedep", "pmg")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+	dir := systemConfigDirForTest(t)
 	useManagedConfigDir(t, dir)
+	useRealManagedFileCheck(t)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "config.yml")
 	planted := []byte("global_lockdown: false\n")
 	require.NoError(t, os.WriteFile(path, planted, 0o644))
@@ -240,19 +250,11 @@ func TestWriteSystemTemplateConfigRefusesToMergeAnUncontrolledFile(t *testing.T)
 
 	err := WriteSystemTemplateConfig()
 	require.ErrorContains(t, err, "config.yml lets its group write it")
+	usefulErr, ok := usefulerror.AsUsefulError(err)
+	require.True(t, ok)
+	assert.Equal(t, errcodes.PermissionDenied, usefulErr.Code())
 
 	got, readErr := os.ReadFile(path)
 	require.NoError(t, readErr)
 	assert.Equal(t, planted, got)
-}
-
-func TestManagedConfigRefusesAStickyWritableDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "safedep", "pmg")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.Chmod(dir, 0o777|os.ModeSticky))
-	useManagedConfigDir(t, dir)
-
-	err := WriteSystemTemplateConfig()
-	require.ErrorContains(t, err, "lets other accounts create files in it")
-	assert.NoFileExists(t, filepath.Join(dir, "config.yml"))
 }

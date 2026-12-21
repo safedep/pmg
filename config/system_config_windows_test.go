@@ -16,71 +16,60 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// secureManagedConfigForTest gives a test's managed config directory, the
-// directory above it, and the file when one exists, the descriptor the
-// install writes, so the runtime rule accepts the file. Setting the owner
-// needs elevation.
-func secureManagedConfigForTest(t *testing.T, dir string) {
+// protectTestRoot gives root the descriptor of a system directory, so that
+// root passes the check of the folder above the vendor directory.
+func protectTestRoot(t *testing.T, root string) {
 	t.Helper()
-	if !platform.IsPrivileged() {
-		t.Skip("a managed config the runtime trusts needs an elevated process to create")
-	}
-	require.NoError(t, platform.ProtectSystemPath(filepath.Dir(dir), 0o755))
-	require.NoError(t, platform.ProtectSystemPath(dir, 0o755))
-	file := filepath.Join(dir, "config.yml")
-	if _, err := os.Stat(file); err == nil {
-		require.NoError(t, platform.ProtectSystemPath(file, 0o644))
-	}
+	require.NoError(t, platform.ProtectSystemPath(root, 0o755))
 }
 
 func useGlobalConfigDir(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "safedep", "pmg")
+	return pointGlobalConfigAt(t, filepath.Join(t.TempDir(), "safedep", "pmg"))
+}
+
+// useInstallConfigDir points the managed config at a directory that the
+// install can create and write.
+func useInstallConfigDir(t *testing.T) string {
+	t.Helper()
+	return pointGlobalConfigAt(t, systemConfigDirForTest(t))
+}
+
+func pointGlobalConfigAt(t *testing.T, dir string) string {
+	t.Helper()
 	globalConfigDirOverride = dir
 	t.Cleanup(func() { globalConfigDirOverride = "" })
 	return dir
 }
 
-// A junction in place of the managed directory would send the writes and
-// the descriptor changes to a target of the user's choosing. It is rejected
-// before anything is protected or written. The vendor directory carries the
-// PMG descriptor, as after an earlier install, so the install does not move
-// it aside with the junction in it.
-func TestWriteSystemTemplateConfigRejectsAJunction(t *testing.T) {
-	if !platform.IsPrivileged() {
-		t.Skip("securing the vendor directory needs an elevated process")
-	}
-	dir := useGlobalConfigDir(t)
+// A junction in place of the managed directory would send the writes to a
+// target of the user's choosing. The install moves the junction aside
+// without following it, and writes the file in a new directory.
+func TestWriteSystemTemplateConfigMovesAsideAJunction(t *testing.T) {
+	dir := useInstallConfigDir(t)
 	target := filepath.Join(t.TempDir(), "elsewhere")
 	require.NoError(t, os.MkdirAll(target, 0o755))
 	require.NoError(t, os.Mkdir(filepath.Dir(dir), 0o755))
 	require.NoError(t, platform.ProtectSystemPath(filepath.Dir(dir), 0o755))
 	require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", dir, target).Run())
 
-	err := WriteSystemTemplateConfig()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "link or a junction")
+	require.NoError(t, WriteSystemTemplateConfig())
 	assert.NoFileExists(t, filepath.Join(target, "config.yml"))
+	assert.NoError(t, platform.RequireNotReparsePoint(dir))
+	assert.FileExists(t, filepath.Join(dir, "config.yml"))
 }
 
-// A config a standard user dropped into the managed path before setup must
-// not seed the machine policy. The file carries the directory's inherited
-// descriptor, not PMG's, which is the shape of that attack. The directories
-// are secured first, then the file is rejected before it is read, and left
-// in place. The vendor directory carries the PMG descriptor already, as
-// after an earlier install. A temp directory gives the account of the test
-// write access, so the install would move a vendor directory with the
-// default entries aside, with the file in it.
+// A config that a standard user can change must not seed the machine policy.
+// The install refuses to merge it and leaves it in place.
 func TestWriteSystemTemplateConfigRejectsAnUntrustedExistingFile(t *testing.T) {
-	if !platform.IsPrivileged() {
-		t.Skip("securing the directories needs an elevated process")
+	dir := useInstallConfigDir(t)
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		require.NoError(t, os.Mkdir(p, 0o755))
+		require.NoError(t, platform.ProtectSystemPath(p, 0o755))
 	}
-	dir := useGlobalConfigDir(t)
-	require.NoError(t, os.Mkdir(filepath.Dir(dir), 0o755))
-	require.NoError(t, platform.ProtectSystemPath(filepath.Dir(dir), 0o755))
-	require.NoError(t, os.Mkdir(dir, 0o755))
 	path := filepath.Join(dir, "config.yml")
 	require.NoError(t, os.WriteFile(path, []byte("paranoid: false\n"), 0o644))
+	applySDDL(t, path, "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)(A;;FW;;;BU)")
 
 	err := WriteSystemTemplateConfig()
 	require.Error(t, err)
@@ -89,9 +78,8 @@ func TestWriteSystemTemplateConfigRejectsAnUntrustedExistingFile(t *testing.T) {
 	assert.Equal(t, errcodes.PermissionDenied, usefulErr.Code())
 	assert.Contains(t, usefulErr.HumanError(), path)
 	assert.Contains(t, usefulErr.Help(), "Inspect the file, delete it, and run the install again")
-	assert.Contains(t, err.Error(), "does not carry the PMG security descriptor")
+	assert.Contains(t, err.Error(), "change or delete it")
 
-	assert.NoError(t, platform.RequireProtected(dir), "the directories are secured before the file is checked")
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "paranoid: false\n", string(content), "the file is left as evidence")
@@ -196,13 +184,10 @@ func applySDDL(t *testing.T, path, sddl string) {
 
 // The elevated path. A fresh install protects the vendor directory, the
 // product directory and the file it writes. A second run merges the file,
-// because it carries the PMG descriptor. A file whose descriptor drifted
-// after that is rejected again.
+// because only the system account controls it. A file that Users may write
+// after that is rejected.
 func TestWriteSystemTemplateConfigProtectsWhatItWrites(t *testing.T) {
-	if !platform.IsPrivileged() {
-		t.Skip("setting the owner needs an elevated process")
-	}
-	dir := useGlobalConfigDir(t)
+	dir := useInstallConfigDir(t)
 	path := filepath.Join(dir, "config.yml")
 
 	require.NoError(t, WriteSystemTemplateConfig())
@@ -225,5 +210,5 @@ func TestWriteSystemTemplateConfigProtectsWhatItWrites(t *testing.T) {
 
 	err = WriteSystemTemplateConfig()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "has 4 entries, not 3")
+	assert.Contains(t, err.Error(), "change or delete it")
 }

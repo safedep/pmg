@@ -12,7 +12,6 @@ import (
 
 	"github.com/safedep/dry/utils"
 	"github.com/safedep/pmg/config"
-	"github.com/safedep/pmg/internal/platform/platformtest"
 	"github.com/safedep/pmg/proxy/netpolicy"
 	"github.com/safedep/pmg/sandbox"
 	"github.com/stretchr/testify/assert"
@@ -1186,12 +1185,10 @@ func TestResolvePolicyLockedResolvesTheChainFromManagedLocations(t *testing.T) {
 			writeFiles(t, managedDir, map[string]string{"config.yml": fmt.Sprintf(managedConfig, tc.profile)})
 
 			t.Setenv("PMG_CONFIG_DIR", userDir)
-			platformtest.TrustCurrentUser(t)
+			t.Cleanup(config.TrustManagedConfigForTest(func(string) error { return nil }))
 			t.Cleanup(config.SetManagedConfigDirForTest(managedDir))
 			cfg := config.Get()
-			if !cfg.IsManaged() {
-				t.Skip("a managed config the runtime trusts needs an elevated process to create")
-			}
+			require.True(t, cfg.IsManaged())
 			require.True(t, cfg.IsLocked())
 			cfg.SandboxProfileOverride = tc.override
 

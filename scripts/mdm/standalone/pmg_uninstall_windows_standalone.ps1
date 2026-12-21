@@ -231,8 +231,8 @@ function Invoke-AsUser {
 
 # New-UserWorkDirectory creates the work directory of one hop. The two
 # directories above it must be the system install's: they exist, they are
-# no reparse points, Administrators or SYSTEM own them and nothing is
-# inherited. Then the new directory gets its own ACL for SYSTEM,
+# no reparse points, and only Administrators and SYSTEM can change them, the
+# rule of the install. Then the new directory gets its own ACL for SYSTEM,
 # Administrators and the user.
 function New-UserWorkDirectory {
   param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$UserSid)
@@ -240,9 +240,8 @@ function New-UserWorkDirectory {
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "$dir does not exist; the system install is missing" }
     $item = Get-Item -LiteralPath $dir -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$dir is a link or a junction" }
-    $acl = Get-Acl -LiteralPath $dir
-    if (-not (Test-AdministrativeOwner -Acl $acl) -or -not $acl.AreAccessRulesProtected) {
-      throw "$dir does not carry the PMG security descriptor; run pmg setup install --system first"
+    if (-not (Test-SystemControlled -Acl (Get-Acl -LiteralPath $dir))) {
+      throw "$dir lets an account other than Administrators and SYSTEM change it; run pmg setup install --system first"
     }
   }
   New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null
@@ -263,6 +262,24 @@ function Test-AdministrativeOwner {
   param([Parameter(Mandatory)]$Acl)
   $owner = $Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
   return $owner -eq 'S-1-5-32-544' -or $owner -eq 'S-1-5-18'
+}
+
+# Test-SystemControlled applies the rule of pmg setup install --system:
+# Administrators or SYSTEM own the object, and no allow entry gives another
+# account a right to write, delete or change it. The install keeps a folder
+# that passes this rule without the protected flag, so the flag is no test.
+function Test-SystemControlled {
+  param([Parameter(Mandatory)]$Acl)
+  if (-not (Test-AdministrativeOwner -Acl $Acl)) { return $false }
+  $writeRights = 0x500D0156
+  foreach ($rule in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -ne 'Allow') { continue }
+    if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+    $sid = $rule.IdentityReference.Value
+    if ($sid -eq 'S-1-5-32-544' -or $sid -eq 'S-1-5-18') { continue }
+    if (([int64]$rule.FileSystemRights -band $writeRights) -ne 0) { return $false }
+  }
+  return $true
 }
 
 # Remove-Tree deletes a directory that another account may have shaped. A
@@ -303,7 +320,8 @@ Set-Content -LiteralPath (Join-Path $WorkDir 'exit.txt') -Value $process.ExitCod
 
 # Install-GlobalConfig <src> replaces the content of the managed config that
 # `pmg setup install --system` wrote. The write truncates the existing file
-# in place, so the PMG security descriptor stays. A check confirms that.
+# in place, so its DACL stays. A check confirms that only Administrators and
+# SYSTEM can change it.
 function Install-GlobalConfig {
   param([Parameter(Mandatory)][string]$Source)
   Write-Info "Installing globally managed config to $GlobalConfigFile"
@@ -311,9 +329,8 @@ function Install-GlobalConfig {
     Fail "the managed config $GlobalConfigFile does not exist; run pmg setup install --system first"
   }
   [IO.File]::WriteAllBytes($GlobalConfigFile, [IO.File]::ReadAllBytes($Source))
-  $acl = Get-Acl -LiteralPath $GlobalConfigFile
-  if (-not (Test-AdministrativeOwner -Acl $acl) -or -not $acl.AreAccessRulesProtected) {
-    Fail "the managed config lost the PMG security descriptor; delete it and run pmg setup install --system again"
+  if (-not (Test-SystemControlled -Acl (Get-Acl -LiteralPath $GlobalConfigFile))) {
+    Fail "the managed config lets an account other than Administrators and SYSTEM change it; delete it and run pmg setup install --system again"
   }
 }
 
