@@ -181,11 +181,8 @@ same place. The SafeDep user cloud file tells where the key is:
   a machine with no OS keychain. PMG does not open the OS keychain.
 - The plaintext key file is `safedep/creds.json` in the state directory. The state directory is
   `$XDG_STATE_HOME` when it is an absolute path. Otherwise it is `~/.local/state` on Linux and
-  macOS, and `%LOCALAPPDATA%` on Windows. Earlier releases kept the file in the user config
-  directory on Linux and macOS, and in `%LOCALAPPDATA%` on Windows. When the old path is not the
-  new path, PMG moves the file the first time that it opens the key file. When the new path
-  already has a file, PMG uses that file, keeps the old file and warns that the old file holds
-  plaintext secrets. When the move fails, or another user owns the old file, PMG uses the old path.
+  macOS, and `%LOCALAPPDATA%` on Windows. PMG moves a key file from the path of earlier releases,
+  the user config directory on Linux and macOS. In some cases the old file stays in place.
 - When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
   the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
   file. An install uses the community malware analysis. With `cloud.enabled: true`, it prints a
@@ -196,7 +193,8 @@ keychain or the key file as the source. `pmg cloud login` warns when `SAFEDEP_AP
 `SAFEDEP_TENANT_ID` is set, because PMG reads the environment before the login.
 `pmg cloud logout` clears the login of the keychain profile from the OS keychain and from the
 plaintext key file, whatever `cloud.key_storage` says. A key saved before a change of
-`cloud.key_storage` does not stay on disk.
+`cloud.key_storage` does not stay on disk. Logout clears only the key file that PMG uses. It does
+not clear an old key file that stays in place.
 
 When only one of `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` is set, PMG does not read the login.
 Commands that need the key fail with the error code `IncompleteCloudCredentials` and name the fix.
