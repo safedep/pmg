@@ -762,7 +762,8 @@ variables that point a tool at the system store, and the path of the bundle:
 | Variable | Why |
 | --- | --- |
 | `NODE_USE_SYSTEM_CA=1` | Node, npm, pnpm, and Yarn need it. Node 22.19+ in the 22 line and Node 24.6+ read it. Node 23 and Node 24.0 to 24.5 ignore it. |
-| `UV_NATIVE_TLS=1` | uv validates against its bundled roots without it. |
+| `UV_TLS_CA_STORE=system` | uv 0.13.17+ validates against its bundled roots without it. |
+| `UV_NATIVE_TLS=1` | uv before 0.14 validates against its bundled roots without it. uv 0.14 ignores it. |
 | `REQUESTS_CA_BUNDLE=<system bundle>` | Tools built on Python `requests` validate against `certifi`. Poetry needs it. pip 24.2+ on Python 3.10+ can use system trust without it. |
 | `PMG_CA_BUNDLE=<system bundle>` | The file to pass into a container. See below. |
 | `PMG_PROXY_RUN=<id>` | The run in the event log, for `pmg sandbox profile propose --run`. |
@@ -927,9 +928,9 @@ the runner container. When the variable is not set, this is off.
 links `/usr/local/sbin/runc` to `pmg-runc`. dockerd starts every container
 through `pmg-runc`, including `docker exec` and the `RUN` steps of
 `docker build`. `pmg-runc` mounts the PMG CA read-only in `/dev/pmg-ca` and
-sets `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `PIP_CERT`
-and `UV_NATIVE_TLS`. The container keeps the CAs of its image. A variable
-that the container sets keeps its value.
+sets `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `PIP_CERT`,
+`UV_NATIVE_TLS` and `UV_TLS_CA_STORE`. The container keeps the CAs of its image.
+A variable that the container sets keeps its value.
 
 `pmg-entrypoint.sh` stops with an error in these cases:
 

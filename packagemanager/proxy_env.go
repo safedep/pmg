@@ -98,8 +98,10 @@ func ProxyEnv(proxyAddr string) []string {
 // EnvVarForSystemTrust returns the variables that point a tool at the
 // system trust store. An enforcing proxy routes traffic in the kernel and
 // delivers trust through the store, so these are the only variables it
-// emits. Node ignores the store unless NODE_USE_SYSTEM_CA is set, and uv
-// validates against its bundled roots unless UV_NATIVE_TLS is set. Tools
+// emits. Node ignores the store unless NODE_USE_SYSTEM_CA is set. uv
+// validates against its bundled roots unless UV_TLS_CA_STORE is system.
+// uv 0.13.17 added UV_TLS_CA_STORE, and uv 0.14 ignores UV_NATIVE_TLS, so
+// both variables stay until older uv releases are out of use. Tools
 // built on Python requests validate against certifi, so REQUESTS_CA_BUNDLE
 // names the system bundle when the host has one. poetry needs it. pip does
 // not.
@@ -107,6 +109,7 @@ func EnvVarForSystemTrust(systemBundlePath string) []string {
 	vars := []string{
 		"NODE_USE_SYSTEM_CA=1",
 		"UV_NATIVE_TLS=1",
+		"UV_TLS_CA_STORE=system",
 	}
 	if systemBundlePath != "" {
 		vars = append(vars,
