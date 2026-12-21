@@ -1,0 +1,156 @@
+# Throwaway workflow. It checks PR 692: Chromium with GREASE ECH and real ECH
+# under kernel enforcement. Do not merge.
+name: ECH verify (throwaway)
+
+on:
+  push:
+    branches: [test/ech-verify-pr692]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ech:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PW_VERSION: 1.63.0
+      STATE: /run/pmg-ech/state.json
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Build PMG and install the PMG CA
+        run: |
+          make
+          sudo install -m 0755 bin/pmg /usr/local/bin/pmg
+          sudo mkdir -p /run/pmg-ech
+          sudo pmg setup cert install --system
+
+      - name: Install Playwright, Chromium and the Playwright image
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp .github/ech-verify/*.mjs .github/ech-verify/lib.sh "$RUNNER_TEMP/pw/"
+          cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "playwright@${PW_VERSION}"
+          npx playwright install --with-deps chromium
+          docker pull "mcr.microsoft.com/playwright:v${PW_VERSION}-noble"
+
+      - name: DNS diagnostics
+        run: |
+          cat /etc/resolv.conf
+          upstream=$(awk '/^nameserver/ {print $2; exit}' /run/systemd/resolve/resolv.conf)
+          echo "upstream resolver: $upstream"
+          echo "HTTPS record through the stub:"; dig +short HTTPS crypto.cloudflare.com @127.0.0.53 || true
+          echo "HTTPS record through the upstream:"; dig +short HTTPS crypto.cloudflare.com "@$upstream" || true
+
+      - name: ClientHello sniff without PMG
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          mkdir -p "$RUNNER_TEMP/chsniff-src" && cp "$GITHUB_WORKSPACE/.github/ech-verify/chsniff/main.go" "$RUNNER_TEMP/chsniff-src/"
+          (cd "$RUNNER_TEMP/chsniff-src" && printf 'module chsniff\ngo 1.24\n' > go.mod && go build -o "$RUNNER_TEMP/chsniff" .)
+          "$RUNNER_TEMP/chsniff" >> sniff.out 2>&1 &
+          sleep 1
+          cp "$GITHUB_WORKSPACE/.github/ech-verify/hello.mjs" .
+          hello() { node hello.mjs "$@" || true; sleep 0.5; sort -u sniff.out | sed 's/ exts=.*//' | sed 's/^/  /'; : > sniff.out; }
+          hello shell-default shell
+          hello full-default full
+          hello full-flag full --disable-features=EncryptedClientHello
+          for dir in /etc/chromium/policies/managed /etc/opt/chrome/policies/managed /etc/opt/chrome_for_testing/policies/managed; do
+            sudo mkdir -p "$dir"
+            echo '{"EncryptedClientHelloEnabled": false}' | sudo tee "$dir/ech-off.json" >/dev/null
+            hello "full-policy-$(echo "$dir" | cut -d/ -f2-4 | tr / -)" full
+            hello "shell-policy-$(echo "$dir" | cut -d/ -f2-4 | tr / -)" shell
+            sudo rm -f "$dir/ech-off.json"
+          done
+          kill %1 || true
+
+      - name: Baselines without PMG
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          . ./lib.sh
+          host_case pre-shell-stub shell
+          host_case pre-full-stub full
+          issuer_case pre-issuer-shell shell
+          issuer_case pre-issuer-full full
+          sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+          host_case pre-shell-dns shell
+          host_case pre-full-dns full
+          host_policy doh.json "$DOH_JSON"
+          host_case pre-shell-doh shell
+          host_case pre-full-doh full
+          host_policy doh.json off
+          ctr_case pre-ctr-dns full 0 0
+          ctr_case pre-ctr-doh full 1 0
+
+      - name: Start PMG with kernel enforcement and the container redirect
+        run: |
+          sudo pmg --debug --log /run/pmg-ech/app.log proxy start --daemon --enforce --enforce-namespaces redirect \
+            --port 7777 --state "$STATE" --log-file /run/pmg-ech/proxy.log
+          sudo pmg proxy status --state "$STATE"
+
+      - name: Non-browser clients under enforcement
+        run: |
+          curl -sS -o /dev/null -w 'curl github.com %{http_code}\n' https://github.com/ || true
+          curl -sS -o /dev/null -w 'curl crypto.cloudflare.com %{http_code}\n' https://crypto.cloudflare.com/cdn-cgi/trace || true
+          echo | openssl s_client -connect github.com:443 -servername github.com -brief 2>&1 | head -5 || true
+
+      - name: Host browser under enforcement
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          . ./lib.sh
+          host_suite dns
+          issuer_case enf-issuer-shell shell
+          issuer_case enf-issuer-full full
+          host_policy doh.json "$DOH_JSON"
+          host_suite doh
+          host_policy doh.json off
+
+      - name: Container browser under enforcement
+        working-directory: ${{ runner.temp }}/pw
+        run: |
+          . ./lib.sh
+          ctr_suite dns 0
+          ctr_suite doh 1
+          ctr_case ctr-ns-proxy full 0 0 http://169.254.200.1:18443
+
+      - name: Daemon logs
+        if: always()
+        run: |
+          sudo pmg proxy stop --state "$STATE" --if-running || true
+          sudo cat /run/pmg-ech/app.log /run/pmg-ech/proxy.log > "$RUNNER_TEMP/daemon.log" || true
+          L="$RUNNER_TEMP/daemon.log"
+          echo "::group::warn and error lines"
+          grep -i -E '"level":"(warn|error)"' "$L" | cut -c1-400 | tail -100 || true
+          echo "::endgroup::"
+          echo "count of 'no server name to decide on': $(grep -c 'no server name to decide on' "$L" || true)"
+          grep 'no server name to decide on' "$L" | cut -c1-400 || true
+          for n in github.com crypto.cloudflare.com registry.npmjs.org cloudflare-ech.com cloudflare-dns.com; do
+            m=$(grep -F "$n" "$L" | grep -E 'server name|will handle|Tunneling|splicing' || true)
+            echo "== $n: server name $(grep -c -F "server name \\\"$n\\\"" <<<"$m") | will handle $(grep -c -F "will handle $n:" <<<"$m") | tunneling $(grep -c -F "Tunneling $n:" <<<"$m") | splicing $(grep -c -E "splicing .* to $n:" <<<"$m")"
+            grep -F -e "server name \\\"$n\\\"" -e "will handle $n:" -e "Tunneling $n:" <<<"$m" | cut -c1-300 | head -6 || true
+            grep -E "splicing .* to $n:" <<<"$m" | cut -c1-300 | head -3 || true
+          done
+
+      - name: Compare with the expected results
+        if: always()
+        working-directory: ${{ runner.temp }}/pw
+        run: node expect.mjs results.txt
