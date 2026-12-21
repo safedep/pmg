@@ -181,11 +181,11 @@ same place. The SafeDep user cloud file tells where the key is:
   a machine with no OS keychain. PMG does not open the OS keychain.
 - The plaintext key file is `safedep/creds.json` in the state directory. The state directory is
   `$XDG_STATE_HOME` when it is an absolute path. Otherwise it is `~/.local/state` on Linux and
-  macOS, and `%LOCALAPPDATA%` on Windows. On Linux and macOS, earlier releases kept the file in
-  the user config directory. PMG moves it to the state directory when it first opens the key file.
-  When the state directory already has the file, PMG uses that file, keeps the old file and warns
-  that the old file holds plaintext secrets. Delete the old file. When the move fails, or another
-  user owns the old file, PMG uses the old path. On Windows the path did not change.
+  macOS, and `%LOCALAPPDATA%` on Windows. Earlier releases kept the file in the user config
+  directory on Linux and macOS, and in `%LOCALAPPDATA%` on Windows. When the old path is not the
+  new path, PMG moves the file the first time that it opens the key file. When the new path
+  already has a file, PMG uses that file, keeps the old file and warns that the old file holds
+  plaintext secrets. When the move fails, or another user owns the old file, PMG uses the old path.
 - When PMG cannot read the file, or `cloud.key_storage` has another value, PMG does not guess where
   the key is. Commands that need the key fail with the error code `InvalidUserCloudFile` and name the
   file. An install uses the community malware analysis. With `cloud.enabled: true`, it prints a
