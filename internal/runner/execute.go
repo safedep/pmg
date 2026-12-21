@@ -165,9 +165,14 @@ func ExecuteWithOptions(ctx context.Context, pc *packagemanager.ParsedCommand, o
 	// runPTY has closed its session and restored the console, so the wait
 	// for sandbox diagnostics does not hold a raw terminal.
 	result.SetExitError(childErr)
-	executor.ObserveViolations(result)
+	obs := executor.ObserveViolations(result)
 	if childErr != nil {
-		return classify(childErr, label, result.ScrubbedEnvCount())
+		// The denial hint points at the violation cache, so it needs the report there.
+		denials := obs.Denials
+		if !obs.Cached {
+			denials = 0
+		}
+		return classify(childErr, label, result.ScrubbedEnvCount(), denials)
 	}
 
 	log.Debugf("Command completed successfully")

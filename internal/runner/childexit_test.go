@@ -36,7 +36,7 @@ func TestDecideExit(t *testing.T) {
 	runErr := errors.New("npm failed")
 
 	t.Run("plain child exit becomes a transparent ChildExitError", func(t *testing.T) {
-		err := decideExit(runErr, 1, false, true, "npm", 0)
+		err := decideExit(runErr, 1, false, true, "npm", 0, 0)
 
 		var ce *ChildExitError
 		require.True(t, errors.As(err, &ce))
@@ -47,16 +47,18 @@ func TestDecideExit(t *testing.T) {
 		assert.Equal(t, 0, ce.ScrubbedEnvCount())
 	})
 
-	t.Run("scrubbed env count is carried for the exit hint", func(t *testing.T) {
-		err := decideExit(runErr, 1, false, true, "npm", 3)
+	t.Run("sandbox counts are carried for the exit hints", func(t *testing.T) {
+		err := decideExit(runErr, 1, false, true, "npm", 3, 2)
 
 		var ce *ChildExitError
 		require.True(t, errors.As(err, &ce))
+		assert.True(t, ce.Transparent())
 		assert.Equal(t, 3, ce.ScrubbedEnvCount())
+		assert.Equal(t, 2, ce.SandboxDenialCount())
 	})
 
 	t.Run("signaled child exit is transparent and signaled", func(t *testing.T) {
-		err := decideExit(runErr, 130, true, true, "npm", 0)
+		err := decideExit(runErr, 130, true, true, "npm", 0, 0)
 
 		var ce *ChildExitError
 		require.True(t, errors.As(err, &ce))
@@ -65,7 +67,7 @@ func TestDecideExit(t *testing.T) {
 	})
 
 	t.Run("unresolved exit is a visible launch failure", func(t *testing.T) {
-		err := decideExit(runErr, -1, false, false, "npm", 0)
+		err := decideExit(runErr, -1, false, false, "npm", 0, 0)
 
 		usefulErr, ok := usefulerror.AsUsefulError(err)
 		require.True(t, ok)
@@ -77,17 +79,16 @@ func TestDecideExit(t *testing.T) {
 	})
 }
 
-// classify is pure: a child that produced its own exit status is always a
-// transparent passthrough. Sandbox denials are persisted by the caller and
-// never reach classify, so they cannot make the exit loud (issue #309).
 func TestClassifyTransparentChildExit(t *testing.T) {
 	childErr := exec.Command("sh", "-c", "exit 1").Run()
 	require.Error(t, childErr)
 
-	err := classify(childErr, "npm", 0)
+	err := classify(childErr, "npm", 0, 2)
 
 	var ce *ChildExitError
 	require.True(t, errors.As(err, &ce))
+	assert.True(t, ce.Transparent())
+	assert.Equal(t, 2, ce.SandboxDenialCount())
 	assert.Equal(t, 1, ce.ExitCode())
 	assert.Equal(t, "npm", ce.PMName)
 }

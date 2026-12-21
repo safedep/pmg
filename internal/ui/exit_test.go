@@ -16,15 +16,17 @@ type fakeChildExit struct {
 	signaled bool
 	pmName   string
 	scrubbed int
+	denials  int
 }
 
 func (e *fakeChildExit) Error() string {
 	return fmt.Sprintf("%s exited with code %d", e.pmName, e.code)
 }
-func (e *fakeChildExit) ExitCode() int         { return e.code }
-func (e *fakeChildExit) Transparent() bool     { return true }
-func (e *fakeChildExit) IsSignaled() bool      { return e.signaled }
-func (e *fakeChildExit) ScrubbedEnvCount() int { return e.scrubbed }
+func (e *fakeChildExit) ExitCode() int           { return e.code }
+func (e *fakeChildExit) Transparent() bool       { return true }
+func (e *fakeChildExit) IsSignaled() bool        { return e.signaled }
+func (e *fakeChildExit) ScrubbedEnvCount() int   { return e.scrubbed }
+func (e *fakeChildExit) SandboxDenialCount() int { return e.denials }
 
 func withVerbosity(t *testing.T, level VerbosityLevel) {
 	t.Helper()
@@ -48,26 +50,37 @@ func TestClassifyExit(t *testing.T) {
 	t.Run("transparent exit is detected even when wrapped", func(t *testing.T) {
 		withVerbosity(t, VerbosityLevelNormal)
 
-		wrapped := fmt.Errorf("failed to execute command: %w", &fakeChildExit{code: 2, pmName: "pnpm"})
+		wrapped := fmt.Errorf("failed to execute command: %w", &fakeChildExit{code: 2, pmName: "pnpm", denials: 2})
 		d := classifyExit(wrapped)
 
 		assert.True(t, d.transparent)
 		assert.Equal(t, 2, d.code)
+		assert.Equal(t, "↳ pmg: pnpm exited with code 2\n↳ pmg: sandbox recorded 2 denial(s) during this run. Run `pmg sandbox violations list` to inspect.", d.message)
 		assert.True(t, d.notice)
 	})
 
-	t.Run("scrubbed env vars append a dim hint line", func(t *testing.T) {
+	t.Run("scrubs and denials have independent counts", func(t *testing.T) {
 		withVerbosity(t, VerbosityLevelNormal)
 
-		d := classifyExit(&fakeChildExit{code: 1, pmName: "npm", scrubbed: 3})
+		d := classifyExit(&fakeChildExit{code: 1, pmName: "npm", scrubbed: 3, denials: 1})
 
 		assert.True(t, d.notice)
 		assert.Contains(t, d.message, "↳ pmg: npm exited with code 1\n")
 		assert.Contains(t, d.message, "sandbox scrubbed 3 env var(s)")
 		assert.Contains(t, d.message, "--sandbox-allow env=NAME")
+		assert.Contains(t, d.message, "\n↳ pmg: sandbox recorded 1 denial(s)")
 	})
 
-	t.Run("zero scrubbed env vars keep the notice to one line", func(t *testing.T) {
+	t.Run("an environment scrub alone does not report a denial", func(t *testing.T) {
+		withVerbosity(t, VerbosityLevelNormal)
+
+		d := classifyExit(&fakeChildExit{code: 1, pmName: "npm", scrubbed: 3})
+
+		assert.Contains(t, d.message, "sandbox scrubbed 3 env var(s)")
+		assert.NotContains(t, d.message, "sandbox recorded")
+	})
+
+	t.Run("no denials or scrubs keep the notice to one line", func(t *testing.T) {
 		withVerbosity(t, VerbosityLevelNormal)
 
 		d := classifyExit(&fakeChildExit{code: 1, pmName: "npm"})
@@ -76,19 +89,19 @@ func TestClassifyExit(t *testing.T) {
 		assert.NotContains(t, d.message, "\n")
 	})
 
-	t.Run("scrubbed hint is suppressed on signal exits", func(t *testing.T) {
+	t.Run("sandbox hints are suppressed on signal exits", func(t *testing.T) {
 		withVerbosity(t, VerbosityLevelNormal)
 
-		d := classifyExit(&fakeChildExit{code: 130, signaled: true, pmName: "npm", scrubbed: 3})
+		d := classifyExit(&fakeChildExit{code: 130, signaled: true, pmName: "npm", scrubbed: 3, denials: 1})
 
 		assert.False(t, d.notice)
 		assert.Empty(t, d.message)
 	})
 
-	t.Run("scrubbed hint is suppressed in silent mode", func(t *testing.T) {
+	t.Run("sandbox hints are suppressed in silent mode", func(t *testing.T) {
 		withVerbosity(t, VerbosityLevelSilent)
 
-		d := classifyExit(&fakeChildExit{code: 1, pmName: "npm", scrubbed: 3})
+		d := classifyExit(&fakeChildExit{code: 1, pmName: "npm", scrubbed: 3, denials: 1})
 
 		assert.False(t, d.notice)
 		assert.Empty(t, d.message)

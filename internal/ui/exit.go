@@ -26,6 +26,12 @@ type scrubbedEnvReporter interface {
 	ScrubbedEnvCount() int
 }
 
+// sandboxDenialReporter lets a transparent exit report recorded denials
+// without requiring all transparent exits to supply a count.
+type sandboxDenialReporter interface {
+	SandboxDenialCount() int
+}
+
 type exitDecision struct {
 	transparent bool
 	notice      bool
@@ -54,6 +60,11 @@ func classifyExit(err error) exitDecision {
 			d.message += fmt.Sprintf(
 				"\n↳ pmg: sandbox scrubbed %d env var(s) (names via `pmg sandbox explain --last`, re-allow with --sandbox-allow env=NAME)",
 				sr.ScrubbedEnvCount())
+		}
+		if dr, ok := te.(sandboxDenialReporter); ok && dr.SandboxDenialCount() > 0 {
+			d.message += fmt.Sprintf(
+				"\n↳ pmg: sandbox recorded %d denial(s) during this run. Run `pmg sandbox violations list` to inspect.",
+				dr.SandboxDenialCount())
 		}
 	}
 	return d
