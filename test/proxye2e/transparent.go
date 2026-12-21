@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"github.com/safedep/pmg/proxy"
 	"net"
@@ -104,6 +106,55 @@ func (h *Harness) RedirectedTLSWithoutServerName() error {
 		return err
 	}
 	return conn.Close()
+}
+
+// RedirectedTLSWithECH dials the proxy as a redirected client whose
+// ClientHello carries Encrypted ClientHello with name as the outer name, as
+// Chromium does. It returns the certificate of the server that answers.
+//
+// The proxy holds no ECH key, so that server rejects ECH. On a rejection,
+// crypto/tls checks the certificate against RootCAs and ignores
+// InsecureSkipVerify. An empty pool fails the check, and the error carries
+// the certificate.
+func (h *Harness) RedirectedTLSWithECH(name string) (*x509.Certificate, error) {
+	h.t.Helper()
+
+	conn, err := h.dialTLS(&tls.Config{
+		ServerName:                     name,
+		RootCAs:                        x509.NewCertPool(),
+		EncryptedClientHelloConfigList: echConfigList(name),
+	})
+	var unverified *tls.CertificateVerificationError
+	if errors.As(err, &unverified) && len(unverified.UnverifiedCertificates) > 0 {
+		return unverified.UnverifiedCertificates[0], nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.Close()
+	return nil, errors.New("the server accepted ECH without an ECH key")
+}
+
+// echConfigList builds an ECHConfigList (RFC 9849) for publicName. The key is
+// the X25519 base point. Nothing decrypts, so any valid key works.
+func echConfigList(publicName string) []byte {
+	pub := append([]byte{9}, make([]byte, 31)...)
+
+	contents := []byte{1}                                      // config_id
+	contents = binary.BigEndian.AppendUint16(contents, 0x0020) // DHKEM(X25519, HKDF-SHA256)
+	contents = binary.BigEndian.AppendUint16(contents, uint16(len(pub)))
+	contents = append(contents, pub...)
+	contents = binary.BigEndian.AppendUint16(contents, 4)
+	contents = binary.BigEndian.AppendUint16(contents, 0x0001) // HKDF-SHA256
+	contents = binary.BigEndian.AppendUint16(contents, 0x0001) // AES-128-GCM
+	contents = append(contents, 0, byte(len(publicName)))      // maximum_name_length, public_name
+	contents = append(contents, publicName...)
+	contents = binary.BigEndian.AppendUint16(contents, 0) // extensions
+
+	config := binary.BigEndian.AppendUint16(nil, 0xfe0d)
+	config = binary.BigEndian.AppendUint16(config, uint16(len(contents)))
+	config = append(config, contents...)
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(config))), config...)
 }
 
 func (h *Harness) redirectedTLS(sni, path string, cfg *tls.Config) RequestOutcome {

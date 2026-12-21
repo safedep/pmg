@@ -1,6 +1,7 @@
 package proxye2e
 
 import (
+	"crypto/x509"
 	"net/http"
 	"testing"
 
@@ -141,13 +142,7 @@ func TestProxyFlow_TransparentRedirect(t *testing.T) {
 			Options: []Option{WithTransparent(nil)},
 			Exec: func(h *Harness) ExecResult {
 				cert, err := h.RedirectedTLSPeerCert("github.com")
-				var res ExecResult
-				out := RequestOutcome{URL: "https://github.com", Err: err}
-				if err == nil {
-					out.Body = cert.Issuer.CommonName
-				}
-				res.add(out)
-				return res
+				return issuerResult("github.com", cert, err)
 			},
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				require.NoError(t, res.Requests[0].Err)
@@ -156,7 +151,46 @@ func TestProxyFlow_TransparentRedirect(t *testing.T) {
 				assert.Contains(t, h.DialedAddrs(), "github.com:443")
 			},
 		},
+		{
+			Name:    "redirected TLS with ECH to a registry host is terminated with the MITM certificate",
+			Options: []Option{WithTransparent(nil)},
+			Exec: func(h *Harness) ExecResult {
+				cert, err := h.RedirectedTLSWithECH("registry.npmjs.org")
+				return issuerResult("registry.npmjs.org", cert, err)
+			},
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				require.NoError(t, res.Requests[0].Err, "the proxy must not drop the connection")
+				assert.Equal(t, certmanager.CACommonName, res.Requests[0].Body)
+				assert.NotContains(t, h.DialedAddrs(), "registry.npmjs.org:443", "no splice to the registry")
+			},
+		},
+		{
+			Name:    "redirected TLS with ECH to a non-registry host is spliced",
+			Options: []Option{WithTransparent(nil)},
+			Exec: func(h *Harness) ExecResult {
+				cert, err := h.RedirectedTLSWithECH("github.com")
+				return issuerResult("github.com", cert, err)
+			},
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				require.NoError(t, res.Requests[0].Err, "the proxy must not drop the connection")
+				assert.NotEqual(t, certmanager.CACommonName, res.Requests[0].Body,
+					"a non-registry host must keep the upstream certificate")
+				assert.Contains(t, h.DialedAddrs(), "github.com:443")
+			},
+		},
 	})
+}
+
+// issuerResult records the issuer of the certificate that answered a TLS
+// client for name, in the Body of the outcome.
+func issuerResult(name string, cert *x509.Certificate, err error) ExecResult {
+	out := RequestOutcome{URL: "https://" + name, Err: err}
+	if err == nil {
+		out.Body = cert.Issuer.CommonName
+	}
+	var res ExecResult
+	res.add(out)
+	return res
 }
 
 // A redirected TLS client without SNI gives the proxy no name to decide on.
