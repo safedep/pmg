@@ -117,7 +117,10 @@ jobs:
         working-directory: ${{ runner.temp }}/pw
         run: |
           . ./lib.sh
+          echo "HTTPS record under enforcement:"; dig +short HTTPS crypto.cloudflare.com || true
           host_suite dns
+          host_case enf-full-nopolicy-dns-repeat1 full
+          host_case enf-full-nopolicy-dns-repeat2 full
           issuer_case enf-issuer-shell shell
           issuer_case enf-issuer-full full
           host_policy doh.json "$DOH_JSON"

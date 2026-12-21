@@ -18,7 +18,7 @@ for (const [key, url] of [
   try {
     const res = await page.goto(url, { timeout: 20000 });
     const sec = res ? await res.securityDetails() : null;
-    out[key] = { status: res ? res.status() : 0, issuer: sec ? sec.issuer() : '' };
+    out[key] = { status: res ? res.status() : 0, issuer: sec?.issuer || '' };
   } catch (e) {
     out[key] = { status: 0, issuer: '', error: e.message.split('\n')[0] };
   }
