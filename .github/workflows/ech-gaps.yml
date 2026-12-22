@@ -61,7 +61,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/berry-warm" && (cd "$RUNNER_TEMP/berry-warm" && timeout 120 corepack "$BERRY" --version)
 
       - name: "B: HTTPS records of the registry hosts"
+        if: always()
         run: |
+          set +e +o pipefail
           for h in registry.npmjs.org registry.yarnpkg.com npm.pkg.github.com pkg-npm.githubusercontent.com \
             pypi.org files.pythonhosted.org test.pypi.org test-files.pythonhosted.org \
             proxy.golang.org sum.golang.org index.crates.io static.crates.io crypto.cloudflare.com; do
@@ -74,6 +76,7 @@ jobs:
           done
 
       - name: "A: ClientHellos per client, without PMG"
+        if: always()
         run: |
           set +e +o pipefail
           . .github/ech-gaps/pm.sh
