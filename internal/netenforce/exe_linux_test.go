@@ -111,15 +111,19 @@ func TestExePathsPreferTheLiveProcess(t *testing.T) {
 	require.NoError(t, err)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	orig, link := filepath.Join(dir, "orig"), filepath.Join(dir, "link")
+	// A multi-call binary finds its applet from the name of its file or
+	// from argv, so the two files have the name sleep. A copy with another
+	// name exits immediately on a host where sleep is such a binary.
+	orig, link := filepath.Join(dir, "orig", "sleep"), filepath.Join(dir, "link", "sleep")
+	require.NoError(t, os.Mkdir(filepath.Dir(orig), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Dir(link), 0o755))
 	require.NoError(t, os.WriteFile(orig, src, 0o755))
 	require.NoError(t, os.Link(orig, link))
 	file, err := statExecutable(orig)
 	require.NoError(t, err)
 
-	// The name sleep in argv lets a multi-call binary find its applet.
 	run := func(path string) uint32 {
-		return startProcess(t, &exec.Cmd{Path: path, Args: []string{"sleep", "30"}})
+		return startProcess(t, exec.Command(path, "30"))
 	}
 	paths, err := newExePaths()
 	require.NoError(t, err)
