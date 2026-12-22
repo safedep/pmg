@@ -1,0 +1,7 @@
+name: ech-deny-provider
+description: Denies crypto.cloudflare.com and the public ECH name of Cloudflare, and the default allows the rest
+package_managers: [npm, pip]
+network:
+  deny_outbound:
+    - crypto.cloudflare.com:443
+    - cloudflare-ech.com:443

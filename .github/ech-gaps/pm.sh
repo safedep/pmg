@@ -2,7 +2,9 @@
 # Check A: capture the ClientHellos of one client at a time, without PMG,
 # and print one PMHELLO line per client. Source it, then call cap.
 W="$RUNNER_TEMP/pm"
-mkdir -p "$W/pcap"
+mkdir -p "$W"
+PCAP=/var/tmp/pmcap
+sudo install -d -m 0755 -o root -g root "$PCAP"
 
 summarize() { # name version rc pcap
   local name=$1 ver=$2 rc=$3 f=$4
@@ -25,7 +27,7 @@ summarize() { # name version rc pcap
 cap() { # name version command...
   local name=$1 ver=$2
   shift 2
-  local d="$W/run-$name" f="$W/pcap/$name.pcapng"
+  local d="$W/run-$name" f="$PCAP/$name.pcapng"
   rm -rf "$d" && mkdir -p "$d"
   sudo dumpcap -q -i any -f 'tcp port 443 or udp port 443' -w "$f" > "$W/$name.dumpcap.err" 2>&1 &
   local pid=$!

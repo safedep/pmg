@@ -187,7 +187,7 @@ jobs:
             if [ -n "$mode" ]; then start "$phase" "$bin" --profile ".github/ech-gaps/profiles/$prof.yml" --network-mode "$mode"
             else start "$phase" "$bin" --profile ".github/ech-gaps/profiles/$prof.yml"; fi
             curl_check "$phase" "$TRACE_URL"
-            "$ECHC" "$phase-trace" "$TRACE_URL" "$(ech_key)"
+            ech_pair "$phase"
             stop "$phase" "$bin"
           }
           d_case d1-pr-allow-ech-enforce pmg deny-allow-ech enforce
@@ -196,3 +196,4 @@ jobs:
           d_case d4-pr-allow-ech-default pmg deny-allow-ech
           d_case d5-main-allow-ech-enforce pmg-main deny-allow-ech enforce
           d_case d6-main-deny-only-enforce pmg-main deny-only enforce
+          d_case d7-pr-deny-ech-provider-enforce pmg deny-ech-provider enforce
