@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/netip"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/netenforce"
+	pmgproxy "github.com/safedep/pmg/proxy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,8 +39,8 @@ func TestUnroutedLogWritesOneHostObservation(t *testing.T) {
 		{
 			name: "a program with a path",
 			record: netenforce.UnroutedRecord{
-				Dst: netip.MustParseAddrPort("203.0.113.7:8000"),
-				Exe: "/usr/bin/curl", Comm: "curl", PID: 42,
+				Dst:     netip.MustParseAddrPort("203.0.113.7:8000"),
+				ExePath: func() string { return "/usr/bin/curl" }, Comm: "curl", PID: 42,
 			},
 			message: "Kernel enforcement observed an unrouted connection: 203.0.113.7:8000",
 			want: map[string]any{
@@ -49,8 +51,8 @@ func TestUnroutedLogWritesOneHostObservation(t *testing.T) {
 		{
 			name: "an IPv6 destination and a program without a path",
 			record: netenforce.UnroutedRecord{
-				Dst:  netip.MustParseAddrPort("[2001:db8::7]:5432"),
-				Comm: "psql", PID: 7,
+				Dst:     netip.MustParseAddrPort("[2001:db8::7]:5432"),
+				ExePath: func() string { return "" }, Comm: "psql", PID: 7,
 			},
 			message: "Kernel enforcement observed an unrouted connection: [2001:db8::7]:5432",
 			want: map[string]any{
@@ -64,7 +66,7 @@ func TestUnroutedLogWritesOneHostObservation(t *testing.T) {
 			rec := &eventRecorder{}
 			t.Cleanup(audit.UseSinksForTest(rec))
 
-			newUnroutedLog().record(tc.record)
+			newUnroutedLog(io.Discard).record(tc.record)
 
 			require.Len(t, rec.events, 1)
 			e := rec.events[0]
@@ -142,16 +144,20 @@ func TestUnroutedLogBudgetAndWindow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &eventRecorder{}
 			t.Cleanup(audit.UseSinksForTest(rec))
-			var logs bytes.Buffer
+			var logs, out bytes.Buffer
 			t.Cleanup(log.SwapGlobalForTest(&logs))
 
 			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			clock := start
-			l := &unroutedLog{budget: budget, window: window, now: func() time.Time { return clock }}
+			l := &unroutedLog{out: &out, budget: budget, window: window, now: func() time.Time { return clock }}
+			resolved := 0
 			for _, s := range tc.steps {
 				clock = start.Add(s.at)
 				for range s.records {
-					l.record(netenforce.UnroutedRecord{Dst: netip.MustParseAddrPort("203.0.113.7:8000")})
+					l.record(netenforce.UnroutedRecord{
+						Dst:     netip.MustParseAddrPort("203.0.113.7:8000"),
+						ExePath: func() string { resolved++; return "" },
+					})
 				}
 				if s.stop {
 					l.logLeftOut()
@@ -159,11 +165,43 @@ func TestUnroutedLogBudgetAndWindow(t *testing.T) {
 			}
 
 			assert.Len(t, rec.events, tc.wantEvents)
-			assert.Equal(t, tc.wantLimit, strings.Count(logs.String(), "no more unrouted events"))
-			assert.Equal(t, len(tc.wantLeftOut), strings.Count(logs.String(), "the daemon left out"))
-			for _, n := range tc.wantLeftOut {
-				assert.Contains(t, logs.String(), fmt.Sprintf("the daemon left out %d unrouted events", n))
+			assert.Equal(t, tc.wantEvents, resolved, "the log resolves the path only for a record that it writes")
+			// The logger and the proxy log get each warning one time.
+			for name, text := range map[string]string{"logger": logs.String(), "proxy log": out.String()} {
+				assert.Equal(t, tc.wantLimit, strings.Count(text, "no more unrouted events"), name)
+				assert.Equal(t, len(tc.wantLeftOut), strings.Count(text, "the daemon left out"), name)
+				for _, n := range tc.wantLeftOut {
+					assert.Contains(t, text, fmt.Sprintf("the daemon left out %d unrouted events", n), name)
+				}
 			}
+			assert.Equal(t, tc.wantLimit+len(tc.wantLeftOut), strings.Count(out.String(), "\n"), "each warning is one line")
+		})
+	}
+}
+
+func TestUnroutedLogDelayed(t *testing.T) {
+	tests := []struct {
+		name    string
+		delayed uint64
+		want    string
+	}{
+		{"no record found a full ring buffer", 0, ""},
+		{
+			"records found a full ring buffer", 7,
+			"2026-01-01T00:00:00Z enforce: the ring buffer was full for 7 unrouted records, the kernel sends the record of such a connection at its next connect\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs, out bytes.Buffer
+			t.Cleanup(log.SwapGlobalForTest(&logs))
+			l := newUnroutedLog(&out)
+			l.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+			l.logDelayed(tc.delayed)
+
+			assert.Equal(t, tc.want, out.String())
+			assert.Equal(t, strings.Count(tc.want, "\n"), strings.Count(logs.String(), "the ring buffer was full for"))
 		})
 	}
 }
@@ -186,4 +224,27 @@ func TestUnroutedWarning(t *testing.T) {
 			assert.Equal(t, tc.want, unroutedWarnings(netenforce.Status{UnroutedRecordError: tc.cause}))
 		})
 	}
+}
+
+type recordOffHandle struct{ netenforce.Handle }
+
+func (recordOffHandle) Status() netenforce.Status {
+	return netenforce.Status{UnroutedRecordError: "map unrouted_events: invalid argument"}
+}
+
+type recordOffEnforcer struct{ netenforce.Enforcer }
+
+func (recordOffEnforcer) Attach(context.Context, netenforce.Target, netenforce.Policy) (netenforce.Handle, error) {
+	return recordOffHandle{}, nil
+}
+
+type addressOnlyServer struct{ pmgproxy.ProxyServer }
+
+func (addressOnlyServer) Address() string               { return "127.0.0.1:8080" }
+func (addressOnlyServer) AdditionalAddresses() []string { return nil }
+
+func TestAttachEnforcementWarnsThatTheRecordIsOff(t *testing.T) {
+	_, state, err := attachEnforcement(context.Background(), recordOffEnforcer{}, netenforce.Policy{}, addressOnlyServer{}, []string{"first"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"first", "Unrouted connections are not recorded: map unrouted_events: invalid argument"}, state.Warnings)
 }

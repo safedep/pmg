@@ -297,12 +297,13 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	repoRoot := sandbox.RepoRootOfCwd()
 
 	var enforceHandle netenforce.Handle
-	unrouted := newUnroutedLog()
+	unrouted := newUnroutedLog(os.Stderr)
 	// The close of the handle reads the last unrouted records, so the count
 	// of the events that the log left out is complete only after it.
 	closeEnforcement := func() error {
 		err := enforceHandle.Close()
 		unrouted.logLeftOut()
+		unrouted.logDelayed(enforceHandle.UnroutedDelayed())
 		return err
 	}
 	if opts.Enforce {

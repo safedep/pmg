@@ -32,23 +32,22 @@ func decodeUnrouted(raw []byte) (bpf.EnforceUnroutedEvent, error) {
 func (h *linuxHandle) unroutedRecord(ev bpf.EnforceUnroutedEvent) UnroutedRecord {
 	k := ev.Key
 	return UnroutedRecord{
-		Dst:  netip.AddrPortFrom(decodeAddr(k.Family, k.Addr), k.Port),
-		Exe:  h.paths.path(ev.Tgid, k.ExeDev, k.ExeIno),
-		Comm: commString(ev.Comm),
-		PID:  ev.Tgid,
+		Dst:     netip.AddrPortFrom(decodeAddr(k.Family, k.Addr), k.Port),
+		ExePath: func() string { return h.paths.path(ev.Tgid, k.ExeDev, k.ExeIno) },
+		Comm:    commString(ev.Comm),
+		PID:     ev.Tgid,
 	}
 }
 
-// warnDelayed tells the operator how many records found a full ring buffer.
-// Such a record is not lost when the program connects to that destination
-// again.
-func (h *linuxHandle) warnDelayed() {
+// readDelayed keeps the count of the records that found a full ring buffer,
+// because the counters are gone after Close.
+func (h *linuxHandle) readDelayed() {
 	counters, err := h.Counters()
 	if err != nil {
 		log.Warnf("enforce: read the counters of the unrouted record: %v", err)
 		return
 	}
-	if n := counters[ActionUnroutedDelayed]; n > 0 {
-		log.Warnf("enforce: the ring buffer was full for %d unrouted records, the kernel sends the record of such a connection at its next connect", n)
-	}
+	h.delayed = counters[ActionUnroutedDelayed]
 }
+
+func (h *linuxHandle) UnroutedDelayed() uint64 { return h.delayed }

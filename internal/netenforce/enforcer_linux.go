@@ -249,7 +249,8 @@ type linuxHandle struct {
 	trace      bool
 	decisions  chan Decision
 	paths      *exePaths
-	unrouted   bool // the kernel records unrouted connections
+	unrouted   bool   // the kernel records unrouted connections
+	delayed    uint64 // set by Close
 	readers    sync.WaitGroup
 	execRd     *ringbuf.Reader
 	traceRd    *ringbuf.Reader
@@ -623,7 +624,7 @@ func (h *linuxHandle) Close() error {
 			errs = append(errs, unrouted.Close())
 		}
 		if h.unrouted {
-			h.warnDelayed()
+			h.readDelayed()
 		}
 		errs = append(errs, h.objs.Close(), h.lock.Close())
 		h.closeErr = errors.Join(errs...)

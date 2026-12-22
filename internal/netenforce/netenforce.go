@@ -68,10 +68,15 @@ type Policy struct {
 // UnroutedRecord is the first TCP connection of one program to one
 // destination on a port that the proxy does not route.
 type UnroutedRecord struct {
-	Dst  netip.AddrPort
-	Exe  string // "" when the daemon has no path for the executable
-	Comm string
-	PID  uint32 // in the PID namespace of the daemon, 0 for a process outside it
+	Dst netip.AddrPort
+	// ExePath resolves the path of the program. It returns "" when the
+	// daemon has no path for the executable. It reads /proc, so a caller
+	// that drops the record must not call it. The process can exit after
+	// the callback, so a caller that keeps the record calls it inside the
+	// callback.
+	ExePath func() string
+	Comm    string
+	PID     uint32 // in the PID namespace of the daemon, 0 for a process outside it
 }
 
 // DefaultPolicy returns the policy the daemon uses when the config names
@@ -162,6 +167,11 @@ type Handle interface {
 
 	// Close detaches the programs. Connections then go direct.
 	Close() error
+
+	// UnroutedDelayed returns how many unrouted records found a full ring
+	// buffer. The kernel sends such a record at the next connect of the
+	// program to that destination. The count is 0 before Close.
+	UnroutedDelayed() uint64
 }
 
 // Status is the resolved form of a policy, as the kernel sees it.

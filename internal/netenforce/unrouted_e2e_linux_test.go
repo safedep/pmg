@@ -3,7 +3,6 @@
 package netenforce
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
-	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/internal/netenforce/bpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,7 +102,7 @@ func TestE2E_UnroutedConnectionIsRecorded(t *testing.T) {
 			assert.Equal(t, uint32(pid), r.PID)
 			assert.Equal(t, truncateComm(filepath.Base(os.Args[0])), r.Comm)
 			if tc.wantExe {
-				assert.Equal(t, exe, r.Exe)
+				assert.Equal(t, exe, r.ExePath())
 			}
 
 			// The record of a later connection shows that the reader is
@@ -142,23 +140,6 @@ func listenOnHostAddr(t *testing.T) netip.AddrPort {
 		}
 	}()
 	return netip.MustParseAddrPort(ln.Addr().String())
-}
-
-func TestE2E_UnroutedRecordNamesAnExitedProgram(t *testing.T) {
-	e := newE2E(t)
-	exe, err := os.Executable()
-	require.NoError(t, err)
-
-	// The delayed helper lives long enough for the daemon to learn its path
-	// from the exec event. Its record then holds the reader, so the daemon
-	// reads the record of the second helper after that helper exited.
-	release := e.holdReader()
-	e.run("tcp4-delayed", netip.MustParseAddrPort("192.0.2.14:8080"))
-	dst := netip.MustParseAddrPort("192.0.2.24:8080")
-	e.run("tcp4-loop", dst)
-	release()
-
-	assert.Equal(t, exe, e.recordTo(dst).Exe)
 }
 
 func TestE2E_UnroutedConnectionThatIsNotRecorded(t *testing.T) {
@@ -284,6 +265,9 @@ func TestE2E_RecordThatDoesNotLoadKeepsEnforcement(t *testing.T) {
 			assert.Contains(t, out, "helper: ok", "an unrouted port still passes")
 			assert.Never(t, func() bool { return len(e.recordsTo(unrouted)) > 0 }, 300*time.Millisecond, 50*time.Millisecond)
 			assert.Zero(t, e.counter(ActionUnroutedRecord))
+			assert.Equal(t, uint32(1), e.handle.objs.UnroutedSeen.MaxEntries(), "the map of the record has its smallest size")
+
+			e.assertLaterExecutableExempt(netip.MustParseAddrPort("192.0.2.17:443"))
 		})
 	}
 }
@@ -390,13 +374,12 @@ func TestE2E_UnroutedRingBufferFullDelaysTheRecord(t *testing.T) {
 	}
 
 	delayed = e.counter(ActionUnroutedDelayed)
-	var logs bytes.Buffer
-	t.Cleanup(log.SwapGlobalForTest(&logs))
+	assert.Zero(t, e.handle.UnroutedDelayed(), "the handle has the count only after Close")
 	require.NoError(t, e.handle.Close())
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	assert.Len(t, e.unrouted, connections, "each destination has one record")
-	assert.Contains(t, logs.String(), fmt.Sprintf("the ring buffer was full for %d unrouted records", delayed), "Close tells the operator")
+	assert.Equal(t, delayed, e.handle.UnroutedDelayed(), "Close keeps the count for the daemon")
 }
 
 func TestE2E_AttachAfterCloseRecordsAgain(t *testing.T) {
@@ -458,4 +441,101 @@ func BenchmarkE2E_Connect(b *testing.B) {
 			})
 		}
 	}
+}
+
+// A kernel can take the cgroup programs and refuse the exec tracepoint. The
+// test gives the collection an exec program of another type, so the load
+// passes and the attach of the tracepoint fails.
+func TestE2E_ExecTracepointThatDoesNotAttach(t *testing.T) {
+	breakExecAttach := func(spec *ebpf.CollectionSpec) {
+		p := spec.Programs[bpf.EnforceProgPmgExec]
+		p.Type, p.AttachType, p.AttachTo = ebpf.SocketFilter, ebpf.AttachNone, ""
+		p.Instructions = asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}
+	}
+
+	t.Run("with no exempt executables enforcement and the record stay on", func(t *testing.T) {
+		changeSpec(t, breakExecAttach)
+		e := newE2E(t, func(p *Policy) { p.ExemptExecutables = nil })
+		assert.Empty(t, e.handle.Status().UnroutedRecordError)
+
+		routed := netip.MustParseAddrPort("192.0.2.40:80")
+		_, out := e.run("tcp4", routed)
+		assert.Contains(t, out, "helper: ok", "a routed port still goes to the proxy")
+		assert.True(t, e.acceptedFor(routed, 2*time.Second))
+
+		unrouted := netip.MustParseAddrPort("192.0.2.40:8080")
+		e.run("tcp4-loop", unrouted)
+		e.recordTo(unrouted)
+	})
+
+	t.Run("with exempt executables Attach fails and attaches nothing", func(t *testing.T) {
+		changeSpec(t, breakExecAttach)
+		enforcer := e2eEnforcer(t)
+		policy := DefaultPolicy()
+		policy.CgroupPath = privateCgroup(t)
+		policy.ExemptExecutables = []string{filepath.Join(t.TempDir(), "Runner.*")}
+
+		_, err := enforcer.Attach(context.Background(), Target{Addr: netip.MustParseAddrPort("127.0.0.1:1")}, policy)
+		require.ErrorContains(t, err, "attach the exec tracepoint")
+		on, err := enforcer.Attached(policy.CgroupPath)
+		require.NoError(t, err)
+		assert.False(t, on, "an attach that fails leaves nothing on the cgroup")
+	})
+}
+
+// Only the exec event can give the path of a program that exited before the
+// daemon read its record. A copy of the test binary holds the reader, so no
+// record of a live process with the executable of the helper comes first.
+func TestE2E_UnroutedRecordGetsThePathFromTheExecEvent(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*Policy)
+	}{
+		{"with exempt executables", func(*Policy) {}},
+		{"with no exempt executables", func(p *Policy) { p.ExemptExecutables = nil }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newE2E(t, tc.change)
+			exe, err := os.Executable()
+			require.NoError(t, err)
+			src, err := os.ReadFile(exe)
+			require.NoError(t, err)
+			other := filepath.Join(t.TempDir(), "other")
+			require.NoError(t, os.WriteFile(other, src, 0o755))
+
+			release := e.holdReader()
+			e.runBinary(other, "tcp4-loop", netip.MustParseAddrPort("192.0.2.26:8080"))
+			dst := netip.MustParseAddrPort("192.0.2.27:8080")
+			e.run("tcp4-delayed", dst)
+			release()
+
+			assert.Equal(t, exe, e.recordTo(dst).ExePath())
+		})
+	}
+}
+
+func TestE2E_UnroutedIPv6ConnectionThatIsNotRecorded(t *testing.T) {
+	requireIPv6Sockets(t)
+	tests := []struct {
+		name   string
+		action string
+		dst    string
+	}{
+		{"loopback in the built-in skip list", "tcp6", "[::1]:1"},
+		{"UDP", "udp6", "[2001:db8::12]:5353"},
+	}
+	e := newE2E(t)
+	for _, tc := range tests {
+		_, out := e.run(tc.action, netip.MustParseAddrPort(tc.dst))
+		assert.NotContains(t, out, "operation not permitted", "%s: the hook does not refuse the connection", tc.name)
+	}
+
+	last := netip.MustParseAddrPort("192.0.2.25:8080")
+	e.run("tcp4-loop", last)
+	e.recordTo(last)
+	for _, tc := range tests {
+		assert.Empty(t, e.recordsTo(netip.MustParseAddrPort(tc.dst)), tc.name)
+	}
+	assert.Equal(t, uint64(1), e.counter(ActionUnroutedRecord))
 }

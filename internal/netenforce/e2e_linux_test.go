@@ -68,6 +68,8 @@ func TestHelperProcess(t *testing.T) {
 		err = helperTCP6Mapped(addr)
 	case "udp4":
 		err = helperUDP4(addr)
+	case "udp6":
+		err = helperUDP6(addr)
 	case "tcp4-loop":
 		err = helperConnectLoop(addr, false)
 	case "tcp4-loop-ports":
@@ -180,6 +182,19 @@ func helperUDP4(addr netip.AddrPort) error {
 	return nil
 }
 
+func helperUDP6(addr netip.AddrPort) error {
+	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	err = unix.Sendto(fd, []byte("x"), 0, &unix.SockaddrInet6{Port: int(addr.Port()), Addr: addr.Addr().As16()})
+	if err != nil {
+		return fmt.Errorf("sendto: %w", err)
+	}
+	return nil
+}
+
 // loopPorts is how many destination ports helperConnectLoop steps through
 // before it starts again at the first one.
 const loopPorts = 50000
@@ -274,9 +289,14 @@ func newE2E(t testing.TB, change ...func(*Policy)) *e2e {
 	policy.CgroupPath = privateCgroup(t)
 
 	e := &e2e{t: t, listener: ln, accepted: make(chan accepted, 16), exeDir: exeDir}
+	// The callback resolves the path after it has the lock, as the daemon
+	// does inside its callback. A test that holds the reader thus gets the
+	// path that the daemon has after the program exited.
 	policy.OnUnrouted = func(r UnroutedRecord) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		exe := r.ExePath()
+		r.ExePath = func() string { return exe }
 		e.unrouted = append(e.unrouted, r)
 	}
 	for _, c := range change {

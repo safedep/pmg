@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/safedep/pmg/internal/netenforce/bpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -126,6 +127,55 @@ func TestExePathsPreferTheLiveProcess(t *testing.T) {
 	require.Equal(t, link, paths.learn(run(link), file.Dev, file.Inode))
 	assert.Equal(t, orig, paths.path(run(orig), file.Dev, file.Inode), "a program that is alive gets its own path")
 	assert.Equal(t, orig, paths.path(0, file.Dev, file.Inode), "the cache holds the path that it learned last")
+}
+
+// A job can delete a program, and a new file can get its inode number. The
+// kernel sends no second exec event for that inode, so a cached path counts
+// only while the file at that path is the file of the key.
+func TestExePathsDropAPathThatIsNotTheFile(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, path string)
+		kept   bool
+	}{
+		{"the file is at the path", func(*testing.T, string) {}, true},
+		{
+			"the file is gone",
+			func(t *testing.T, path string) { require.NoError(t, os.Remove(path)) },
+			false,
+		},
+		{
+			// The two files exist at one time, so they have two inodes.
+			"another file is at the path",
+			func(t *testing.T, path string) {
+				other := path + ".new"
+				require.NoError(t, os.WriteFile(other, []byte("new"), 0o755))
+				require.NoError(t, os.Rename(other, path))
+			},
+			false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "program")
+			require.NoError(t, os.WriteFile(path, []byte("old"), 0o755))
+			file, err := statExecutable(path)
+			require.NoError(t, err)
+			key := bpf.EnforceExeKey{Dev: file.Dev, Ino: file.Inode}
+			paths, err := newExePaths()
+			require.NoError(t, err)
+			paths.cache.Add(key, path)
+
+			tc.change(t, path)
+
+			want := ""
+			if tc.kept {
+				want = path
+			}
+			assert.Equal(t, want, paths.path(0, file.Dev, file.Inode), "without a process only the cache answers")
+			assert.Equal(t, tc.kept, paths.cache.Contains(key))
+		})
+	}
 }
 
 func TestTraceExeReadsTheLinkWithoutARecord(t *testing.T) {
