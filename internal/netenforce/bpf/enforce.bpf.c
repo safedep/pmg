@@ -49,8 +49,8 @@ enum action {
 	ACT_DENY_UDP = 8,
 	ACT_DENY_IPV6 = 9,
 	ACT_TO_PROXY = 10,
-	ACT_UNROUTED_NEW = 11,       /* a new key went into unrouted_seen */
-	ACT_UNROUTED_RING_FULL = 12, /* the ring buffer did not take the record of a new key */
+	ACT_UNROUTED_RECORD = 11,  /* a new key went into unrouted_seen */
+	ACT_UNROUTED_DELAYED = 12, /* the ring buffer was full, the record of the key comes at the next connect */
 	ACT_MAX = 16,
 };
 
@@ -535,10 +535,16 @@ static __always_inline void record_unrouted(struct cfg *c, struct event *e)
 	if (!v) {
 		struct unrouted_val nv = { .count = 1, .first_ns = now, .last_ns = now };
 		if (bpf_map_update_elem(&unrouted_seen, &k, &nv, BPF_NOEXIST) == 0) {
-			finish(c, e, ACT_UNROUTED_NEW);
+			finish(c, e, ACT_UNROUTED_RECORD);
 			struct unrouted_event *r = bpf_ringbuf_reserve(&unrouted_events, sizeof(*r), 0);
 			if (!r) {
-				count(ACT_UNROUTED_RING_FULL);
+				/* A key with no record would keep the destination
+				 * silent, because nothing reads the map yet. Without
+				 * the key, the next connect sends the record. The
+				 * delete goes away when the daemon reads the map on a
+				 * timer. That read reports a key with no record. */
+				bpf_map_delete_elem(&unrouted_seen, &k);
+				count(ACT_UNROUTED_DELAYED);
 				return;
 			}
 			r->key = k;

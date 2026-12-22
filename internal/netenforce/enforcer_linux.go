@@ -623,7 +623,7 @@ func (h *linuxHandle) Close() error {
 			errs = append(errs, unrouted.Close())
 		}
 		if h.unrouted {
-			h.warnRingFull()
+			h.warnDelayed()
 		}
 		errs = append(errs, h.objs.Close(), h.lock.Close())
 		h.closeErr = errors.Join(errs...)

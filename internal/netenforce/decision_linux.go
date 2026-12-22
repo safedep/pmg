@@ -37,11 +37,12 @@ const (
 	ActionDenyIPv6       = "deny-ipv6"
 	ActionToProxy        = "to-proxy"
 
-	// ActionUnroutedNew counts the new keys of the unrouted record.
-	// ActionUnroutedRingFull counts the new keys whose record the ring
-	// buffer did not take.
-	ActionUnroutedNew      = "unrouted-new"
-	ActionUnroutedRingFull = "unrouted-ring-full"
+	// ActionUnroutedRecord counts the new keys of the unrouted record.
+	// ActionUnroutedDelayed counts the new keys that got no record,
+	// because the ring buffer was full. The kernel sends the record of
+	// such a key at the next connect of that program to that destination.
+	ActionUnroutedRecord  = "unrouted-record"
+	ActionUnroutedDelayed = "unrouted-delayed"
 
 	actionMax = 16
 )
@@ -57,8 +58,8 @@ var actionNames = map[uint8]string{
 	8:  ActionDenyUDP,
 	9:  ActionDenyIPv6,
 	10: ActionToProxy,
-	11: ActionUnroutedNew,
-	12: ActionUnroutedRingFull,
+	11: ActionUnroutedRecord,
+	12: ActionUnroutedDelayed,
 }
 
 func actionName(code uint8) string {

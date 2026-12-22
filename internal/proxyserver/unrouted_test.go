@@ -3,9 +3,11 @@ package proxyserver
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/safedep/dry/log"
 	"github.com/safedep/pmg/internal/audit"
@@ -62,7 +64,7 @@ func TestUnroutedLogWritesOneHostObservation(t *testing.T) {
 			rec := &eventRecorder{}
 			t.Cleanup(audit.UseSinksForTest(rec))
 
-			(&unroutedLog{budget: 1}).record(tc.record)
+			newUnroutedLog().record(tc.record)
 
 			require.Len(t, rec.events, 1)
 			e := rec.events[0]
@@ -75,21 +77,95 @@ func TestUnroutedLogWritesOneHostObservation(t *testing.T) {
 	}
 }
 
-func TestUnroutedLogStopsAtTheBudget(t *testing.T) {
-	const budget = 3
-	rec := &eventRecorder{}
-	t.Cleanup(audit.UseSinksForTest(rec))
-	var logs bytes.Buffer
-	t.Cleanup(log.SwapGlobalForTest(&logs))
-
-	l := &unroutedLog{budget: budget}
-	for port := range uint16(budget + 5) {
-		l.record(netenforce.UnroutedRecord{Dst: netip.AddrPortFrom(netip.MustParseAddr("203.0.113.7"), 8000+port)})
+func TestUnroutedLogBudgetAndWindow(t *testing.T) {
+	const (
+		budget = 3
+		window = 15 * time.Minute
+	)
+	// step sends records at one time of the clock, counted from the start
+	// of the test. With stop set, the daemon stops after the records.
+	type step struct {
+		at      time.Duration
+		records int
+		stop    bool
 	}
+	tests := []struct {
+		name       string
+		steps      []step
+		wantEvents int
+		// wantLimit is the number of warnings that name the limit.
+		wantLimit int
+		// wantLeftOut is the count in each warning for events left out.
+		wantLeftOut []int
+	}{
+		{
+			name:       "the budget is not used up",
+			steps:      []step{{records: budget, stop: true}},
+			wantEvents: budget,
+		},
+		{
+			name:       "records over the budget in one window",
+			steps:      []step{{records: budget + 5}},
+			wantEvents: budget,
+			wantLimit:  1,
+		},
+		{
+			name:        "the stop reports the count",
+			steps:       []step{{records: budget + 5, stop: true}},
+			wantEvents:  budget,
+			wantLimit:   1,
+			wantLeftOut: []int{5},
+		},
+		{
+			name:        "a record before the window ends is left out",
+			steps:       []step{{records: budget + 5}, {at: window - time.Second, records: 1, stop: true}},
+			wantEvents:  budget,
+			wantLimit:   1,
+			wantLeftOut: []int{6},
+		},
+		{
+			name:        "the next window writes again and reports the last window",
+			steps:       []step{{records: budget + 5}, {at: window, records: 1}},
+			wantEvents:  budget + 1,
+			wantLimit:   1,
+			wantLeftOut: []int{5},
+		},
+		{
+			name:        "each window has its own warnings",
+			steps:       []step{{records: budget + 1}, {at: window, records: budget + 2, stop: true}},
+			wantEvents:  2 * budget,
+			wantLimit:   2,
+			wantLeftOut: []int{1, 2},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &eventRecorder{}
+			t.Cleanup(audit.UseSinksForTest(rec))
+			var logs bytes.Buffer
+			t.Cleanup(log.SwapGlobalForTest(&logs))
 
-	require.Len(t, rec.events, budget)
-	assert.Equal(t, uint16(8000+budget-1), rec.events[budget-1].HostObservation.Port, "the daemon keeps the first records")
-	assert.Equal(t, 1, strings.Count(logs.String(), "no more unrouted events"), "one warning tells the operator")
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			clock := start
+			l := &unroutedLog{budget: budget, window: window, now: func() time.Time { return clock }}
+			for _, s := range tc.steps {
+				clock = start.Add(s.at)
+				for range s.records {
+					l.record(netenforce.UnroutedRecord{Dst: netip.MustParseAddrPort("203.0.113.7:8000")})
+				}
+				if s.stop {
+					l.logLeftOut()
+				}
+			}
+
+			assert.Len(t, rec.events, tc.wantEvents)
+			assert.Equal(t, tc.wantLimit, strings.Count(logs.String(), "no more unrouted events"))
+			assert.Equal(t, len(tc.wantLeftOut), strings.Count(logs.String(), "the daemon left out"))
+			for _, n := range tc.wantLeftOut {
+				assert.Contains(t, logs.String(), fmt.Sprintf("the daemon left out %d unrouted events", n))
+			}
+		})
+	}
 }
 
 func TestUnroutedWarning(t *testing.T) {

@@ -114,7 +114,7 @@ func TestE2E_UnroutedConnectionIsRecorded(t *testing.T) {
 			e.run("tcp4-loop", last)
 			e.recordTo(last)
 			assert.Len(t, e.recordsTo(dst), 1, "a second connection of the same program gives no second record")
-			assert.Equal(t, uint64(2), e.counter(ActionUnroutedNew))
+			assert.Equal(t, uint64(2), e.counter(ActionUnroutedRecord))
 			assert.False(t, e.acceptedFor(dst, 100*time.Millisecond), "the proxy never gets an unrouted connection")
 		})
 	}
@@ -185,7 +185,7 @@ func TestE2E_UnroutedConnectionThatIsNotRecorded(t *testing.T) {
 	for _, tc := range tests {
 		assert.Empty(t, e.recordsTo(netip.MustParseAddrPort(tc.dst)), tc.name)
 	}
-	assert.Equal(t, uint64(1), e.counter(ActionUnroutedNew))
+	assert.Equal(t, uint64(1), e.counter(ActionUnroutedRecord))
 }
 
 // The record follows the exemptions of the policy. The hook adds no key for
@@ -211,7 +211,7 @@ func TestE2E_UnroutedExemptConnectionIsNotRecorded(t *testing.T) {
 				_, out := e.run("tcp4-loop", dst)
 				require.Contains(t, out, "helper: ok", "the hook does not refuse the connection")
 			}
-			assert.Zero(t, e.counter(ActionUnroutedNew))
+			assert.Zero(t, e.counter(ActionUnroutedRecord))
 		})
 	}
 }
@@ -234,7 +234,7 @@ func TestE2E_UnroutedExemptProgramIsNotRecorded(t *testing.T) {
 	r := e.recordTo(dst)
 	assert.Equal(t, uint32(pid), r.PID, "the only record is the one of the program that is not exempt")
 	assert.Len(t, e.recordsTo(dst), 1)
-	assert.Equal(t, uint64(1), e.counter(ActionUnroutedNew))
+	assert.Equal(t, uint64(1), e.counter(ActionUnroutedRecord))
 }
 
 // Each case makes the kernel refuse the programs with the record. The
@@ -283,7 +283,7 @@ func TestE2E_RecordThatDoesNotLoadKeepsEnforcement(t *testing.T) {
 			_, out = e.run("tcp4-loop", unrouted)
 			assert.Contains(t, out, "helper: ok", "an unrouted port still passes")
 			assert.Never(t, func() bool { return len(e.recordsTo(unrouted)) > 0 }, 300*time.Millisecond, 50*time.Millisecond)
-			assert.Zero(t, e.counter(ActionUnroutedNew))
+			assert.Zero(t, e.counter(ActionUnroutedRecord))
 		})
 	}
 }
@@ -322,7 +322,7 @@ func TestE2E_CloseReadsTheRecordsInTheBuffer(t *testing.T) {
 	t.Setenv(helperCount, strconv.Itoa(connections))
 	_, out := e.run("tcp4-loop-ports", netip.MustParseAddrPort("192.0.2.18:10000"))
 	require.Contains(t, out, "helper: ok")
-	require.Equal(t, uint64(connections), e.counter(ActionUnroutedNew))
+	require.Equal(t, uint64(connections), e.counter(ActionUnroutedRecord))
 
 	closed := make(chan error, 1)
 	go func() { closed <- e.handle.Close() }()
@@ -338,9 +338,10 @@ func TestE2E_CloseReadsTheRecordsInTheBuffer(t *testing.T) {
 }
 
 // The ring buffer is one page here, and the test holds the reader, so the
-// buffer fills. The hook must let each connection pass. It must count each
-// new key whose record the buffer did not take.
-func TestE2E_UnroutedRingBufferFullPassesTheConnection(t *testing.T) {
+// buffer fills. The hook must let each connection pass. A destination whose
+// record the buffer did not take must not stay silent: the record comes
+// when the same program connects to that destination again.
+func TestE2E_UnroutedRingBufferFullDelaysTheRecord(t *testing.T) {
 	page := os.Getpagesize()
 	changeSpec(t, func(spec *ebpf.CollectionSpec) {
 		spec.Maps[bpf.EnforceMapUnroutedEvents].MaxEntries = uint32(page)
@@ -351,23 +352,51 @@ func TestE2E_UnroutedRingBufferFullPassesTheConnection(t *testing.T) {
 	// One record is 80 bytes with its header, so this is 10 times the
 	// number of records that one page holds.
 	connections := page / 8
+	first := netip.MustParseAddrPort("192.0.2.23:10000")
+	connect := func() {
+		t.Helper()
+		_, out := e.run("tcp4-loop-ports", first)
+		require.Contains(t, out, "helper: ok", "a full ring buffer refuses no connection")
+	}
+	destinations := func() int {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		seen := map[netip.AddrPort]struct{}{}
+		for _, r := range e.unrouted {
+			seen[r.Dst] = struct{}{}
+		}
+		return len(seen)
+	}
+
 	release := e.holdReader()
 	t.Setenv(helperCount, strconv.Itoa(connections))
-	_, out := e.run("tcp4-loop-ports", netip.MustParseAddrPort("192.0.2.23:10000"))
-	require.Contains(t, out, "helper: ok", "a full ring buffer refuses no connection")
+	connect()
+	delayed := e.counter(ActionUnroutedDelayed)
+	assert.Greater(t, delayed, uint64(connections/2), "most records find a full buffer")
+	assert.Equal(t, uint64(connections), e.counter(ActionUnroutedRecord))
 
-	full := e.counter(ActionUnroutedRingFull)
-	assert.Positive(t, full)
-	assert.Equal(t, uint64(connections), e.counter(ActionUnroutedNew))
+	release()
+	require.Eventually(t, func() bool { return destinations() == connections-int(delayed) }, 5*time.Second, 10*time.Millisecond,
+		"each record that the buffer took reaches the policy")
 
+	// The reader is free now. One page does not hold the records of all
+	// the destinations that are left, so the program connects until each
+	// destination has its record.
+	deadline := time.Now().Add(5 * time.Second)
+	for destinations() < connections {
+		require.True(t, time.Now().Before(deadline),
+			"a destination with a delayed record gets it at a later connect: %d of %d destinations have a record", destinations(), connections)
+		connect()
+	}
+
+	delayed = e.counter(ActionUnroutedDelayed)
 	var logs bytes.Buffer
 	t.Cleanup(log.SwapGlobalForTest(&logs))
-	release()
 	require.NoError(t, e.handle.Close())
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	assert.Len(t, e.unrouted, connections-int(full), "each record that the buffer took reaches the policy")
-	assert.Contains(t, logs.String(), fmt.Sprintf("the kernel dropped %d unrouted records", full), "Close tells the operator")
+	assert.Len(t, e.unrouted, connections, "each destination has one record")
+	assert.Contains(t, logs.String(), fmt.Sprintf("the ring buffer was full for %d unrouted records", delayed), "Close tells the operator")
 }
 
 func TestE2E_AttachAfterCloseRecordsAgain(t *testing.T) {
@@ -376,7 +405,7 @@ func TestE2E_AttachAfterCloseRecordsAgain(t *testing.T) {
 		e := newE2E(t)
 		e.run("tcp4-loop", dst)
 		e.recordTo(dst)
-		assert.Equal(t, uint64(1), e.counter(ActionUnroutedNew), "attach %d has maps of its own", attach)
+		assert.Equal(t, uint64(1), e.counter(ActionUnroutedRecord), "attach %d has maps of its own", attach)
 		require.NoError(t, e.handle.Close())
 	}
 }
@@ -423,6 +452,9 @@ func BenchmarkE2E_Connect(b *testing.B) {
 				ns, err := strconv.ParseFloat(line, 64)
 				require.NoError(b, err)
 				b.ReportMetric(ns, "ns/connect")
+				// A connect that finds a full ring buffer sends no record,
+				// so it costs less than one that sends it.
+				b.ReportMetric(float64(e.counter(ActionUnroutedDelayed)), "delayed")
 			})
 		}
 	}

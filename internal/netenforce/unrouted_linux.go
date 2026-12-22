@@ -39,15 +39,16 @@ func (h *linuxHandle) unroutedRecord(ev bpf.EnforceUnroutedEvent) UnroutedRecord
 	}
 }
 
-// warnRingFull tells the operator how many new programs and destinations
-// have no record, because the ring buffer was full when the kernel saw them.
-func (h *linuxHandle) warnRingFull() {
+// warnDelayed tells the operator how many records found a full ring buffer.
+// Such a record is not lost when the program connects to that destination
+// again.
+func (h *linuxHandle) warnDelayed() {
 	counters, err := h.Counters()
 	if err != nil {
 		log.Warnf("enforce: read the counters of the unrouted record: %v", err)
 		return
 	}
-	if n := counters[ActionUnroutedRingFull]; n > 0 {
-		log.Warnf("enforce: the kernel dropped %d unrouted records, because the ring buffer was full", n)
+	if n := counters[ActionUnroutedDelayed]; n > 0 {
+		log.Warnf("enforce: the ring buffer was full for %d unrouted records, the kernel sends the record of such a connection at its next connect", n)
 	}
 }
