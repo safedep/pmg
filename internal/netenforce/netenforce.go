@@ -57,6 +57,21 @@ type Policy struct {
 	// buffer, for debug logs and tests. It costs one record per connection
 	// on the host, so it is off in normal operation.
 	TraceDecisions bool
+
+	// OnUnrouted gets one record for each new program and destination of a
+	// TCP connection to a port that Ports does not name. The kernel never
+	// routes and never refuses such a connection. One goroutine calls it,
+	// and Close waits for it, so a slow callback delays Close.
+	OnUnrouted func(UnroutedRecord)
+}
+
+// UnroutedRecord is the first TCP connection of one program to one
+// destination on a port that the proxy does not route.
+type UnroutedRecord struct {
+	Dst  netip.AddrPort
+	Exe  string // "" when the daemon has no path for the executable
+	Comm string
+	PID  uint32 // in the PID namespace of the daemon, 0 for a process outside it
 }
 
 // DefaultPolicy returns the policy the daemon uses when the config names
@@ -161,6 +176,10 @@ type Status struct {
 	DenyUDP           bool           `json:"deny_udp"`
 	KernelVersion     string         `json:"kernel_version"`
 	LoaderVersion     string         `json:"loader_version"`
+
+	// UnroutedRecordError is empty when the kernel records unrouted
+	// connections. If not, it says why the record is off.
+	UnroutedRecordError string `json:"-"`
 }
 
 // PortList renders the routed ports for a status line.

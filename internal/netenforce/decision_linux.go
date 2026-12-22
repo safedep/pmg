@@ -37,6 +37,12 @@ const (
 	ActionDenyIPv6       = "deny-ipv6"
 	ActionToProxy        = "to-proxy"
 
+	// ActionUnroutedNew counts the new keys of the unrouted record.
+	// ActionUnroutedRingFull counts the new keys whose record the ring
+	// buffer did not take.
+	ActionUnroutedNew      = "unrouted-new"
+	ActionUnroutedRingFull = "unrouted-ring-full"
+
 	actionMax = 16
 )
 
@@ -51,6 +57,8 @@ var actionNames = map[uint8]string{
 	8:  ActionDenyUDP,
 	9:  ActionDenyIPv6,
 	10: ActionToProxy,
+	11: ActionUnroutedNew,
+	12: ActionUnroutedRingFull,
 }
 
 func actionName(code uint8) string {
@@ -64,13 +72,6 @@ func decodeDecision(raw []byte) (Decision, error) {
 	var e bpf.EnforceEvent
 	if err := binary.Read(bytes.NewReader(raw), binary.LittleEndian, &e); err != nil {
 		return Decision{}, err
-	}
-
-	var dst netip.Addr
-	if e.Family == unix.AF_INET {
-		dst = netip.AddrFrom4([4]byte(e.Dst[:4]))
-	} else {
-		dst = netip.AddrFrom16(e.Dst)
 	}
 
 	proto := "tcp"
@@ -91,7 +92,7 @@ func decodeDecision(raw []byte) (Decision, error) {
 		PID:         e.Tgid,
 		UID:         e.Uid,
 		Protocol:    proto,
-		Destination: netip.AddrPortFrom(dst, e.Dport),
+		Destination: netip.AddrPortFrom(decodeAddr(e.Family, e.Dst), e.Dport),
 		Comm:        string(comm),
 		ExeDev:      e.ExeDev,
 		ExeInode:    e.ExeIno,

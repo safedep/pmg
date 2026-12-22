@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	lru "github.com/hashicorp/golang-lru/v2"
+	"github.com/safedep/pmg/internal/netenforce/bpf"
 	"golang.org/x/sys/unix"
 )
 
@@ -118,6 +120,48 @@ func exePath(tgid uint32, dev, ino uint64) string {
 	if err != nil {
 		return ""
 	}
+	return exe
+}
+
+const exePathCacheSize = 8192
+
+// exePaths maps the device and inode of an executable to its path, so the
+// daemon can name a program after its process exited. A cache that drops
+// the entry that was idle for the longest time still learns new programs
+// when the daemon runs for days.
+//
+// Two paths can have one device and inode: a hard link, or a new file that
+// got the inode number of a deleted executable. The cache holds the path
+// that it learned last. So a program that exited can get a stale path.
+type exePaths struct {
+	cache *lru.Cache[bpf.EnforceExeKey, string]
+}
+
+func newExePaths() (*exePaths, error) {
+	cache, err := lru.New[bpf.EnforceExeKey, string](exePathCacheSize)
+	if err != nil {
+		return nil, fmt.Errorf("enforce: create the executable path cache: %w", err)
+	}
+	return &exePaths{cache: cache}, nil
+}
+
+// learn caches the path of the executable when the process still runs it.
+func (p *exePaths) learn(tgid uint32, dev, ino uint64) string {
+	exe := exePath(tgid, dev, ino)
+	if exe != "" {
+		p.cache.Add(bpf.EnforceExeKey{Dev: dev, Ino: ino}, exe)
+	}
+	return exe
+}
+
+// path asks the process for its path. It uses the cache only when the
+// process gives no path, so a program that is alive never gets the path of
+// another program.
+func (p *exePaths) path(tgid uint32, dev, ino uint64) string {
+	if exe := p.learn(tgid, dev, ino); exe != "" {
+		return exe
+	}
+	exe, _ := p.cache.Get(bpf.EnforceExeKey{Dev: dev, Ino: ino})
 	return exe
 }
 

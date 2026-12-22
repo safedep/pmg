@@ -298,6 +298,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 
 	var enforceHandle netenforce.Handle
 	if opts.Enforce {
+		policy.OnUnrouted = (&unroutedLog{budget: unroutedEventBudget}).record
 		enforceHandle, state.Enforce, err = attachEnforcement(ctx, enforcer, policy, server, warnings)
 		if err != nil {
 			stopServer()
@@ -454,7 +455,8 @@ func attachEnforcement(ctx context.Context, enforcer netenforce.Enforcer, policy
 		return nil, nil, fmt.Errorf("attach enforcement: %w", err)
 	}
 
-	es := &EnforceState{Status: handle.Status(), Warnings: warnings}
+	status := handle.Status()
+	es := &EnforceState{Status: status, Warnings: append(warnings, unroutedWarnings(status)...)}
 	if target.Addr6.IsValid() {
 		es.Addr6 = target.Addr6.String()
 	}

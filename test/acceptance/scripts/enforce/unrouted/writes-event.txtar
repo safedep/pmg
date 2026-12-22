@@ -1,0 +1,34 @@
+# guarantee: with enforcement on, a TCP connection to a port that the proxy
+# does not route passes. The daemon writes one host observation for it to
+# the event log, with the address, the port, the program and the entry point
+# unrouted.
+
+[!enforce] skip 'enforcement needs root, kernel BTF and cgroup v2'
+[!exec:curl] skip 'curl not installed'
+
+env HOME=$WORK/home
+mkdir $WORK/home
+env PMG_CONFIG_DIR=$WORK/config
+
+exec pmg setup cert install --system
+exec pmg proxy start --daemon --enforce --state $ENFORCE_STATE
+
+# 203.0.113.7 is in TEST-NET-3, which no host routes, so curl gets no answer.
+# Enforcement refuses a connection with "Operation not permitted".
+! exec curl -sS --max-time 2 http://203.0.113.7:8000/
+! stderr 'not permitted'
+
+# The stop makes the daemon read each record that is in the kernel buffer.
+exec pmg proxy stop --state $ENFORCE_STATE
+
+exec sh -c 'grep -h 203.0.113.7 "$PMG_CONFIG_DIR"/logs/*-pmg.log'
+stdout '"event_type":"proxy_host_observed"'
+stdout 'Kernel enforcement observed an unrouted connection: 203.0.113.7:8000'
+stdout '"hostname":"203.0.113.7"'
+stdout '"port":8000'
+stdout '"entry_point":"unrouted"'
+stdout '"reason":"kernel_enforcement"'
+stdout '"client_comm":"curl"'
+! stdout '"method"'
+exec sh -c 'grep -h -c 203.0.113.7 "$PMG_CONFIG_DIR"/logs/*-pmg.log'
+stdout '^1$'

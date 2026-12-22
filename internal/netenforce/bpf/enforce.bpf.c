@@ -16,6 +16,10 @@
  *   5. exempt executable (dev, inode): pass
  *   6. store the original destination, rewrite to the proxy
  *
+ * A TCP connect to a port that is not enforced is never routed and never
+ * refused. The programs record the first one of each executable and
+ * destination, and count the others, so the daemon can report them.
+ *
  * A TCP connect to the proxy's own address is not routed. The programs
  * record who made it, with to_proxy set, so the proxy knows its proxy-aware
  * clients the way it knows its redirected ones. The record follows the
@@ -45,6 +49,8 @@ enum action {
 	ACT_DENY_UDP = 8,
 	ACT_DENY_IPV6 = 9,
 	ACT_TO_PROXY = 10,
+	ACT_UNROUTED_NEW = 11,       /* a new key went into unrouted_seen */
+	ACT_UNROUTED_RING_FULL = 12, /* the ring buffer did not take the record of a new key */
 	ACT_MAX = 16,
 };
 
@@ -118,10 +124,43 @@ struct event {
 	char comm[16];
 };
 
+/* One executable and one destination on a port that is not enforced. */
+struct unrouted_key {
+	__u64 exe_dev;
+	__u64 exe_ino;
+	__u8 addr[16]; /* network order, the first 4 bytes for AF_INET */
+	__u16 family;  /* AF_INET also for an IPv4-mapped IPv6 destination */
+	__u16 port;    /* host order */
+	__u8 _pad[4];
+};
+
+/* Nothing in the daemon reads the value yet. A later read of the map does. */
+struct unrouted_val {
+	__u64 count;
+	__u64 first_ns; /* bpf_ktime_get_ns at the insert */
+	__u64 last_ns;
+};
+
+/* 72 bytes. With the 8 byte header of a ring buffer record, 1 MiB holds
+ * 13,107 records. */
+struct unrouted_event {
+	struct unrouted_key key;
+	__u64 first_ns; /* the first_ns of the map value */
+	__u32 tgid;     /* in the daemon's PID namespace, 0 outside it */
+	__u32 uid;
+	char comm[16];
+};
+
+/* The loader sets this to 0 when the kernel refuses the programs with the
+ * unrouted record. The verifier then removes the record code, because the
+ * value is a constant of the read-only data. */
+const volatile __u8 unrouted_on = 1;
+
 /* Ring buffer records are not map values, so BTF only keeps their types
- * when something else references them. bpf2go needs both. */
+ * when something else references them. bpf2go needs all three. */
 const struct event *unused_event __attribute__((unused));
 const struct exec_event *unused_exec_event __attribute__((unused));
+const struct unrouted_event *unused_unrouted_event __attribute__((unused));
 
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
@@ -182,6 +221,25 @@ struct {
 	__type(value, __u8);
 } skip6 SEC(".maps");
 
+/* The built-in skip list alone. A prefix of the policy inside a built-in
+ * range wins the longest prefix match in skip4 and skip6, so those maps
+ * cannot tell the two lists apart. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LPM_TRIE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__uint(max_entries, 16);
+	__type(key, struct skip4_key);
+	__type(value, __u8);
+} skip4_builtin SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LPM_TRIE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__uint(max_entries, 16);
+	__type(key, struct skip6_key);
+	__type(value, __u8);
+} skip6_builtin SEC(".maps");
+
 /* Per-socket original destination, written at connect, read in sockops. */
 struct {
 	__uint(type, BPF_MAP_TYPE_SK_STORAGE);
@@ -209,6 +267,20 @@ struct {
 	__uint(type, BPF_MAP_TYPE_RINGBUF);
 	__uint(max_entries, 1 << 18);
 } events SEC(".maps");
+
+/* Unrouted connections by executable and destination. The LRU evicts the
+ * key that was idle for the longest time. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 65536);
+	__type(key, struct unrouted_key);
+	__type(value, struct unrouted_val);
+} unrouted_seen SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, 1 << 20);
+} unrouted_events SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -322,6 +394,19 @@ static __always_inline int in_skip6(const __u32 ip6[4])
 	return bpf_map_lookup_elem(&skip6, &k) != 0;
 }
 
+static __always_inline int in_skip4_builtin(__u32 addr)
+{
+	struct skip4_key k = { .prefixlen = 32, .addr = addr };
+	return bpf_map_lookup_elem(&skip4_builtin, &k) != 0;
+}
+
+static __always_inline int in_skip6_builtin(const __u32 ip6[4])
+{
+	struct skip6_key k = { .prefixlen = 128 };
+	__builtin_memcpy(k.addr, ip6, 16);
+	return bpf_map_lookup_elem(&skip6_builtin, &k) != 0;
+}
+
 /* identify fills the task fields of the trace event. */
 static __always_inline void identify(struct cfg *c, struct event *e)
 {
@@ -424,6 +509,55 @@ static __always_inline int record_client(struct bpf_sock_addr *ctx, struct cfg *
 	return 1;
 }
 
+/* record_unrouted counts a TCP connect to a port that is not enforced. It
+ * sends one record for a new executable and destination. It follows the
+ * daemon, user and executable exemptions of the policy. The skip list of
+ * the policy and the network namespace do not apply, because the connection
+ * passes in each case. A connect to 0.0.0.0 or :: reaches the local host and
+ * is recorded, because the built-in skip list does not hold these addresses
+ * and that list also controls enforcement. */
+static __always_inline void record_unrouted(struct cfg *c, struct event *e)
+{
+	identify(c, e);
+	if (e->tgid == c->daemon_tgid || !subject_uid(c, e))
+		return;
+
+	fill_exe(e);
+	struct exe_key ek = { .dev = e->exe_dev, .ino = e->exe_ino };
+	if (bpf_map_lookup_elem(&exempt_exe, &ek))
+		return;
+
+	struct unrouted_key k = { .exe_dev = e->exe_dev, .exe_ino = e->exe_ino, .family = e->family, .port = e->dport };
+	__builtin_memcpy(k.addr, e->dst, sizeof(k.addr));
+
+	__u64 now = bpf_ktime_get_ns();
+	struct unrouted_val *v = bpf_map_lookup_elem(&unrouted_seen, &k);
+	if (!v) {
+		struct unrouted_val nv = { .count = 1, .first_ns = now, .last_ns = now };
+		if (bpf_map_update_elem(&unrouted_seen, &k, &nv, BPF_NOEXIST) == 0) {
+			finish(c, e, ACT_UNROUTED_NEW);
+			struct unrouted_event *r = bpf_ringbuf_reserve(&unrouted_events, sizeof(*r), 0);
+			if (!r) {
+				count(ACT_UNROUTED_RING_FULL);
+				return;
+			}
+			r->key = k;
+			r->first_ns = now;
+			r->tgid = e->tgid;
+			r->uid = e->uid;
+			__builtin_memcpy(r->comm, e->comm, sizeof(r->comm));
+			bpf_ringbuf_submit(r, 0);
+			return;
+		}
+		/* Another CPU added the key between the lookup and the update. */
+		v = bpf_map_lookup_elem(&unrouted_seen, &k);
+		if (!v)
+			return;
+	}
+	__sync_fetch_and_add(&v->count, 1);
+	v->last_ns = now;
+}
+
 /* is_proxy4 and is_proxy6 match the proxy's address, and any loopback
  * address, because a proxy bound to every interface is reached by
  * 127.0.0.1 as well. A loopback port nobody listens on is refused by the
@@ -455,8 +589,11 @@ static __always_inline int handle4(struct bpf_sock_addr *ctx, __u32 *addr_word, 
 		return 1;
 	if (is_proxy4(c, addr) && ctx->user_port == c->proxy_port && record_client(ctx, c, &e, AF_INET, &addr, 4))
 		return 1;
-	if (!enforced_port(ctx, &e))
+	if (!enforced_port(ctx, &e)) {
+		if (unrouted_on && ctx->protocol == IPPROTO_TCP && !in_skip4_builtin(addr))
+			record_unrouted(c, &e);
 		return 1;
+	}
 	if (!decide(ctx, c, &e, in_skip4(addr)))
 		return 1;
 
@@ -490,8 +627,11 @@ static __always_inline int handle6(struct bpf_sock_addr *ctx)
 		return 1;
 	if (is_proxy6(c, ip6) && ctx->user_port == c->proxy_port && record_client(ctx, c, &e, AF_INET6, ip6, 16))
 		return 1;
-	if (!enforced_port(ctx, &e))
+	if (!enforced_port(ctx, &e)) {
+		if (unrouted_on && ctx->protocol == IPPROTO_TCP && !in_skip6_builtin(ip6))
+			record_unrouted(c, &e);
 		return 1;
+	}
 	if (!decide(ctx, c, &e, in_skip6(ip6)))
 		return 1;
 

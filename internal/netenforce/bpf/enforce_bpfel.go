@@ -85,31 +85,63 @@ type EnforceSkip6Key struct {
 	Addr      [16]uint8
 }
 
+type EnforceUnroutedEvent struct {
+	_       structs.HostLayout
+	Key     EnforceUnroutedKey
+	FirstNs uint64
+	Tgid    uint32
+	Uid     uint32
+	Comm    [16]int8
+}
+
+type EnforceUnroutedKey struct {
+	_      structs.HostLayout
+	ExeDev uint64
+	ExeIno uint64
+	Addr   [16]uint8
+	Family uint16
+	Port   uint16
+	Pad    [4]uint8
+}
+
+type EnforceUnroutedVal struct {
+	_       structs.HostLayout
+	Count   uint64
+	FirstNs uint64
+	LastNs  uint64
+}
+
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	EnforceMapEligibleUid     = "eligible_uid"
-	EnforceMapEvents          = "events"
-	EnforceMapExecEvents      = "exec_events"
-	EnforceMapExemptExe       = "exempt_exe"
-	EnforceMapExemptUid       = "exempt_uid"
-	EnforceMapOrigDst         = "orig_dst"
-	EnforceMapOrigDstSk       = "orig_dst_sk"
-	EnforceMapPmgCfg          = "pmg_cfg"
-	EnforceMapPorts           = "ports"
-	EnforceMapSeenExe         = "seen_exe"
-	EnforceMapSkip4           = "skip4"
-	EnforceMapSkip6           = "skip6"
-	EnforceMapStats           = "stats"
-	EnforceProgPmgConnect4    = "pmg_connect4"
-	EnforceProgPmgConnect6    = "pmg_connect6"
-	EnforceProgPmgExec        = "pmg_exec"
-	EnforceProgPmgSendmsg4    = "pmg_sendmsg4"
-	EnforceProgPmgSendmsg6    = "pmg_sendmsg6"
-	EnforceProgPmgSockops     = "pmg_sockops"
-	EnforceVarUnusedEvent     = "unused_event"
-	EnforceVarUnusedExecEvent = "unused_exec_event"
+	EnforceMapEligibleUid         = "eligible_uid"
+	EnforceMapEvents              = "events"
+	EnforceMapExecEvents          = "exec_events"
+	EnforceMapExemptExe           = "exempt_exe"
+	EnforceMapExemptUid           = "exempt_uid"
+	EnforceMapOrigDst             = "orig_dst"
+	EnforceMapOrigDstSk           = "orig_dst_sk"
+	EnforceMapPmgCfg              = "pmg_cfg"
+	EnforceMapPorts               = "ports"
+	EnforceMapSeenExe             = "seen_exe"
+	EnforceMapSkip4               = "skip4"
+	EnforceMapSkip4Builtin        = "skip4_builtin"
+	EnforceMapSkip6               = "skip6"
+	EnforceMapSkip6Builtin        = "skip6_builtin"
+	EnforceMapStats               = "stats"
+	EnforceMapUnroutedEvents      = "unrouted_events"
+	EnforceMapUnroutedSeen        = "unrouted_seen"
+	EnforceProgPmgConnect4        = "pmg_connect4"
+	EnforceProgPmgConnect6        = "pmg_connect6"
+	EnforceProgPmgExec            = "pmg_exec"
+	EnforceProgPmgSendmsg4        = "pmg_sendmsg4"
+	EnforceProgPmgSendmsg6        = "pmg_sendmsg6"
+	EnforceProgPmgSockops         = "pmg_sockops"
+	EnforceVarUnroutedOn          = "unrouted_on"
+	EnforceVarUnusedEvent         = "unused_event"
+	EnforceVarUnusedExecEvent     = "unused_exec_event"
+	EnforceVarUnusedUnroutedEvent = "unused_unrouted_event"
 )
 
 // LoadEnforce returns the embedded CollectionSpec for Enforce.
@@ -166,27 +198,33 @@ type EnforceProgramSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type EnforceMapSpecs struct {
-	EligibleUid *ebpf.MapSpec `ebpf:"eligible_uid"`
-	Events      *ebpf.MapSpec `ebpf:"events"`
-	ExecEvents  *ebpf.MapSpec `ebpf:"exec_events"`
-	ExemptExe   *ebpf.MapSpec `ebpf:"exempt_exe"`
-	ExemptUid   *ebpf.MapSpec `ebpf:"exempt_uid"`
-	OrigDst     *ebpf.MapSpec `ebpf:"orig_dst"`
-	OrigDstSk   *ebpf.MapSpec `ebpf:"orig_dst_sk"`
-	PmgCfg      *ebpf.MapSpec `ebpf:"pmg_cfg"`
-	Ports       *ebpf.MapSpec `ebpf:"ports"`
-	SeenExe     *ebpf.MapSpec `ebpf:"seen_exe"`
-	Skip4       *ebpf.MapSpec `ebpf:"skip4"`
-	Skip6       *ebpf.MapSpec `ebpf:"skip6"`
-	Stats       *ebpf.MapSpec `ebpf:"stats"`
+	EligibleUid    *ebpf.MapSpec `ebpf:"eligible_uid"`
+	Events         *ebpf.MapSpec `ebpf:"events"`
+	ExecEvents     *ebpf.MapSpec `ebpf:"exec_events"`
+	ExemptExe      *ebpf.MapSpec `ebpf:"exempt_exe"`
+	ExemptUid      *ebpf.MapSpec `ebpf:"exempt_uid"`
+	OrigDst        *ebpf.MapSpec `ebpf:"orig_dst"`
+	OrigDstSk      *ebpf.MapSpec `ebpf:"orig_dst_sk"`
+	PmgCfg         *ebpf.MapSpec `ebpf:"pmg_cfg"`
+	Ports          *ebpf.MapSpec `ebpf:"ports"`
+	SeenExe        *ebpf.MapSpec `ebpf:"seen_exe"`
+	Skip4          *ebpf.MapSpec `ebpf:"skip4"`
+	Skip4Builtin   *ebpf.MapSpec `ebpf:"skip4_builtin"`
+	Skip6          *ebpf.MapSpec `ebpf:"skip6"`
+	Skip6Builtin   *ebpf.MapSpec `ebpf:"skip6_builtin"`
+	Stats          *ebpf.MapSpec `ebpf:"stats"`
+	UnroutedEvents *ebpf.MapSpec `ebpf:"unrouted_events"`
+	UnroutedSeen   *ebpf.MapSpec `ebpf:"unrouted_seen"`
 }
 
 // EnforceVariableSpecs contains global variables before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type EnforceVariableSpecs struct {
-	UnusedEvent     *ebpf.VariableSpec `ebpf:"unused_event"`
-	UnusedExecEvent *ebpf.VariableSpec `ebpf:"unused_exec_event"`
+	UnroutedOn          *ebpf.VariableSpec `ebpf:"unrouted_on"`
+	UnusedEvent         *ebpf.VariableSpec `ebpf:"unused_event"`
+	UnusedExecEvent     *ebpf.VariableSpec `ebpf:"unused_exec_event"`
+	UnusedUnroutedEvent *ebpf.VariableSpec `ebpf:"unused_unrouted_event"`
 }
 
 // EnforceObjects contains all objects after they have been loaded into the kernel.
@@ -209,19 +247,23 @@ func (o *EnforceObjects) Close() error {
 //
 // It can be passed to LoadEnforceObjects or ebpf.CollectionSpec.LoadAndAssign.
 type EnforceMaps struct {
-	EligibleUid *ebpf.Map `ebpf:"eligible_uid"`
-	Events      *ebpf.Map `ebpf:"events"`
-	ExecEvents  *ebpf.Map `ebpf:"exec_events"`
-	ExemptExe   *ebpf.Map `ebpf:"exempt_exe"`
-	ExemptUid   *ebpf.Map `ebpf:"exempt_uid"`
-	OrigDst     *ebpf.Map `ebpf:"orig_dst"`
-	OrigDstSk   *ebpf.Map `ebpf:"orig_dst_sk"`
-	PmgCfg      *ebpf.Map `ebpf:"pmg_cfg"`
-	Ports       *ebpf.Map `ebpf:"ports"`
-	SeenExe     *ebpf.Map `ebpf:"seen_exe"`
-	Skip4       *ebpf.Map `ebpf:"skip4"`
-	Skip6       *ebpf.Map `ebpf:"skip6"`
-	Stats       *ebpf.Map `ebpf:"stats"`
+	EligibleUid    *ebpf.Map `ebpf:"eligible_uid"`
+	Events         *ebpf.Map `ebpf:"events"`
+	ExecEvents     *ebpf.Map `ebpf:"exec_events"`
+	ExemptExe      *ebpf.Map `ebpf:"exempt_exe"`
+	ExemptUid      *ebpf.Map `ebpf:"exempt_uid"`
+	OrigDst        *ebpf.Map `ebpf:"orig_dst"`
+	OrigDstSk      *ebpf.Map `ebpf:"orig_dst_sk"`
+	PmgCfg         *ebpf.Map `ebpf:"pmg_cfg"`
+	Ports          *ebpf.Map `ebpf:"ports"`
+	SeenExe        *ebpf.Map `ebpf:"seen_exe"`
+	Skip4          *ebpf.Map `ebpf:"skip4"`
+	Skip4Builtin   *ebpf.Map `ebpf:"skip4_builtin"`
+	Skip6          *ebpf.Map `ebpf:"skip6"`
+	Skip6Builtin   *ebpf.Map `ebpf:"skip6_builtin"`
+	Stats          *ebpf.Map `ebpf:"stats"`
+	UnroutedEvents *ebpf.Map `ebpf:"unrouted_events"`
+	UnroutedSeen   *ebpf.Map `ebpf:"unrouted_seen"`
 }
 
 func (m *EnforceMaps) Close() error {
@@ -237,8 +279,12 @@ func (m *EnforceMaps) Close() error {
 		m.Ports,
 		m.SeenExe,
 		m.Skip4,
+		m.Skip4Builtin,
 		m.Skip6,
+		m.Skip6Builtin,
 		m.Stats,
+		m.UnroutedEvents,
+		m.UnroutedSeen,
 	)
 }
 
@@ -246,8 +292,10 @@ func (m *EnforceMaps) Close() error {
 //
 // It can be passed to LoadEnforceObjects or ebpf.CollectionSpec.LoadAndAssign.
 type EnforceVariables struct {
-	UnusedEvent     *ebpf.Variable `ebpf:"unused_event"`
-	UnusedExecEvent *ebpf.Variable `ebpf:"unused_exec_event"`
+	UnroutedOn          *ebpf.Variable `ebpf:"unrouted_on"`
+	UnusedEvent         *ebpf.Variable `ebpf:"unused_event"`
+	UnusedExecEvent     *ebpf.Variable `ebpf:"unused_exec_event"`
+	UnusedUnroutedEvent *ebpf.Variable `ebpf:"unused_unrouted_event"`
 }
 
 // EnforcePrograms contains all programs after they have been loaded into the kernel.

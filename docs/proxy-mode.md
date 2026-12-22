@@ -334,6 +334,17 @@ For example, with `jq` and the appropriate log directory, run the following comm
 jq -c 'select(.event_type == "proxy_host_observed") | .details' <logs-dir>/*-pmg.log
 ```
 
+Under [kernel enforcement](./persistent-proxy.md#kernel-enforcement-linux), PMG also writes a Host Observation for a TCP connection to a port that it does not route.
+That event has `unrouted` in `details.entry_point`.
+The connection did not go through the proxy.
+`details.hostname` holds the IP address, and the event has no `details.method`.
+The first command selects these events, and the second command excludes them.
+
+```sh
+jq -c 'select(.event_type == "proxy_host_observed" and .details.entry_point == "unrouted") | .details' <logs-dir>/*-pmg.log
+jq -c 'select(.event_type == "proxy_host_observed" and .details.entry_point != "unrouted") | .details' <logs-dir>/*-pmg.log
+```
+
 `skip_event_logging` disables the default event writer.
 The root `--log <file>` option redirects diagnostics and events to one file instead of the event-log directory.
 With `skip_event_logging` on, that file gets diagnostics only.
