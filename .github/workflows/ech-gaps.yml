@@ -1,0 +1,192 @@
+# Throwaway workflow for PR 692. It checks which package managers send ECH,
+# which registries publish ECH keys, and the registry and network rule gaps
+# under kernel enforcement. Do not merge.
+name: ECH gaps (throwaway)
+
+on:
+  push:
+    branches: [test/ech-verify-pr692]
+    paths:
+      - ".github/ech-gaps/**"
+      - ".github/workflows/ech-gaps.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clients:
+    name: A and B, package manager ClientHellos and registry ECH keys
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PW_VERSION: 1.63.0
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      YARN_ENABLE_TELEMETRY: "0"
+      BERRY: yarn@4.5.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install the clients, tshark and Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tshark >/dev/null
+          for p in pnpm@10 yarn@1 bun aube; do npm i -g --force --no-audit --no-fund "$p" >/dev/null 2>&1 || echo "install of $p failed"; done
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install -q uv poetry pipx
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "Y1=$(npm prefix -g)/bin/yarn" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/berry-warm" && (cd "$RUNNER_TEMP/berry-warm" && corepack "$BERRY" --version)
+          mkdir -p "$RUNNER_TEMP/pw" && cp .github/ech-gaps/chrome.mjs "$RUNNER_TEMP/pw/"
+          cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install --no-audit --no-fund "playwright@${PW_VERSION}" >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+
+      - name: "B: HTTPS records of the registry hosts"
+        run: |
+          for h in registry.npmjs.org registry.yarnpkg.com npm.pkg.github.com pkg-npm.githubusercontent.com \
+            pypi.org files.pythonhosted.org test.pypi.org test-files.pythonhosted.org \
+            proxy.golang.org sum.golang.org index.crates.io static.crates.io crypto.cloudflare.com; do
+            for r in default 1.1.1.1 8.8.8.8; do
+              if [ "$r" = default ]; then ans=$(dig +noall +answer HTTPS "$h"); else ans=$(dig +noall +answer HTTPS "$h" "@$r"); fi
+              https=$(grep -E '\sHTTPS\s' <<<"$ans" | sed -E 's/ech=[^ ]+/ech=<key>/; s/\s+/ /g' | cut -d' ' -f4- | tr '\n' ';')
+              cname=$(grep -E '\sCNAME\s' <<<"$ans" | awk '{print $5}' | tr '\n' ' ')
+              echo "DNSHTTPS $h | resolver $r | ech $(grep -q 'ech=' <<<"$ans" && echo yes || echo no) | cname ${cname:--} | https ${https:-none}"
+            done
+          done
+
+      - name: "A: ClientHellos per client, without PMG"
+        run: |
+          set +e +o pipefail
+          . .github/ech-gaps/pm.sh
+          cap curl "$(curl --version | head -1)" bash -c 'curl -sS -o /dev/null https://crypto.cloudflare.com/cdn-cgi/trace && curl -sS -o /dev/null https://registry.npmjs.org/is-number'
+          cap chromium "$(node -e "console.log(require('$RUNNER_TEMP/pw/node_modules/playwright/package.json').version)") (playwright)" node "$RUNNER_TEMP/pw/chrome.mjs"
+          cap npm "$(npm -v)" bash -c 'npm install --no-audit --no-fund --prefer-online --cache "$D/cache" is-number@7.0.0'
+          cap pnpm "$(pnpm -v)" bash -c 'echo "{}" > package.json && XDG_CACHE_HOME="$D/xdg" pnpm add is-number@7.0.0 --store-dir "$D/store"'
+          cap yarn-classic "$($Y1 -v)" bash -c 'echo "{\"name\":\"t\",\"version\":\"1.0.0\"}" > package.json && "$Y1" add is-number@7.0.0 --cache-folder "$D/cache" --non-interactive'
+          cap yarn-berry "$(cd "$RUNNER_TEMP/berry-warm" && corepack "$BERRY" --version)" bash -c 'echo "{\"name\":\"t\",\"packageManager\":\"$BERRY\"}" > package.json && touch yarn.lock && YARN_ENABLE_GLOBAL_CACHE=false corepack yarn add is-number@7.0.0'
+          cap bun "$(bun -v)" bash -c 'echo "{}" > package.json && BUN_INSTALL_CACHE_DIR="$D/cache" bun add is-number@7.0.0'
+          if command -v aube >/dev/null; then
+            cap aube "$(aube --version 2>&1 | head -1)" bash -c 'echo "{}" > package.json && aube add is-number@7.0.0'
+          else
+            echo "PMHELLO aube | not installed | not tested"
+          fi
+          cap pip "$(python3 -V) $(python3 -m pip -V 2>/dev/null | cut -d' ' -f1-2)" bash -c 'python3 -m venv "$D/v" && "$D/v/bin/pip" -V && "$D/v/bin/pip" install --no-cache-dir six==1.16.0'
+          cap uv "$(uv -V)" bash -c 'export UV_CACHE_DIR="$D/c"; uv venv -q "$D/v" && uv pip install --python "$D/v/bin/python" six==1.16.0'
+          cap poetry "$(poetry -V)" bash -c 'export POETRY_CACHE_DIR="$D/c"; poetry init -n --name t && poetry add six==1.16.0'
+          cap pipx "$(pipx --version)" bash -c 'PIPX_HOME="$D/h" PIPX_BIN_DIR="$D/b" pipx install --pip-args=--no-cache-dir pycowsay==0.0.0.2'
+          cap go "$(go version)" bash -c 'go mod init t && GOMODCACHE="$D/m" GOFLAGS=-modcacherw go get rsc.io/quote@v1.5.2'
+          cap cargo "$(cargo -V)" bash -c 'cargo new -q --vcs none t && cd t && printf "itoa = \"1\"\n" >> Cargo.toml && CARGO_HOME="$D/ch" cargo fetch'
+          cap gem "$(gem -v) ruby $(ruby -e 'print RUBY_VERSION')" bash -c 'gem install --install-dir "$D/g" --no-document rake -v 13.2.1'
+          echo "::group::chromium output"; cat "$RUNNER_TEMP/pm/chromium.out"; echo "::endgroup::"
+          echo "== summary"; cat "$RUNNER_TEMP/pm/pm-results.txt"
+
+  gaps:
+    name: C, D and E, registry gap, network rule gap and installs under enforcement
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Build PMG from the PR and from origin/main, and the ECH client
+        run: |
+          make
+          sudo install -m 0755 bin/pmg /usr/local/bin/pmg
+          git worktree add "$RUNNER_TEMP/main" 9ff7f32a
+          make -C "$RUNNER_TEMP/main"
+          sudo install -m 0755 "$RUNNER_TEMP/main/bin/pmg" /usr/local/bin/pmg-main
+          echo "PR build: $(git rev-parse HEAD)"; pmg version
+          echo "main build: $(git -C "$RUNNER_TEMP/main" rev-parse HEAD)"; pmg-main version
+          sudo pmg setup cert install --system
+          mkdir -p "$RUNNER_TEMP/echsrc" && cp .github/ech-gaps/echclient/main.go "$RUNNER_TEMP/echsrc/"
+          (cd "$RUNNER_TEMP/echsrc" && printf 'module echclient\ngo 1.24\n' > go.mod && go build -o "$RUNNER_TEMP/echclient" .)
+
+      - name: "C0: ECH client without PMG"
+        run: |
+          . .github/ech-gaps/gaps.sh
+          ech_pair c0-nopmg
+          curl_check c0-nopmg "$NPM_URL"
+
+      - name: "C1 and E: PR build, no profile"
+        run: |
+          . .github/ech-gaps/gaps.sh
+          start c1-pr pmg
+          ech_pair c1-pr
+          curl_check c1-pr "$NPM_URL"
+          sudo pmg proxy env --export --state "$STATE" | grep -v -i -E '^export [a-z_]*proxy[a-z_]*=' > "$RUNNER_TEMP/ca.env"
+          echo "[e] CA variables: $(cut -d= -f1 "$RUNNER_TEMP/ca.env" | sed 's/export //' | tr '\n' ' ')"
+          (
+            . "$RUNNER_TEMP/ca.env"
+            mkdir -p "$RUNNER_TEMP/e-npm" && cd "$RUNNER_TEMP/e-npm"
+            npm install --no-audit --no-fund --prefer-online --cache "$RUNNER_TEMP/e-npm/cache" is-number@7.0.0 > npm.out 2>&1
+            echo "INSTALL e-npm is-number@7.0.0 exit $? | $(tail -1 npm.out)"
+            python3 -m venv "$RUNNER_TEMP/e-v"
+            "$RUNNER_TEMP/e-v/bin/pip" install --no-cache-dir six==1.16.0 > "$RUNNER_TEMP/pip.out" 2>&1
+            echo "INSTALL e-pip six==1.16.0 exit $? | $(tail -1 "$RUNNER_TEMP/pip.out")"
+            code=$(curl -sS -o /dev/null -w '%{http_code}' https://registry.npmjs.org/safedep-test-pkg/-/safedep-test-pkg-0.1.3.tgz 2>&1)
+            echo "BLOCK e-curl safedep-test-pkg-0.1.3.tgz http $code"
+            npm install --no-audit --no-fund --prefer-online --cache "$RUNNER_TEMP/e-npm/cache2" safedep-test-pkg@0.1.3 > npm2.out 2>&1
+            echo "BLOCK e-npm safedep-test-pkg@0.1.3 exit $? | $(grep -i -m2 -E '403|error' npm2.out | tr '\n' ' ')"
+          )
+          stop c1-pr pmg
+          grep -h -i -E 'malicious|blocked|verdict|analysis' "$RUNNER_TEMP/c1-pr-daemon.log" | cut -c1-300 | head -8 | sed 's/^/[c1-pr log analysis] /'
+
+      - name: "C2: origin/main build, no profile"
+        run: |
+          . .github/ech-gaps/gaps.sh
+          start c2-main pmg-main
+          ech_pair c2-main
+          curl_check c2-main "$NPM_URL"
+          stop c2-main pmg-main
+
+      - name: "D: network rules and real ECH"
+        run: |
+          . .github/ech-gaps/gaps.sh
+          d_case() { # phase binary profile [mode]
+            local phase=$1 bin=$2 prof=$3 mode=$4
+            if [ -n "$mode" ]; then start "$phase" "$bin" --profile ".github/ech-gaps/profiles/$prof.yml" --network-mode "$mode"
+            else start "$phase" "$bin" --profile ".github/ech-gaps/profiles/$prof.yml"; fi
+            curl_check "$phase" "$TRACE_URL"
+            "$ECHC" "$phase-trace" "$TRACE_URL" "$(ech_key)"
+            stop "$phase" "$bin"
+          }
+          d_case d1-pr-allow-ech-enforce pmg deny-allow-ech enforce
+          d_case d2-pr-deny-only-enforce pmg deny-only enforce
+          d_case d3-pr-allow-list-enforce pmg allow-list enforce
+          d_case d4-pr-allow-ech-default pmg deny-allow-ech
+          d_case d5-main-allow-ech-enforce pmg-main deny-allow-ech enforce
+          d_case d6-main-deny-only-enforce pmg-main deny-only enforce

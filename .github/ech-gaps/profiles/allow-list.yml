@@ -1,0 +1,9 @@
+name: ech-allow-list
+description: Allows only github.com and the npm registry, so cloudflare-ech.com is denied
+package_managers: [npm, pip]
+network:
+  allow_outbound:
+    - github.com:443
+    - registry.npmjs.org:443
+  deny_outbound:
+    - "*:*"

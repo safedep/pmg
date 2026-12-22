@@ -1,0 +1,6 @@
+name: ech-deny-only
+description: Denies crypto.cloudflare.com and has no other rule, so the default allows the rest
+package_managers: [npm, pip]
+network:
+  deny_outbound:
+    - crypto.cloudflare.com:443

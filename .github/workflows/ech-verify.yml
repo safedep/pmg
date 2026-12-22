@@ -5,6 +5,7 @@ name: ECH verify (throwaway)
 on:
   push:
     branches: [test/ech-verify-pr692]
+    paths: [".github/ech-verify/**"]
   workflow_dispatch:
 
 permissions:
