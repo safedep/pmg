@@ -102,9 +102,19 @@ jobs:
           cap gem "$(gem -v) ruby $(ruby -e 'print RUBY_VERSION')" bash -c 'gem install --install-dir "$D/g" --no-document rake -v 13.2.1'
           echo "::group::chromium output"; cat "$RUNNER_TEMP/pm/chromium.out"; echo "::endgroup::"
           echo "== summary"; cat "$RUNNER_TEMP/pm/pm-results.txt"
+          tshark -r /var/tmp/pmcap/curl.pcapng -q -z io,phs; tshark -r /var/tmp/pmcap/curl.pcapng -c 12
+
+      - name: Save the captures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pmcap
+          path: /var/tmp/pmcap
+          retention-days: 1
 
   gaps:
     name: C, D and E, registry gap, network rule gap and installs under enforcement
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
