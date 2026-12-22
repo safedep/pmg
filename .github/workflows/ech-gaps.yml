@@ -27,6 +27,8 @@ jobs:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       YARN_ENABLE_TELEMETRY: "0"
       BERRY: yarn@4.5.3
+      DEBIAN_FRONTEND: noninteractive
+      NEEDRESTART_MODE: a
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,17 +48,17 @@ jobs:
 
       - name: Install the clients, tshark and Chromium
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tshark >/dev/null
-          for p in pnpm@10 yarn@1 bun aube; do npm i -g --force --no-audit --no-fund "$p" >/dev/null 2>&1 || echo "install of $p failed"; done
+          mkdir -p "$RUNNER_TEMP/pw" && cp .github/ech-gaps/chrome.mjs "$RUNNER_TEMP/pw/"
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install --no-audit --no-fund "playwright@${PW_VERSION}" >/dev/null && timeout 900 npx playwright install --with-deps chromium >/dev/null)
+          echo "Chromium installed"
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 600 apt-get install -y -qq tshark >/dev/null
+          echo "tshark installed: $(tshark --version | head -1)"
+          for p in pnpm@10 yarn@1 bun aube; do timeout 300 npm i -g --force --no-audit --no-fund "$p" >/dev/null 2>&1 || echo "install of $p failed"; done
           python3 -m venv "$RUNNER_TEMP/tools"
           "$RUNNER_TEMP/tools/bin/pip" install -q uv poetry pipx
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
           echo "Y1=$(npm prefix -g)/bin/yarn" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/berry-warm" && (cd "$RUNNER_TEMP/berry-warm" && corepack "$BERRY" --version)
-          mkdir -p "$RUNNER_TEMP/pw" && cp .github/ech-gaps/chrome.mjs "$RUNNER_TEMP/pw/"
-          cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install --no-audit --no-fund "playwright@${PW_VERSION}" >/dev/null
-          npx playwright install --with-deps chromium >/dev/null
+          mkdir -p "$RUNNER_TEMP/berry-warm" && (cd "$RUNNER_TEMP/berry-warm" && timeout 120 corepack "$BERRY" --version)
 
       - name: "B: HTTPS records of the registry hosts"
         run: |
