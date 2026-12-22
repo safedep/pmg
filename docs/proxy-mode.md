@@ -338,7 +338,7 @@ Under [kernel enforcement](./persistent-proxy.md#kernel-enforcement-linux), PMG 
 That event has `unrouted` in `details.entry_point`.
 The connection did not go through the proxy.
 `details.hostname` holds the IP address, and the event has no `details.method`.
-PMG writes at most 1,000 of these events in 15 minutes.
+PMG writes at most 1,000 of these events to the local event log in 15 minutes.
 After that, it writes a warning to the daemon log with the number of events that it left out.
 The first command selects these events, and the second command excludes them.
 
