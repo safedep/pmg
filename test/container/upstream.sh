@@ -110,7 +110,9 @@ SH
 ENTRYPOINT ["/opt/safedep/pmg/bin/pmg-entrypoint.sh", "squid-dockerd"]
 EOF
 
-check "a value without a scheme stops the start" refused "$proxy:8888" "must start with http://"
+for value in "$proxy:8888" "http://$proxy" "https://user:hunter2@$proxy:8888" "socks5://$proxy:8888"; do
+  check "the value $value stops the start" refused "$value" "must have the form http://host:port"
+done
 check "a loopback address stops the start" refused "http://user:hunter2@127.0.0.1:3128" "names a proxy in this container"
 check "localhost stops the start" refused "http://LOCALHOST:3128" "names a proxy in this container"
 

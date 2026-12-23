@@ -223,35 +223,22 @@ check_container_trust() {
 }
 
 # check_upstream_proxy stops the start when PMG_UPSTREAM_PROXY cannot work.
+# The gRPC client that gets the malware verdicts sends a plain HTTP CONNECT to
+# every proxy, and uses port 443 when the URL has no port. With another scheme
+# or no port, installs can work without a verdict.
+#
 # The kernel redirects the connections of a proxy in this container back to
 # PMG, and the request loops. The check finds only the loopback names. It
 # does not find a proxy in this container under another address or name.
 # The messages do not print the value, because it can hold a password.
 check_upstream_proxy() {
-  local host
-  case $PMG_UPSTREAM_PROXY in
-    http://* | https://* | socks5://* | socks5h://*) ;;
-    *)
-      log "PMG_UPSTREAM_PROXY must start with http://, https://, socks5:// or socks5h://"
-      exit 1
-      ;;
-  esac
-  host=${PMG_UPSTREAM_PROXY#*://}
-  host=${host%%[/?#]*}
-  host=${host##*@}
-  case $host in
-    \[*)
-      host=${host#\[}
-      host=${host%%\]*}
-      ;;
-    *) host=${host%%:*} ;;
-  esac
-  host=$(tr '[:upper:]' '[:lower:]' <<<"$host")
-  if [ -z "$host" ]; then
-    log "PMG_UPSTREAM_PROXY names no host"
+  local host form='^http://([^/?#]*@)?([^/?#@]+):[0-9]+/?$'
+  if ! [[ $PMG_UPSTREAM_PROXY =~ $form ]]; then
+    log "PMG_UPSTREAM_PROXY must have the form http://host:port"
     exit 1
   fi
-  if [[ $host =~ ^(localhost\.?|127\.[0-9.]+|::1)$ ]]; then
+  host=$(tr '[:upper:]' '[:lower:]' <<<"${BASH_REMATCH[2]}")
+  if [[ $host =~ ^(localhost\.?|127\.[0-9.]+|\[::1\])$ ]]; then
     log "PMG_UPSTREAM_PROXY names a proxy in this container. PMG redirects the connections of that proxy to itself, and the request loops. Name a proxy outside this container."
     exit 1
   fi
