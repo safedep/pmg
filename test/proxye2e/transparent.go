@@ -109,20 +109,22 @@ func (h *Harness) RedirectedTLSWithoutServerName() error {
 }
 
 // RedirectedTLSWithECH dials the proxy as a redirected client whose
-// ClientHello carries Encrypted ClientHello with name as the outer name, as
-// Chromium does. It returns the certificate of the server that answers.
+// ClientHello carries Encrypted ClientHello. The proxy sees outer as the
+// server name. inner is the encrypted name of the site. Chromium's GREASE
+// shows the name of the site, which outer equal to inner models. It returns
+// the certificate of the server that answers.
 //
 // The proxy holds no ECH key, so that server rejects ECH. On a rejection,
 // crypto/tls checks the certificate against RootCAs and ignores
 // InsecureSkipVerify. An empty pool fails the check, and the error carries
 // the certificate.
-func (h *Harness) RedirectedTLSWithECH(name string) (*x509.Certificate, error) {
+func (h *Harness) RedirectedTLSWithECH(outer, inner string) (*x509.Certificate, error) {
 	h.t.Helper()
 
 	conn, err := h.dialTLS(&tls.Config{
-		ServerName:                     name,
+		ServerName:                     inner,
 		RootCAs:                        x509.NewCertPool(),
-		EncryptedClientHelloConfigList: echConfigList(name),
+		EncryptedClientHelloConfigList: echConfigList(outer),
 	})
 	var unverified *tls.CertificateVerificationError
 	if errors.As(err, &unverified) && len(unverified.UnverifiedCertificates) > 0 {

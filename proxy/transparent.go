@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -189,18 +190,17 @@ func (l *transparentListener) classifyTLS(tc *transparentConn) {
 
 	// Without a name the interceptors cannot decide, so the connection must
 	// not be spliced: a client could reach a registry by IP without analysis.
+	// The same holds for Encrypted ClientHello, whose outer name is a decoy.
 	// A destination that must stay reachable this way belongs in the skip
 	// list, where the kernel never redirects it.
 	//
-	// An Encrypted ClientHello is decided on its outer name. Chromium's GREASE
-	// ECH carries the real name there. Real ECH to a registry carries a
-	// provider name, so it is spliced without analysis. Package managers do
-	// not send ECH.
-	sni := clientHelloServerName(hello)
-	if sni == "" {
+	// TrustECHOuterName decides on the outer name instead. The registry
+	// behind a real ECH connection is then spliced without analysis.
+	sni, ech := clientHelloServerName(hello)
+	if sni == "" || (ech && !l.ps.config.TrustECHOuterName) {
 		l.ps.recordUnnamedTLS(tc.orig)
-		log.Warnf("transparent: dropping TLS connection from %s to %s: no server name to decide on",
-			tc.RemoteAddr(), tc.orig)
+		log.Warnf("transparent: dropping TLS connection from %s to %s: no server name to decide on (ech=%t)",
+			tc.RemoteAddr(), tc.orig, ech)
 		l.drop(tc.Conn, "TLS without a server name", io.EOF)
 		return
 	}
@@ -417,23 +417,30 @@ func peekClientHello(r *bufio.Reader) ([]byte, error) {
 	return r.Peek(total)
 }
 
-// clientHelloServerName extracts the SNI from a raw ClientHello. It drives
-// crypto/tls over the bytes and stops the handshake in GetConfigForClient,
-// which runs before the version is negotiated, so there is no second parser
-// to maintain and no protocol version to accept. An empty name means the
-// client sent no SNI, or the bytes are not a ClientHello.
-func clientHelloServerName(record []byte) string {
+// extensionEncryptedClientHello is the TLS extension id of ECH. The outer
+// ClientHello then carries a public name, not the real one.
+const extensionEncryptedClientHello = 0xfe0d
+
+// clientHelloServerName extracts the SNI from a raw ClientHello and reports
+// whether the hello carries Encrypted ClientHello. It drives crypto/tls over
+// the bytes and stops the handshake in GetConfigForClient, which runs before
+// the version is negotiated, so there is no second parser to maintain and no
+// protocol version to accept. An empty name means the client sent no SNI,
+// or the bytes are not a ClientHello.
+func clientHelloServerName(record []byte) (string, bool) {
 	var serverName string
+	var ech bool
 	conn := tls.Server(readOnlyConn{r: bytes.NewReader(record)}, &tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			serverName = hello.ServerName
+			ech = slices.Contains(hello.Extensions, uint16(extensionEncryptedClientHello))
 			return nil, errStopHandshake
 		},
 	})
 	if err := conn.Handshake(); err != nil && !errors.Is(err, errStopHandshake) {
 		log.Debugf("transparent: ClientHello parse: %v", err)
 	}
-	return serverName
+	return serverName, ech
 }
 
 var errStopHandshake = errors.New("stop after ClientHello")

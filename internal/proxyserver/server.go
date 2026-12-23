@@ -253,6 +253,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	resolver := &destinationResolver{}
 	if opts.Enforce {
 		proxyConfig.Transparent = true
+		proxyConfig.TrustECHOuterName = cfg.Config.Proxy.Server.Enforce.TrustECHOuterName
 		proxyConfig.OriginalDestination = resolver
 		proxyConfig.OnCertificateRejected = opts.CertificateRejected
 		if addr6 := ipv6LoopbackAddr(); addr6 != "" {
