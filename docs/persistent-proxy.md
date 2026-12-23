@@ -969,11 +969,15 @@ The proxy cannot tell GREASE from real ECH. It decides on the visible server
 name, as it does for every other connection. A browser works under
 enforcement with no change.
 
-Real ECH to a registry shows the public name of the ECH provider, not the
-registry. The proxy then splices the connection without analysis. A network
-rule also decides on the public name. If a rule allows that name, a client
-can reach a denied site behind the same ECH provider. Package
-managers do not send ECH. To close this path for a browser, set the managed
+Real ECH shows the public name of the ECH provider, not the name of the
+site. The proxy decides on that public name, so two gaps exist. A client
+that uses real ECH can reach a registry without analysis, even if the
+registry publishes no ECH key. It can also reach a site that a network rule
+denies. Package managers do not send ECH. To close both gaps for Cloudflare,
+deny `cloudflare-ech.com:443` in the network profile and use enforce mode.
+An allow list that ends with a deny for `*:*` closes them for every provider.
+
+To turn ECH off in a browser, set the managed
 policy `{"EncryptedClientHelloEnabled": false}` in
 `/etc/opt/chrome_for_testing/policies/managed` for Playwright `chromium`, or
 in `/etc/opt/chrome/policies/managed` for Google Chrome. The switch
