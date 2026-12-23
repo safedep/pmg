@@ -431,6 +431,9 @@ jobs:
           docker load -i "$RUNNER_TEMP/pmg-image.tar"
           test/container/trust.sh build-container-test:latest
 
+      - name: Test Upstream Proxy
+        run: test/container/upstream.sh build-container-test:latest
+
   release-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 30
