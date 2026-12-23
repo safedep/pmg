@@ -958,53 +958,28 @@ of the proxy.
 
 #### Upstream proxy of a runner image
 
-`pmg-entrypoint.sh` does not give `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`
-of the runner container to PMG, so PMG connects directly to each
-destination. To send the connections of PMG through a forward proxy, set
-these variables on the runner container:
-
-| Variable | Value |
-| --- | --- |
-| `PMG_UPSTREAM_PROXY` | The URL of the proxy. It starts with `http://`, `https://`, `socks5://` or `socks5h://`. |
-| `PMG_UPSTREAM_NO_PROXY` | Optional. A comma-separated list of host names. PMG connects directly to these hosts and to their subdomains. |
-
-The script gives the values only to PMG, as `HTTPS_PROXY`, `HTTP_PROXY` and
-`NO_PROXY`. Job steps keep their own proxy variables. When
-`PMG_UPSTREAM_PROXY` is not set or is empty, nothing changes.
-
-**Warning:** Do not name a proxy that runs in the runner container. PMG
-redirects the connections of that proxy to itself, and the request loops.
-The script stops with an error for `localhost`, an address in `127.0.0.0/8`
-and `::1`. It does not find a proxy in the runner container under another
-address or name.
-
-PMG sends every outgoing connection through the upstream proxy, except
-connections to the hosts of `PMG_UPSTREAM_NO_PROXY`. When the upstream
-proxy is down, installs fail. PMG does not connect directly instead. The
-upstream proxy must allow all of these hosts:
-
-- The registries.
-- Every other host that a job reaches through PMG. This includes a host
-  that a proxy in the runner container connects to directly. To keep the
-  direct connection, add the host to `PMG_UPSTREAM_NO_PROXY`.
-- The SafeDep hosts, for example `community-api.safedep.io`. When the
-  upstream proxy refuses a SafeDep host, PMG gets no verdict. In the
-  default mode, PMG then allows the install.
-
-A job can use a proxy in the runner container that sends its requests to
-the upstream proxy. Add the port of the upstream proxy to the enforced
-ports. PMG then gets these requests, checks them, and sends them to the
-upstream proxy. Without that port, PMG does not see these requests.
+PMG connects directly to each destination, and does not use the proxy
+variables of the runner container. To send its connections through a forward
+proxy, set these variables on the runner container:
 
 ```bash
 PMG_UPSTREAM_PROXY=http://proxy.example.com:8888
+# Optional. PMG connects directly to these hosts and their subdomains.
 PMG_UPSTREAM_NO_PROXY=registry.internal.example.com
-PMG_PROXY_SERVER_ENFORCE_PORTS=80,443,8888
 ```
 
-The URL can hold a user name and a password. Every process in the runner
-container can read the variable, and this includes job steps. The script
-does not print the value.
+Only PMG uses these values. Job steps keep their own proxy variables, but
+they can read the URL and a password in it.
+
+- **Do not name a proxy that runs in the runner container.** The request
+  loops. The script refuses only loopback addresses.
+- **Allow all the hosts that jobs use, and the SafeDep hosts**, for example
+  `community-api.safedep.io`. If the proxy refuses a SafeDep host, PMG gets
+  no verdict, and the default mode allows the install.
+- **If jobs also reach this proxy through another proxy in the runner
+  container**, add its port to the enforced ports, for example
+  `PMG_PROXY_SERVER_ENFORCE_PORTS=80,443,8888`. Without the port, PMG does not
+  check these requests.
 
 ### Browsers and Encrypted ClientHello
 
