@@ -1034,8 +1034,8 @@ use: { channel: 'chromium' }
 
 #### Accept ECH on the visible server name
 
-Use this setting only when you cannot set the browser policy. It is off by
-default.
+If you cannot set the browser policy, turn on this setting. The proxy then
+decides a connection with ECH on its visible server name:
 
 ```yaml
 proxy:
@@ -1044,25 +1044,14 @@ proxy:
       trust_ech_outer_name: true
 ```
 
-The variable is `PMG_PROXY_SERVER_ENFORCE_TRUST_ECH_OUTER_NAME=true`. The
-proxy then decides a connection with ECH on its visible server name, and a
-browser works with no change. The daemon warns at each start.
+**Risk:** Real ECH hides the site. Any client that uses it can reach a
+registry without malware analysis. No log entry names the registry, and a
+deny rule for the registry does not match. Turn the setting on only for
+runners that run browser tests.
 
-The setting applies to every client, and real ECH hides the site:
-
-- A client with real ECH can reach a registry without malware analysis,
-  even if the registry publishes no ECH key.
-- No log entry names the registry. The log shows the name of the ECH
-  provider.
-- A deny rule for the registry host does not match.
-
-The package managers do not send ECH, so an install keeps its analysis. A
-deny rule for `cloudflare-ech.com:443` in the [network policy](#network-policy)
-with `network_mode: enforce` closes the path through Cloudflare only. That
-rule also drops the real ECH connections of a browser to sites on
-Cloudflare. An allow list that ends with a deny for `*:*` closes the path
-for every provider. Turn the setting on only for runners that run browser
-tests.
+To close this path for Cloudflare, add a deny rule for
+`cloudflare-ech.com:443` to the [network policy](#network-policy) with
+`network_mode: enforce`. Other ECH providers stay open.
 
 #### Use the proxy as the HTTP proxy of the browser
 
