@@ -118,7 +118,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local b
 			Name:     checkEventLogDir,
 			Category: "Configuration",
 			Run: func() doctor.CheckResult {
-				return checkEventLogDirResult(cfg.Config.SkipEventLogging, cfg.EventLogDir(), cfg.StateDir())
+				return checkEventLogDirResult(cfg.Config.SkipEventLogging, cfg.EventLogDir(), cfg.StateDir(), !local)
 			},
 		},
 		{
@@ -380,7 +380,11 @@ func checkManagedConfigResult(cfg *config.RuntimeConfig) doctor.CheckResult {
 // fail-closes every pmg command for this user. The remedy is triaged: chown
 // when another account created files in this user's home, an environment fix
 // when a leaked HOME/XDG_CONFIG_HOME points at another user's home.
-func checkEventLogDirResult(skipEventLogging bool, logDir, configDir string) doctor.CheckResult {
+// checkEventLogDirResult checks the event log directory. With probe, it
+// writes a file there to prove that the directory takes writes. A run that
+// reads only local state does not probe, because the probe changes the
+// directory.
+func checkEventLogDirResult(skipEventLogging bool, logDir, configDir string, probe bool) doctor.CheckResult {
 	if skipEventLogging {
 		return doctor.CheckResult{
 			Status:  doctor.StatusWarn,
@@ -400,8 +404,22 @@ func checkEventLogDirResult(skipEventLogging bool, logDir, configDir string) doc
 			Message: "Event log path is not a directory",
 		}
 	}
+	if !probe {
+		if !dirWritable(logDir) {
+			_, fix := config.UnwritableConfigDirRemedy(configDir)
+			return doctor.CheckResult{
+				Status:  doctor.StatusFail,
+				Message: "Event log directory not writable",
+				Fix:     fix,
+			}
+		}
+		return doctor.CheckResult{
+			Status:  doctor.StatusPass,
+			Message: "Event log directory found",
+		}
+	}
 
-	probe, err := os.CreateTemp(logDir, ".pmg-doctor-*")
+	probeFile, err := os.CreateTemp(logDir, ".pmg-doctor-*")
 	if err != nil {
 		_, fix := config.UnwritableConfigDirRemedy(configDir)
 		return doctor.CheckResult{
@@ -410,10 +428,10 @@ func checkEventLogDirResult(skipEventLogging bool, logDir, configDir string) doc
 			Fix:     fix,
 		}
 	}
-	if err := probe.Close(); err != nil {
+	if err := probeFile.Close(); err != nil {
 		log.Warnf("failed to close doctor probe file: %v", err)
 	}
-	if err := os.Remove(probe.Name()); err != nil {
+	if err := os.Remove(probeFile.Name()); err != nil {
 		log.Warnf("failed to remove doctor probe file: %v", err)
 	}
 

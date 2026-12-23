@@ -1,0 +1,14 @@
+# guarantee: pmg status -o json prints one report of the SafeDep tool contract.
+# In an account where setup never ran, the state is not_set_up and pmg exits
+# with a code other than zero. This needs no network or backend, so it runs in
+# every mode.
+
+env HOME=$WORK/home
+env XDG_CONFIG_HOME=$WORK/home/.config
+env XDG_DATA_HOME=$WORK/home/.local/share
+
+! exec pmg status -o json
+stdout '"schema": "safedep.tool.report/1"'
+stdout '"tool": "pmg"'
+stdout '"state": "not_set_up"'
+stdout '"health": "unprotected"'
