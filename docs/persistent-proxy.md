@@ -705,8 +705,8 @@ managed config with `sudo pmg config edit --system` or `sudo pmg config set
 ### Policy from the command line
 
 Every policy key has a `PMG_*` variable. Every key except
-`namespaces.ingress` and `namespaces.address` also has a flag on
-`pmg proxy start`:
+`trust_ech_outer_name`, `namespaces.ingress` and `namespaces.address` also
+has a flag on `pmg proxy start`:
 
 | Config key | Flag | Variable |
 | --- | --- | --- |
@@ -997,7 +997,8 @@ with `ERR_CONNECTION_CLOSED`. When the browser uses DNS over HTTPS, the
 lookup fails the same way. The browser then reports `ERR_NAME_NOT_RESOLVED`.
 `curl`, `openssl` and the package managers do not send ECH, and they work.
 
-Each of the next two changes keeps the browser under enforcement.
+Each of the next three changes keeps the browser under enforcement. Prefer
+the browser policy.
 
 #### Turn off ECH with a browser policy
 
@@ -1030,6 +1031,38 @@ shell by default in headless mode. Run the tests with the full build:
 // playwright.config.ts
 use: { channel: 'chromium' }
 ```
+
+#### Accept ECH on the visible server name
+
+Use this setting only when you cannot set the browser policy. It is off by
+default.
+
+```yaml
+proxy:
+  server:
+    enforce:
+      trust_ech_outer_name: true
+```
+
+The variable is `PMG_PROXY_SERVER_ENFORCE_TRUST_ECH_OUTER_NAME=true`. The
+proxy then decides a connection with ECH on its visible server name, and a
+browser works with no change. The daemon warns at each start.
+
+The setting applies to every client, and real ECH hides the site:
+
+- A client with real ECH can reach a registry without malware analysis,
+  even if the registry publishes no ECH key.
+- No log entry names the registry. The log shows the name of the ECH
+  provider.
+- A deny rule for the registry host does not match.
+
+The package managers do not send ECH, so an install keeps its analysis. A
+deny rule for `cloudflare-ech.com:443` in the [network policy](#network-policy)
+with `network_mode: enforce` closes the path through Cloudflare only. That
+rule also drops the real ECH connections of a browser to sites on
+Cloudflare. An allow list that ends with a deny for `*:*` closes the path
+for every provider. Turn the setting on only for runners that run browser
+tests.
 
 #### Use the proxy as the HTTP proxy of the browser
 

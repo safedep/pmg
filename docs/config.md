@@ -299,6 +299,7 @@ A decode failure can trigger the whole-file fallback described above.
 | `proxy.server.enforce.skip_destinations` | `PMG_PROXY_SERVER_ENFORCE_SKIP_DESTINATIONS` (comma-separated) |
 | `proxy.server.enforce.cgroup` | `PMG_PROXY_SERVER_ENFORCE_CGROUP` |
 | `proxy.server.enforce.deny_udp` | `PMG_PROXY_SERVER_ENFORCE_DENY_UDP` |
+| `proxy.server.enforce.trust_ech_outer_name` | `PMG_PROXY_SERVER_ENFORCE_TRUST_ECH_OUTER_NAME` |
 | `proxy.server.enforce.namespaces.mode` | `PMG_PROXY_SERVER_ENFORCE_NAMESPACES_MODE` |
 | `verbosity`                   | `PMG_VERBOSITY`                   |
 | `skip_event_logging`          | `PMG_SKIP_EVENT_LOGGING`          |
