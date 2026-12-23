@@ -11,6 +11,10 @@
 # variable overrides a config key, for example
 # PMG_PROXY_SERVER_ENFORCE_SKIP_DESTINATIONS. SafeDep Cloud is on when
 # $PMG_SECRET_DIR holds the files SAFEDEP_API_KEY and SAFEDEP_TENANT_ID.
+#
+# PMG_UPSTREAM_PROXY names a forward proxy outside this container. PMG then
+# sends its outgoing connections through that proxy. PMG_UPSTREAM_NO_PROXY
+# names the hosts that PMG connects to directly. See check_upstream_proxy.
 set -euo pipefail
 
 PMG_RUN_DIR=/run/pmg
@@ -19,6 +23,7 @@ PMG_ENV_FILE=$PMG_RUN_DIR/env
 PMG_CONFIG=/etc/safedep/pmg/config.yml
 PMG_SECRET_DIR=${PMG_SECRET_DIR:-/etc/pmg-secret}
 PMG_CONTAINER_TRUST=${PMG_CONTAINER_TRUST:-0}
+PMG_UPSTREAM_PROXY=${PMG_UPSTREAM_PROXY:-}
 
 log() { echo "[pmg] $*" >&2; }
 
@@ -54,17 +59,26 @@ for v in $(compgen -e PMG_) $(compgen -e SAFEDEP_ENDPOINT_ID) $(compgen -e KUBE_
 pmg_cgroup=""
 pmg_pid=""
 
+# With PMG_UPSTREAM_PROXY, pmg gets only that proxy and the hosts of
+# PMG_UPSTREAM_NO_PROXY. Without it, this array is empty and pmg_root does
+# not change NO_PROXY or no_proxy.
+upstream_env=()
+if [ -n "$PMG_UPSTREAM_PROXY" ]; then
+  upstream_env=(-u no_proxy "HTTPS_PROXY=$PMG_UPSTREAM_PROXY" "HTTP_PROXY=$PMG_UPSTREAM_PROXY" "NO_PROXY=${PMG_UPSTREAM_NO_PROXY:-}")
+fi
+
 # pmg_root runs pmg as root with the SafeDep Cloud keys from the Secret
 # files, so the keys are not in the environment of job steps. Every pmg
 # command needs the keys, because a command can start a policy fetch, and a
 # fetch without keys delays the next one by 5 minutes. PMG must not use a
 # forward proxy from this environment as its upstream. That proxy's
-# connections come back to PMG, and the request loops.
+# connections come back to PMG, and the request loops. PMG_UPSTREAM_PROXY
+# names an upstream that does not loop.
 pmg_root() {
   # Bash before 4.4 stops on an empty array under "set -u".
   # shellcheck disable=SC2016 # the root shell expands these, not this one
   $SUDO env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u all_proxy \
-    ${pmg_env[@]+"${pmg_env[@]}"} "PMG_SECRET_DIR=$PMG_SECRET_DIR" \
+    ${upstream_env[@]+"${upstream_env[@]}"} ${pmg_env[@]+"${pmg_env[@]}"} "PMG_SECRET_DIR=$PMG_SECRET_DIR" \
     bash -c '
       for v in SAFEDEP_API_KEY SAFEDEP_TENANT_ID; do
         if [ -r "$PMG_SECRET_DIR/$v" ]; then export "$v=$(<"$PMG_SECRET_DIR/$v")"; fi
@@ -208,6 +222,42 @@ check_container_trust() {
   done
 }
 
+# check_upstream_proxy stops the start when PMG_UPSTREAM_PROXY cannot work.
+# The kernel redirects the connections of a proxy in this container back to
+# PMG, and the request loops. The check finds only the loopback names. It
+# does not find a proxy in this container under another address or name.
+# The messages do not print the value, because it can hold a password.
+check_upstream_proxy() {
+  local host
+  case $PMG_UPSTREAM_PROXY in
+    http://* | https://* | socks5://* | socks5h://*) ;;
+    *)
+      log "PMG_UPSTREAM_PROXY must start with http://, https://, socks5:// or socks5h://"
+      exit 1
+      ;;
+  esac
+  host=${PMG_UPSTREAM_PROXY#*://}
+  host=${host%%[/?#]*}
+  host=${host##*@}
+  case $host in
+    \[*)
+      host=${host#\[}
+      host=${host%%\]*}
+      ;;
+    *) host=${host%%:*} ;;
+  esac
+  host=$(tr '[:upper:]' '[:lower:]' <<<"$host")
+  if [ -z "$host" ]; then
+    log "PMG_UPSTREAM_PROXY names no host"
+    exit 1
+  fi
+  if [[ $host =~ ^(localhost\.?|127\.[0-9.]+|::1)$ ]]; then
+    log "PMG_UPSTREAM_PROXY names a proxy in this container. PMG redirects the connections of that proxy to itself, and the request loops. Name a proxy outside this container."
+    exit 1
+  fi
+  log "PMG sends its outgoing connections through the proxy in PMG_UPSTREAM_PROXY"
+}
+
 # install_container_trust puts pmg-runc first on PATH as runc, so dockerd and
 # the BuildKit in dockerd start every container through it. pmg-runc gives a
 # container the PMG CA certificate under /dev/pmg-ca, and never the key.
@@ -253,6 +303,7 @@ start_all() {
       exit 1
       ;;
   esac
+  if [ -n "$PMG_UPSTREAM_PROXY" ]; then check_upstream_proxy; fi
   attach_cgroup
   $SUDO mkdir -p "$PMG_RUN_DIR"
   $SUDO rm -f "$PMG_RUN_DIR/stopping"
