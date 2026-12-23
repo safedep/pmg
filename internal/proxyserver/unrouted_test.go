@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/netenforce"
 	pmgproxy "github.com/safedep/pmg/proxy"
@@ -204,6 +205,34 @@ func TestUnroutedLogDelayed(t *testing.T) {
 			assert.Equal(t, strings.Count(tc.want, "\n"), strings.Count(logs.String(), "the ring buffer was full for"))
 		})
 	}
+}
+
+func TestUnroutedLogIsSilentWhenTheEventLogIsOff(t *testing.T) {
+	cfg := &config.Get().Config
+	previous := cfg.SkipEventLogging
+	cfg.SkipEventLogging = true
+	t.Cleanup(func() { cfg.SkipEventLogging = previous })
+
+	rec := &eventRecorder{}
+	t.Cleanup(audit.UseSinksForTest(rec))
+	var logs, out bytes.Buffer
+	t.Cleanup(log.SwapGlobalForTest(&logs))
+	l := &unroutedLog{out: &out, budget: 1, window: time.Minute, now: time.Now}
+	resolved := 0
+
+	for range 3 {
+		l.record(netenforce.UnroutedRecord{
+			Dst:     netip.MustParseAddrPort("203.0.113.7:8000"),
+			ExePath: func() string { resolved++; return "" },
+		})
+	}
+	l.logLeftOut()
+	l.logDelayed(7)
+
+	assert.Empty(t, rec.events)
+	assert.Zero(t, resolved)
+	assert.Empty(t, out.String())
+	assert.Empty(t, logs.String())
 }
 
 func TestUnroutedWarning(t *testing.T) {

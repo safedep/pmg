@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/netenforce"
 )
@@ -44,8 +45,12 @@ func newUnroutedLog(out io.Writer) *unroutedLog {
 
 // record writes the host observation of one record. The destination has
 // no host name, because the connection never reached the proxy. It resolves
-// the path of the program only for a record that it writes.
+// the path of the program only for a record that it writes. With the event
+// log off it counts nothing, because the budget is for that log.
 func (l *unroutedLog) record(r netenforce.UnroutedRecord) {
+	if eventLogOff() {
+		return
+	}
 	if now := l.now(); !now.Before(l.windowEnd) {
 		l.logLeftOut()
 		l.windowEnd, l.written = now.Add(l.window), 0
@@ -79,9 +84,13 @@ func (l *unroutedLog) logLeftOut() {
 // logDelayed reports the records that found a full ring buffer. Such a
 // record is not lost when the program connects to that destination again.
 func (l *unroutedLog) logDelayed(n uint64) {
-	if n > 0 {
+	if n > 0 && !eventLogOff() {
 		l.warn("enforce: the ring buffer was full for %d unrouted records, the kernel sends the record of such a connection at its next connect", n)
 	}
+}
+
+func eventLogOff() bool {
+	return config.Get().Config.SkipEventLogging
 }
 
 func (l *unroutedLog) warn(format string, args ...any) {

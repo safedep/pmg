@@ -39,6 +39,10 @@ func TestExePathChecksTheRecordedFile(t *testing.T) {
 	assert.Empty(t, exePath(0, id.Dev, id.Inode), "a process outside the PID namespace")
 }
 
+func TestIsFileRefusesAFileThatItCannotIdentify(t *testing.T) {
+	assert.False(t, isFile(-1, 0, 0))
+}
+
 func TestExePathsLearn(t *testing.T) {
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {

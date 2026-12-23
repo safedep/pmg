@@ -81,6 +81,27 @@ func TestDecodeUnrouted(t *testing.T) {
 	}
 }
 
+// The record reads the path when the caller asks for it, and it asks the
+// process before the cache.
+func TestUnroutedRecordResolvesThePathAtTheCall(t *testing.T) {
+	self := selfIdentity(t)
+	exe, err := os.Readlink("/proc/self/exe")
+	require.NoError(t, err)
+	paths, err := newExePaths()
+	require.NoError(t, err)
+	h := &linuxHandle{paths: paths}
+	record := func(tgid uint32) UnroutedRecord {
+		ev := bpf.EnforceUnroutedEvent{Tgid: tgid}
+		ev.Key.ExeDev, ev.Key.ExeIno = self.Dev, self.Inode
+		return h.unroutedRecord(ev)
+	}
+
+	// No process has this id, and the cache is empty at this time.
+	late := record(1 << 30)
+	assert.Equal(t, exe, record(uint32(os.Getpid())).ExePath(), "a live process that the cache does not know")
+	assert.Equal(t, exe, late.ExePath(), "the cache learned the path after the handle made the record")
+}
+
 func TestDecodeUnroutedRefusesAShortRecord(t *testing.T) {
 	_, err := decodeUnrouted(make([]byte, 71))
 	assert.Error(t, err)
