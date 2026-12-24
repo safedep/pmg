@@ -130,9 +130,9 @@ proxy:
       # Decide TLS with Encrypted ClientHello (ECH) on its visible server
       # name. The default drops it, and a Chromium browser then fails. With
       # true, a client with real ECH can reach a registry without malware
-      # analysis, and a deny rule for the registry does not match.
+      # analysis, or a site that a deny rule blocks.
       # See docs/persistent-proxy.md.
-      trust_ech_outer_name: false
+      allow_ech: false
       # Sockets in another network namespace, such as a container's.
       # ignore leaves them alone. redirect sends their enforced ports
       # through the proxy from the bridge, and fails the start when the

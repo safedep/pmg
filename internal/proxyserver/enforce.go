@@ -235,8 +235,8 @@ func enforceWarnings(cfg *config.RuntimeConfig, p netenforce.Policy, redirecting
 	if cfg.ConfigSource() == config.ConfigSourceRootPerUser {
 		warnings = append(warnings, rootPerUserConfigWarning(cfg.ConfigFilePath()))
 	}
-	if cfg.Config.Proxy.Server.Enforce.TrustECHOuterName {
-		warnings = append(warnings, echOuterNameWarning)
+	if cfg.Config.Proxy.Server.Enforce.AllowECH {
+		warnings = append(warnings, allowECHWarning)
 	}
 	if !redirecting && processRunning("dockerd") {
 		warnings = append(warnings, "Docker is running. Containers have their own network namespace and are not enforced. See docs/persistent-proxy.md for the workaround.")
@@ -249,7 +249,7 @@ func enforceWarnings(cfg *config.RuntimeConfig, p netenforce.Policy, redirecting
 	return warnings
 }
 
-const echOuterNameWarning = "proxy.server.enforce.trust_ech_outer_name is on. The proxy decides TLS with Encrypted ClientHello on the visible server name. A client with real ECH can reach a registry without malware analysis. See docs/persistent-proxy.md."
+const allowECHWarning = "proxy.server.enforce.allow_ech is on. The proxy decides TLS with Encrypted ClientHello on the visible server name. A client with real ECH can reach a registry without malware analysis, or a site that a deny rule blocks. See docs/persistent-proxy.md."
 
 // rootPerUserConfigWarning tells the operator which file the daemon read.
 // Under sudo that is root's own per-user file, which `pmg config edit`

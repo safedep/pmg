@@ -64,7 +64,7 @@ type options struct {
 	pinnedVersions map[string]string
 	goProxyURLs    []string
 	transparent    bool
-	trustECHOuter  bool
+	allowECH       bool
 	origDst        proxy.OriginalDestinationResolver
 	redirectOnlyIP string
 	network        *netpolicy.Policy
@@ -104,9 +104,9 @@ func WithTransparent(resolver proxy.OriginalDestinationResolver) Option {
 	}
 }
 
-// WithTrustECHOuterName models proxy.server.enforce.trust_ech_outer_name.
-func WithTrustECHOuterName() Option {
-	return func(o *options) { o.trustECHOuter = true }
+// WithAllowECH models proxy.server.enforce.allow_ech.
+func WithAllowECH() Option {
+	return func(o *options) { o.allowECH = true }
 }
 
 // WithRedirectOnlyListener adds a second listener on ip, on the proxy's
@@ -273,7 +273,7 @@ func buildProxy(t *testing.T, certMgr certmanager.CertificateManager, registry *
 		cfg.EnableMITM = false
 	}
 	cfg.Transparent = o.transparent
-	cfg.TrustECHOuterName = o.trustECHOuter
+	cfg.AllowECH = o.allowECH
 	cfg.OriginalDestination = o.origDst
 	cfg.NetworkPolicy = o.network
 	cfg.NetworkEnforce = o.networkEnforce

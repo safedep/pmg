@@ -160,7 +160,7 @@ func TestProxyFlow_TransparentRedirect(t *testing.T) {
 const echProvider = "cloudflare-ech.com"
 
 // The proxy cannot tell the GREASE ECH of a browser from real ECH. It drops
-// both, unless trust_ech_outer_name makes it decide on the outer name.
+// both, unless allow_ech makes it decide on the outer name.
 func TestProxyFlow_TransparentECH(t *testing.T) {
 	deny := func(rule string) Option {
 		p, err := netpolicy.New(nil, []string{rule})
@@ -193,8 +193,8 @@ func TestProxyFlow_TransparentECH(t *testing.T) {
 			},
 		},
 		{
-			Name:    "trusted outer name of a non-registry host is spliced, as with GREASE",
-			Options: []Option{WithTransparent(nil), WithTrustECHOuterName()},
+			Name:    "allow_ech splices a non-registry host, as with GREASE",
+			Options: []Option{WithTransparent(nil), WithAllowECH()},
 			Exec:    hello("github.com", "github.com"),
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				require.NoError(t, res.Requests[0].Err, "the proxy must not drop the connection")
@@ -204,8 +204,8 @@ func TestProxyFlow_TransparentECH(t *testing.T) {
 			},
 		},
 		{
-			Name:    "trusted outer name of a registry is terminated with the MITM certificate",
-			Options: []Option{WithTransparent(nil), WithTrustECHOuterName()},
+			Name:    "allow_ech terminates a registry with the MITM certificate",
+			Options: []Option{WithTransparent(nil), WithAllowECH()},
 			Exec:    hello("registry.npmjs.org", "registry.npmjs.org"),
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				require.NoError(t, res.Requests[0].Err, "the proxy must not drop the connection")
@@ -216,8 +216,8 @@ func TestProxyFlow_TransparentECH(t *testing.T) {
 		{
 			// The gap that the setting accepts. The proxy sees the provider
 			// only, so the registry gets no analysis and its deny rule no match.
-			Name:    "trusted outer name of a provider hides a registry from analysis and its deny rule",
-			Options: []Option{WithTransparent(nil), WithTrustECHOuterName(), deny("registry.npmjs.org:443")},
+			Name:    "allow_ech lets a provider name hide a registry from analysis and its deny rule",
+			Options: []Option{WithTransparent(nil), WithAllowECH(), deny("registry.npmjs.org:443")},
 			Exec:    hello(echProvider, "registry.npmjs.org"),
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				require.NoError(t, res.Requests[0].Err)
@@ -227,8 +227,8 @@ func TestProxyFlow_TransparentECH(t *testing.T) {
 			},
 		},
 		{
-			Name:    "a deny rule for the provider drops real ECH under a trusted outer name",
-			Options: []Option{WithTransparent(nil), WithTrustECHOuterName(), deny(echProvider + ":443")},
+			Name:    "a deny rule for the provider drops real ECH under allow_ech",
+			Options: []Option{WithTransparent(nil), WithAllowECH(), deny(echProvider + ":443")},
 			Exec:    hello(echProvider, "registry.npmjs.org"),
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				assert.Error(t, res.Requests[0].Err)

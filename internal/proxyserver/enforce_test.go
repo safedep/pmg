@@ -128,11 +128,11 @@ func TestStateRoundTripsEnforceBlock(t *testing.T) {
 	assert.Equal(t, in.Enforce, out.Enforce)
 }
 
-func TestEnforceWarningsNameTrustedECHOuterName(t *testing.T) {
+func TestEnforceWarningsNameAllowECH(t *testing.T) {
 	for _, on := range []bool{false, true} {
-		cfg := enforceConfig(func(ec *config.ProxyEnforceConfig) { ec.TrustECHOuterName = on })
+		cfg := enforceConfig(func(ec *config.ProxyEnforceConfig) { ec.AllowECH = on })
 		warnings := enforceWarnings(cfg, netenforce.Policy{}, true)
-		assert.Equal(t, on, slices.Contains(warnings, echOuterNameWarning))
+		assert.Equal(t, on, slices.Contains(warnings, allowECHWarning))
 	}
 }
 

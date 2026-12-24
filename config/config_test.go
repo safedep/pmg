@@ -454,13 +454,13 @@ func TestProxyEnforceConfigDefaults(t *testing.T) {
 	assert.True(t, got.DenyUDP)
 	assert.Empty(t, got.EligibleUsers)
 	assert.Empty(t, got.ExemptExecutables)
-	assert.False(t, got.TrustECHOuterName)
+	assert.False(t, got.AllowECH)
 }
 
-// trust_ech_outer_name weakens enforcement, so only the sources that own
+// allow_ech weakens enforcement, so only the sources that own
 // the config can turn it on.
-func TestProxyEnforceTrustECHOuterNameSources(t *testing.T) {
-	const on = "proxy:\n  server:\n    enforce:\n      trust_ech_outer_name: true\n"
+func TestProxyEnforceAllowECHSources(t *testing.T) {
+	const on = "proxy:\n  server:\n    enforce:\n      allow_ech: true\n"
 
 	cases := []struct {
 		name    string
@@ -490,11 +490,11 @@ func TestProxyEnforceTrustECHOuterNameSources(t *testing.T) {
 			useManagedConfigDir(t, globalDir)
 			t.Setenv("PMG_CONFIG_DIR", userDir)
 			if tc.env != "" {
-				t.Setenv("PMG_PROXY_SERVER_ENFORCE_TRUST_ECH_OUTER_NAME", tc.env)
+				t.Setenv("PMG_PROXY_SERVER_ENFORCE_ALLOW_ECH", tc.env)
 			}
 			initConfig()
 
-			assert.Equal(t, tc.want, Get().Config.Proxy.Server.Enforce.TrustECHOuterName)
+			assert.Equal(t, tc.want, Get().Config.Proxy.Server.Enforce.AllowECH)
 		})
 	}
 }

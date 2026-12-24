@@ -705,7 +705,7 @@ managed config with `sudo pmg config edit --system` or `sudo pmg config set
 ### Policy from the command line
 
 Every policy key has a `PMG_*` variable. Every key except
-`trust_ech_outer_name`, `namespaces.ingress` and `namespaces.address` also
+`allow_ech`, `namespaces.ingress` and `namespaces.address` also
 has a flag on `pmg proxy start`:
 
 | Config key | Flag | Variable |
@@ -1041,13 +1041,13 @@ decides a connection with ECH on its visible server name:
 proxy:
   server:
     enforce:
-      trust_ech_outer_name: true
+      allow_ech: true
 ```
 
 **Risk:** Real ECH hides the site. Any client that uses it can reach a
-registry without malware analysis. No log entry names the registry, and a
-deny rule for the registry does not match. Turn the setting on only for
-runners that run browser tests.
+registry without malware analysis, or a site that a deny rule blocks. No log
+entry names the hidden site. Turn the setting on only for runners that run
+browser tests.
 
 To close this path for Cloudflare, add a deny rule for
 `cloudflare-ech.com:443` to the [network policy](#network-policy) with
