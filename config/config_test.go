@@ -454,6 +454,49 @@ func TestProxyEnforceConfigDefaults(t *testing.T) {
 	assert.True(t, got.DenyUDP)
 	assert.Empty(t, got.EligibleUsers)
 	assert.Empty(t, got.ExemptExecutables)
+	assert.False(t, got.AllowECH)
+}
+
+// allow_ech weakens enforcement, so only the sources that own
+// the config can turn it on.
+func TestProxyEnforceAllowECHSources(t *testing.T) {
+	const on = "proxy:\n  server:\n    enforce:\n      allow_ech: true\n"
+
+	cases := []struct {
+		name    string
+		user    string
+		managed string
+		env     string
+		want    bool
+	}{
+		{name: "off without a source"},
+		{name: "the user file turns it on", user: on, want: true},
+		{name: "the variable turns it on", env: "true", want: true},
+		{name: "the managed file turns it on", managed: on, want: true},
+		{name: "a managed file hides the user file", managed: "paranoid: true\n", user: on},
+		{name: "the variable overrides a managed file without lockdown", managed: "paranoid: true\n", env: "true", want: true},
+		{name: "lockdown ignores the variable and the user file", managed: "global_lockdown: true\n", user: on, env: "true"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			globalDir, userDir := t.TempDir(), t.TempDir()
+			if tc.managed != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(globalDir, "config.yml"), []byte(tc.managed), 0o644))
+			}
+			if tc.user != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(userDir, "config.yml"), []byte(tc.user), 0o644))
+			}
+			useManagedConfigDir(t, globalDir)
+			t.Setenv("PMG_CONFIG_DIR", userDir)
+			if tc.env != "" {
+				t.Setenv("PMG_PROXY_SERVER_ENFORCE_ALLOW_ECH", tc.env)
+			}
+			initConfig()
+
+			assert.Equal(t, tc.want, Get().Config.Proxy.Server.Enforce.AllowECH)
+		})
+	}
 }
 
 func TestIgnoredConfigFile(t *testing.T) {

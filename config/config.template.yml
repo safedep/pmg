@@ -127,6 +127,12 @@ proxy:
       cgroup: ""
       # Deny UDP to the routed ports so a QUIC client falls back to TCP.
       deny_udp: true
+      # Decide TLS with Encrypted ClientHello (ECH) on its visible server
+      # name. The default drops it, and a Chromium browser then fails. With
+      # true, a client with real ECH can reach a registry without malware
+      # analysis, or a site that a deny rule blocks.
+      # See docs/persistent-proxy.md.
+      allow_ech: false
       # Sockets in another network namespace, such as a container's.
       # ignore leaves them alone. redirect sends their enforced ports
       # through the proxy from the bridge, and fails the start when the

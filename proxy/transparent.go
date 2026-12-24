@@ -193,8 +193,11 @@ func (l *transparentListener) classifyTLS(tc *transparentConn) {
 	// The same holds for Encrypted ClientHello, whose outer name is a decoy.
 	// A destination that must stay reachable this way belongs in the skip
 	// list, where the kernel never redirects it.
+	//
+	// AllowECH decides on the outer name instead. The registry
+	// behind a real ECH connection is then spliced without analysis.
 	sni, ech := clientHelloServerName(hello)
-	if sni == "" || ech {
+	if sni == "" || (ech && !l.ps.config.AllowECH) {
 		l.ps.recordUnnamedTLS(tc.orig)
 		log.Warnf("transparent: dropping TLS connection from %s to %s: no server name to decide on (ech=%t)",
 			tc.RemoteAddr(), tc.orig, ech)
