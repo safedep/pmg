@@ -956,6 +956,31 @@ With the redirect on, PMG adds `169.254.200.1` to `lo`. If the runner
 connects to a proxy on `172.17.0.1`, allow that address in the access list
 of the proxy.
 
+#### Upstream proxy of a runner image
+
+PMG connects directly to each destination, and does not use the proxy
+variables of the runner container. To send its connections through a forward
+proxy, set these variables on the runner container:
+
+```bash
+PMG_UPSTREAM_PROXY=http://proxy.example.com:8888
+# Optional. PMG connects directly to these hosts and their subdomains.
+PMG_UPSTREAM_NO_PROXY=registry.internal.example.com
+```
+
+Only PMG uses these values. Job steps keep their own proxy variables, but
+they can read the URL and a password in it.
+
+- **Do not name a proxy that runs in the runner container.** The request
+  loops. The script refuses only loopback addresses.
+- **Allow all the hosts that jobs use, and the SafeDep hosts**, for example
+  `community-api.safedep.io`. If the proxy refuses a SafeDep host, PMG gets
+  no verdict, and the default mode allows the install.
+- **If jobs also reach this proxy through another proxy in the runner
+  container**, add its port to the enforced ports, for example
+  `PMG_PROXY_SERVER_ENFORCE_PORTS=80,443,8888`. Without the port, PMG does not
+  check these requests.
+
 ### Browsers and Encrypted ClientHello
 
 Chromium-based browsers, such as Chrome, put an Encrypted ClientHello (ECH)
