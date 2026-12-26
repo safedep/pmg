@@ -567,6 +567,18 @@ func TestTranslateHostObservation(t *testing.T) {
 	assert.Equal(t, "CONNECT", obs.GetMethod())
 }
 
+func TestTranslateUnroutedHostObservationStaysLocal(t *testing.T) {
+	event := AuditEvent{
+		Type: EventTypeProxyHostObserved,
+		HostObservation: HostObservation{
+			Hostname: "203.0.113.7", Port: 8000, EntryPoint: ProxyEntryPointUnrouted,
+			Client: ProxyClient{PID: 42, Comm: "curl", Exe: "/usr/bin/curl"},
+		},
+	}
+
+	assert.Empty(t, testSink.translateToPmgEvents(event))
+}
+
 func TestTranslateUnsupportedEventReturnsEmpty(t *testing.T) {
 	unsupported := []EventType{
 		EventTypeDependencyResolved,

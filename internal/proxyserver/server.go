@@ -297,7 +297,17 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	repoRoot := sandbox.RepoRootOfCwd()
 
 	var enforceHandle netenforce.Handle
+	unrouted := newUnroutedLog(os.Stderr)
+	// The close of the handle reads the last unrouted records, so the count
+	// of the events that the log left out is complete only after it.
+	closeEnforcement := func() error {
+		err := enforceHandle.Close()
+		unrouted.logLeftOut()
+		unrouted.logDelayed(enforceHandle.UnroutedDelayed())
+		return err
+	}
 	if opts.Enforce {
+		policy.OnUnrouted = unrouted.record
 		enforceHandle, state.Enforce, err = attachEnforcement(ctx, enforcer, policy, server, warnings)
 		if err != nil {
 			stopServer()
@@ -305,7 +315,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 		}
 		resolver.set(enforceHandle)
 		if err := namespaces.attach(ctx, server.AdditionalAddresses()); err != nil {
-			if cerr := enforceHandle.Close(); cerr != nil {
+			if cerr := closeEnforcement(); cerr != nil {
 				log.Warnf("failed to detach enforcement after the namespace redirect failed: %v", cerr)
 			}
 			stopServer()
@@ -326,7 +336,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	stopReqCh, closeStopReq, err := platform.ListenStopRequest()
 	if err != nil {
 		if enforceHandle != nil {
-			if cerr := enforceHandle.Close(); cerr != nil {
+			if cerr := closeEnforcement(); cerr != nil {
 				log.Warnf("failed to detach enforcement after stop listener failure: %v", cerr)
 			}
 		}
@@ -337,7 +347,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 
 	if err := writeState(statePath, state); err != nil {
 		if enforceHandle != nil {
-			if cerr := enforceHandle.Close(); cerr != nil {
+			if cerr := closeEnforcement(); cerr != nil {
 				log.Warnf("failed to detach enforcement after state write failure: %v", cerr)
 			}
 		}
@@ -378,7 +388,7 @@ func Run(ctx context.Context, cfg *config.RuntimeConfig, opts RunOptions) error 
 	stopErr := server.Stop(stopCtx)
 
 	if enforceHandle != nil {
-		if cerr := enforceHandle.Close(); cerr != nil {
+		if cerr := closeEnforcement(); cerr != nil {
 			log.Warnf("failed to detach enforcement: %v", cerr)
 		}
 	}
@@ -454,7 +464,8 @@ func attachEnforcement(ctx context.Context, enforcer netenforce.Enforcer, policy
 		return nil, nil, fmt.Errorf("attach enforcement: %w", err)
 	}
 
-	es := &EnforceState{Status: handle.Status(), Warnings: warnings}
+	status := handle.Status()
+	es := &EnforceState{Status: status, Warnings: append(warnings, unroutedWarnings(status)...)}
 	if target.Addr6.IsValid() {
 		es.Addr6 = target.Addr6.String()
 	}

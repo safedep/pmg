@@ -470,3 +470,45 @@ func TestLogProxyHostObservedLeavesUnknownFieldsOut(t *testing.T) {
 		assert.NotContains(t, events[0].Details, key)
 	}
 }
+
+func TestLogProxyHostObservedNamesTheObserver(t *testing.T) {
+	tests := []struct {
+		name    string
+		obs     HostObservation
+		message string
+	}{
+		{
+			name:    "a connection through the proxy",
+			obs:     HostObservation{Hostname: "cdn.example.com", Method: "CONNECT", Port: 443, EntryPoint: ProxyEntryPointRedirectedHost},
+			message: "Proxy observed outbound host: cdn.example.com",
+		},
+		{
+			name:    "an unrouted IPv4 connection",
+			obs:     HostObservation{Hostname: "203.0.113.7", Port: 8000, EntryPoint: ProxyEntryPointUnrouted},
+			message: "Kernel enforcement observed an unrouted connection: 203.0.113.7:8000",
+		},
+		{
+			name:    "an unrouted IPv6 connection",
+			obs:     HostObservation{Hostname: "2001:db8::7", Port: 5432, EntryPoint: ProxyEntryPointUnrouted},
+			message: "Kernel enforcement observed an unrouted connection: [2001:db8::7]:5432",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &mockSink{}
+			setGlobal(newAuditor(s))
+			defer resetGlobal()
+
+			LogProxyHostObserved(tc.obs, "r", nil)
+
+			events := s.getEvents()
+			require.Len(t, events, 1)
+			assert.Equal(t, tc.message, events[0].Message)
+			if tc.obs.Method == "" {
+				assert.NotContains(t, events[0].Details, "method")
+				return
+			}
+			assert.Equal(t, tc.obs.Method, events[0].Details["method"])
+		})
+	}
+}

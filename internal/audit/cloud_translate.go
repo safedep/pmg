@@ -42,6 +42,10 @@ func (s *cloudSink) translateToPmgEvents(event AuditEvent) []*controltowerv1.Pmg
 	case EventTypeNetworkPolicy:
 		return []*controltowerv1.PmgEvent{newNetworkPolicyEvent(event)}
 	case EventTypeProxyHostObserved:
+		// Local only until the cloud schema has the unrouted entry point.
+		if event.HostObservation.EntryPoint == ProxyEntryPointUnrouted {
+			return nil
+		}
 		return []*controltowerv1.PmgEvent{newHostObservationEvent(event)}
 	case EventTypeSandboxOverride:
 		return []*controltowerv1.PmgEvent{newSandboxOverrideEvent(event)}

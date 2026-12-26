@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	lru "github.com/hashicorp/golang-lru/v2"
+	"github.com/safedep/pmg/internal/netenforce/bpf"
 	"golang.org/x/sys/unix"
 )
 
@@ -110,8 +112,7 @@ func exePath(tgid uint32, dev, ino uint64) string {
 		return ""
 	}
 	defer func() { _ = unix.Close(fd) }()
-	id, err := identify(fd)
-	if err != nil || id.Dev != dev || id.Inode != ino {
+	if !isFile(fd, dev, ino) {
 		return ""
 	}
 	exe, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
@@ -119,6 +120,75 @@ func exePath(tgid uint32, dev, ino uint64) string {
 		return ""
 	}
 	return exe
+}
+
+// isFile reports whether the open file has the device and inode that the
+// kernel recorded.
+func isFile(fd int, dev, ino uint64) bool {
+	id, err := identify(fd)
+	return err == nil && id.Dev == dev && id.Inode == ino
+}
+
+const exePathCacheSize = 8192
+
+// exePaths maps the device and inode of an executable to its path, so the
+// daemon can name a program after its process exited. A cache that drops
+// the entry that was idle for the longest time still learns new programs
+// when the daemon runs for days.
+//
+// A new file can get the inode number of a deleted executable, and the
+// kernel sends no second exec event for that device and inode. So path
+// returns a cached path only while the file at that path has the device
+// and inode of the key. The daemon opens the path in its own mount
+// namespace. A program that exited in a container with another root
+// file system gets no path.
+//
+// A hard link gives two paths to one file. The cache holds the path that
+// it learned last, so a program that exited can get the other name. Both
+// names are the same file.
+type exePaths struct {
+	cache *lru.Cache[bpf.EnforceExeKey, string]
+}
+
+func newExePaths() (*exePaths, error) {
+	cache, err := lru.New[bpf.EnforceExeKey, string](exePathCacheSize)
+	if err != nil {
+		return nil, fmt.Errorf("enforce: create the executable path cache: %w", err)
+	}
+	return &exePaths{cache: cache}, nil
+}
+
+// learn caches the path of the executable when the process still runs it.
+func (p *exePaths) learn(tgid uint32, dev, ino uint64) string {
+	exe := exePath(tgid, dev, ino)
+	if exe != "" {
+		p.cache.Add(bpf.EnforceExeKey{Dev: dev, Ino: ino}, exe)
+	}
+	return exe
+}
+
+// path asks the process for its path. It uses the cache only when the
+// process gives no path, so a program that is alive never gets the path of
+// another program. It drops a cached path whose file is gone or is another
+// file, because no path is better than a wrong path.
+func (p *exePaths) path(tgid uint32, dev, ino uint64) string {
+	if exe := p.learn(tgid, dev, ino); exe != "" {
+		return exe
+	}
+	key := bpf.EnforceExeKey{Dev: dev, Ino: ino}
+	exe, ok := p.cache.Get(key)
+	if !ok {
+		return ""
+	}
+	fd, err := unix.Open(exe, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err == nil {
+		defer func() { _ = unix.Close(fd) }()
+		if isFile(fd, dev, ino) {
+			return exe
+		}
+	}
+	p.cache.Remove(key)
+	return ""
 }
 
 // traceExe names the executable for the decision trace. A decision the

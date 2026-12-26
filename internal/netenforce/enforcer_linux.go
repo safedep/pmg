@@ -129,12 +129,18 @@ func (linuxEnforcer) Attach(_ context.Context, t Target, p Policy) (Handle, erro
 		log.Debugf("enforce: remove memlock limit: %v", err)
 	}
 
+	paths, err := newExePaths()
+	if err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
 	h := &linuxHandle{
 		lock:       lock,
 		policy:     p,
 		trace:      p.TraceDecisions,
 		decisions:  make(chan Decision, 1024),
 		exemptKeys: map[bpf.EnforceExeKey]struct{}{},
+		paths:      paths,
+		unrouted:   true,
 	}
 	h.status = Status{
 		CgroupPath:       cgroupPath,
@@ -145,7 +151,8 @@ func (linuxEnforcer) Attach(_ context.Context, t Target, p Policy) (Handle, erro
 		LoaderVersion:    loaderVersion(),
 	}
 
-	if err := bpf.LoadEnforceObjects(&h.objs, nil); err != nil {
+	recordErr, err := loadObjects(&h.objs)
+	if err != nil {
 		var ve *ebpf.VerifierError
 		if errors.As(err, &ve) {
 			err = fmt.Errorf("enforce: the kernel rejected a program: %+v", ve)
@@ -153,6 +160,9 @@ func (linuxEnforcer) Attach(_ context.Context, t Target, p Policy) (Handle, erro
 			err = fmt.Errorf("enforce: load programs: %w", err)
 		}
 		return nil, errors.Join(err, lock.Close())
+	}
+	if recordErr != nil {
+		h.unroutedOff(recordErr)
 	}
 
 	if err := h.fillMaps(t); err != nil {
@@ -163,6 +173,48 @@ func (linuxEnforcer) Attach(_ context.Context, t Target, p Policy) (Handle, erro
 	}
 	h.startReaders()
 	return h, nil
+}
+
+// loadSpec is a variable so that a test can change the spec before the load.
+var loadSpec = bpf.LoadEnforce
+
+// loadObjects loads the programs. When the kernel refuses them with the
+// unrouted record, it loads them without the record and returns the first
+// error as recordErr. The second load keeps the two maps of the record at
+// their smallest size, because the programs still name them. When the
+// kernel refuses the two loads, the first error is the result.
+func loadObjects(objs *bpf.EnforceObjects) (recordErr, err error) {
+	spec, err := loadSpec()
+	if err != nil {
+		return nil, err
+	}
+	first := spec.LoadAndAssign(objs, nil)
+	if first == nil {
+		return nil, nil
+	}
+
+	if spec, err = loadSpec(); err != nil {
+		return nil, err
+	}
+	if err := spec.Variables[bpf.EnforceVarUnroutedOn].Set(uint8(0)); err != nil {
+		return nil, errors.Join(first, err)
+	}
+	spec.Maps[bpf.EnforceMapUnroutedSeen].MaxEntries = 1
+	spec.Maps[bpf.EnforceMapUnroutedEvents].MaxEntries = uint32(os.Getpagesize())
+	if err := spec.LoadAndAssign(objs, nil); err != nil {
+		log.Debugf("enforce: load without the unrouted record: %+v", err)
+		return nil, first
+	}
+	log.Debugf("enforce: the kernel refused the programs with the unrouted record: %+v", first)
+	return first, nil
+}
+
+// unroutedOff turns the unrouted record off and keeps the cause for the
+// status. Enforcement of the routed ports stays on.
+func (h *linuxHandle) unroutedOff(cause error) {
+	h.unrouted = false
+	h.status.UnroutedRecordError = cause.Error()
+	log.Warnf("enforce: unrouted connections are not recorded: %v", cause)
 }
 
 // lockCgroup takes an exclusive flock on the cgroup directory. The query
@@ -194,13 +246,17 @@ type linuxHandle struct {
 	status     Status
 	exemptKeys map[bpf.EnforceExeKey]struct{}
 
-	trace     bool
-	decisions chan Decision
-	readers   sync.WaitGroup
-	execRd    *ringbuf.Reader
-	traceRd   *ringbuf.Reader
-	closeOnce sync.Once
-	closeErr  error
+	trace      bool
+	decisions  chan Decision
+	paths      *exePaths
+	unrouted   bool   // the kernel records unrouted connections
+	delayed    uint64 // set by Close
+	readers    sync.WaitGroup
+	execRd     *ringbuf.Reader
+	traceRd    *ringbuf.Reader
+	unroutedRd *ringbuf.Reader
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 func (h *linuxHandle) fillMaps(t Target) error {
@@ -232,7 +288,12 @@ func (h *linuxHandle) fillMaps(t Target) error {
 	}
 
 	for _, prefix := range h.status.SkipDestinations {
-		if err := h.addSkip(prefix); err != nil {
+		if err := addSkip(h.objs.Skip4, h.objs.Skip6, prefix); err != nil {
+			return err
+		}
+	}
+	for _, prefix := range builtinSkip {
+		if err := addSkip(h.objs.Skip4Builtin, h.objs.Skip6Builtin, prefix); err != nil {
 			return err
 		}
 	}
@@ -280,17 +341,18 @@ func (h *linuxHandle) fillMaps(t Target) error {
 	return nil
 }
 
-func (h *linuxHandle) addSkip(prefix netip.Prefix) error {
+// addSkip puts the prefix into the map of its address family.
+func addSkip(skip4, skip6 *ebpf.Map, prefix netip.Prefix) error {
 	addr := prefix.Addr()
 	if addr.Is4() {
 		key := bpf.EnforceSkip4Key{Prefixlen: uint32(prefix.Bits()), Addr: ipv4Word(addr.As4())}
-		if err := h.objs.Skip4.Put(key, uint8(1)); err != nil {
+		if err := skip4.Put(key, uint8(1)); err != nil {
 			return fmt.Errorf("enforce: add skip destination %s: %w", prefix, err)
 		}
 		return nil
 	}
 	key := bpf.EnforceSkip6Key{Prefixlen: uint32(prefix.Bits()), Addr: addr.As16()}
-	if err := h.objs.Skip6.Put(key, uint8(1)); err != nil {
+	if err := skip6.Put(key, uint8(1)); err != nil {
 		return fmt.Errorf("enforce: add skip destination %s: %w", prefix, err)
 	}
 	return nil
@@ -380,26 +442,46 @@ func (h *linuxHandle) attach(cgroupPath string) error {
 		h.links = append(h.links, l)
 	}
 
-	// The exec hook only matters when there are globs to match.
-	if len(h.policy.ExemptExecutables) > 0 {
+	// The exec hook only matters when there are globs to match or records
+	// to name. Without it a record names only a program that still runs
+	// when the daemon reads the record.
+	if h.watchesExec() {
 		l, err := link.AttachTracing(link.TracingOptions{Program: h.objs.PmgExec, AttachType: ebpf.AttachTraceRawTp})
-		if err != nil {
+		switch {
+		case err == nil:
+			h.links = append(h.links, l)
+		case len(h.policy.ExemptExecutables) > 0:
 			return fmt.Errorf("enforce: attach the exec tracepoint: %w", err)
+		default:
+			log.Warnf("enforce: exec events unavailable, an unrouted record names only a program that still runs: %v", err)
 		}
-		h.links = append(h.links, l)
 	}
 	return nil
 }
 
+func (h *linuxHandle) watchesExec() bool {
+	return len(h.policy.ExemptExecutables) > 0 || h.unrouted
+}
+
+// startReaders starts the unrouted reader first. When that fails, the
+// record is off, and the record then needs no exec reader.
 func (h *linuxHandle) startReaders() {
-	if len(h.policy.ExemptExecutables) > 0 {
+	if h.unrouted {
+		rd, err := ringbuf.NewReader(h.objs.UnroutedEvents)
+		if err != nil {
+			h.unroutedOff(err)
+		} else {
+			h.unroutedRd = rd
+			h.read(rd, "unrouted records", h.onUnroutedRecord)
+		}
+	}
+	if h.watchesExec() {
 		rd, err := ringbuf.NewReader(h.objs.ExecEvents)
 		if err != nil {
-			log.Warnf("enforce: exec events unavailable, an exempt executable that appears later is not exempted: %v", err)
+			log.Warnf("enforce: exec events unavailable, the daemon does not learn an executable that starts later: %v", err)
 		} else {
 			h.execRd = rd
-			h.readers.Add(1)
-			go h.readExecEvents(rd)
+			h.read(rd, "exec events", h.onExecEvent)
 		}
 	}
 	if h.trace {
@@ -408,55 +490,56 @@ func (h *linuxHandle) startReaders() {
 			log.Warnf("enforce: decision trace unavailable: %v", err)
 		} else {
 			h.traceRd = rd
-			h.readers.Add(1)
-			go h.readDecisions(rd)
+			h.read(rd, "decisions", h.onDecision)
 		}
 	}
 }
 
-func (h *linuxHandle) readExecEvents(rd *ringbuf.Reader) {
-	defer h.readers.Done()
-	var rec ringbuf.Record
-	for {
-		if err := rd.ReadInto(&rec); err != nil {
-			if errors.Is(err, ringbuf.ErrClosed) {
+// read gives each record of the ring buffer to handle, in one goroutine. A
+// close or a flush of the reader stops it. Any other error stops it too.
+// The reader of cilium/ebpf retries an interrupted wait, and no reader here
+// has a deadline, so an error that reaches this loop does not go away. A
+// loop that continued would spin, and Close would wait for it without end.
+func (h *linuxHandle) read(rd *ringbuf.Reader, what string, handle func(raw []byte)) {
+	h.readers.Go(func() {
+		var rec ringbuf.Record
+		for {
+			if err := rd.ReadInto(&rec); err != nil {
+				if !errors.Is(err, ringbuf.ErrClosed) && !errors.Is(err, ringbuf.ErrFlushed) {
+					log.Warnf("enforce: the daemon reads no more %s: %v", what, err)
+				}
 				return
 			}
-			log.Debugf("enforce: read exec event: %v", err)
-			continue
+			handle(rec.RawSample)
 		}
-		var exec bpf.EnforceExecEvent
-		if err := binary.Read(bytes.NewReader(rec.RawSample), binary.LittleEndian, &exec); err != nil {
-			log.Debugf("enforce: decode exec event: %v", err)
-			continue
-		}
-		if err := h.refreshExempt(&exec); err != nil {
-			log.Warnf("enforce: refresh exempt executables: %v", err)
-		}
+	})
+}
+
+func (h *linuxHandle) onExecEvent(raw []byte) {
+	var exec bpf.EnforceExecEvent
+	if err := binary.Read(bytes.NewReader(raw), binary.LittleEndian, &exec); err != nil {
+		log.Debugf("enforce: decode exec event: %v", err)
+		return
+	}
+	h.paths.learn(exec.Tgid, exec.Dev, exec.Ino)
+	if len(h.policy.ExemptExecutables) == 0 {
+		return
+	}
+	if err := h.refreshExempt(&exec); err != nil {
+		log.Warnf("enforce: refresh exempt executables: %v", err)
 	}
 }
 
-func (h *linuxHandle) readDecisions(rd *ringbuf.Reader) {
-	defer h.readers.Done()
-	var rec ringbuf.Record
-	for {
-		if err := rd.ReadInto(&rec); err != nil {
-			if errors.Is(err, ringbuf.ErrClosed) {
-				return
-			}
-			log.Debugf("enforce: read decision: %v", err)
-			continue
-		}
-		d, err := decodeDecision(rec.RawSample)
-		if err != nil {
-			log.Debugf("enforce: decode decision: %v", err)
-			continue
-		}
-		log.Debugf("enforce: %s pid=%d uid=%d comm=%s exe=%s dst=%s", d.Action, d.PID, d.UID, d.Comm, traceExe(d), d.Destination)
-		select {
-		case h.decisions <- d:
-		default:
-		}
+func (h *linuxHandle) onDecision(raw []byte) {
+	d, err := decodeDecision(raw)
+	if err != nil {
+		log.Debugf("enforce: decode decision: %v", err)
+		return
+	}
+	log.Debugf("enforce: %s pid=%d uid=%d comm=%s exe=%s dst=%s", d.Action, d.PID, d.UID, d.Comm, traceExe(d), d.Destination)
+	select {
+	case h.decisions <- d:
+	default:
 	}
 }
 
@@ -525,7 +608,24 @@ func (h *linuxHandle) Close() error {
 		if h.traceRd != nil {
 			errs = append(errs, h.traceRd.Close())
 		}
+		// A plain Close of the reader interrupts the read and loses the
+		// records in the buffer. After a flush the reader returns each
+		// record that is in the buffer, and then it stops. When the flush
+		// fails, only a close stops the reader.
+		unrouted := h.unroutedRd
+		if unrouted != nil {
+			if err := unrouted.Flush(); err != nil {
+				errs = append(errs, err, unrouted.Close())
+				unrouted = nil
+			}
+		}
 		h.readers.Wait()
+		if unrouted != nil {
+			errs = append(errs, unrouted.Close())
+		}
+		if h.unrouted {
+			h.readDelayed()
+		}
 		errs = append(errs, h.objs.Close(), h.lock.Close())
 		h.closeErr = errors.Join(errs...)
 	})
@@ -557,11 +657,16 @@ func (h *linuxHandle) Counters() (map[string]uint64, error) {
 }
 
 func decodeDst(d bpf.EnforceDst) netip.AddrPort {
-	port := bits.ReverseBytes16(d.Port)
-	if d.Family == unix.AF_INET {
-		return netip.AddrPortFrom(netip.AddrFrom4([4]byte(d.Addr[:4])), port)
+	return netip.AddrPortFrom(decodeAddr(d.Family, d.Addr), bits.ReverseBytes16(d.Port))
+}
+
+// decodeAddr reads an address as the programs store it: network order, in
+// the first 4 bytes for AF_INET.
+func decodeAddr(family uint16, addr [16]uint8) netip.Addr {
+	if family == unix.AF_INET {
+		return netip.AddrFrom4([4]byte(addr[:4]))
 	}
-	return netip.AddrPortFrom(netip.AddrFrom16(d.Addr), port)
+	return netip.AddrFrom16(addr)
 }
 
 // ipv4Word returns the address as the kernel stores user_ip4: the four

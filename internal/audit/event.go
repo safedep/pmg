@@ -128,7 +128,8 @@ type AuditEvent struct {
 	SessionData *SessionData
 }
 
-// ProxyEntryPoint says how a connection reached the proxy.
+// ProxyEntryPoint says how a connection reached the proxy, or that it did
+// not reach it.
 type ProxyEntryPoint string
 
 const (
@@ -140,6 +141,10 @@ const (
 	// ProxyEntryPointRedirectedNamespace is a connection redirected from
 	// another network namespace, such as a container.
 	ProxyEntryPointRedirectedNamespace ProxyEntryPoint = "redirected_namespace"
+	// ProxyEntryPointUnrouted is a connection to a port that kernel
+	// enforcement does not route. It never reached the proxy. The kernel
+	// recorded it.
+	ProxyEntryPointUnrouted ProxyEntryPoint = "unrouted"
 )
 
 // ProxyClient is who opened a connection to the proxy. A zero field is
@@ -192,7 +197,9 @@ type SandboxViolation struct {
 }
 
 // HostObservation is one connection to a host outside the known
-// registries, as the proxy saw it.
+// registries. The proxy saw it, or kernel enforcement did for the unrouted
+// entry point. An unrouted connection has the IP address in Hostname and no
+// Method.
 type HostObservation struct {
 	Hostname   string
 	Method     string

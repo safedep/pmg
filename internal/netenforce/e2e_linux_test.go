@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -31,11 +33,13 @@ import (
 // Run as root: sudo go test -tags ebpf_e2e ./internal/netenforce/ -run E2E -v
 
 const (
-	helperEnv  = "PMG_ENFORCE_HELPER"
-	helperAddr = "PMG_ENFORCE_HELPER_ADDR"
-	nestedEnv  = "PMG_ENFORCE_NESTED"
+	helperEnv   = "PMG_ENFORCE_HELPER"
+	helperAddr  = "PMG_ENFORCE_HELPER_ADDR"
+	helperCount = "PMG_ENFORCE_HELPER_COUNT"
+	nestedEnv   = "PMG_ENFORCE_NESTED"
 
-	helperListening = "helper: listening"
+	helperListening   = "helper: listening"
+	helperConnectTime = "helper: connect-ns="
 )
 
 // TestHelperProcess is the body of every child. It runs only when the test
@@ -64,6 +68,12 @@ func TestHelperProcess(t *testing.T) {
 		err = helperTCP6Mapped(addr)
 	case "udp4":
 		err = helperUDP4(addr)
+	case "udp6":
+		err = helperUDP6(addr)
+	case "tcp4-loop":
+		err = helperConnectLoop(addr, false)
+	case "tcp4-loop-ports":
+		err = helperConnectLoop(addr, true)
 	default:
 		err = fmt.Errorf("unknown helper action %q", action)
 	}
@@ -172,12 +182,74 @@ func helperUDP4(addr netip.AddrPort) error {
 	return nil
 }
 
+func helperUDP6(addr netip.AddrPort) error {
+	fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	err = unix.Sendto(fd, []byte("x"), 0, &unix.SockaddrInet6{Port: int(addr.Port()), Addr: addr.Addr().As16()})
+	if err != nil {
+		return fmt.Errorf("sendto: %w", err)
+	}
+	return nil
+}
+
+// loopPorts is how many destination ports helperConnectLoop steps through
+// before it starts again at the first one.
+const loopPorts = 50000
+
+// helperConnectLoop calls connect on a new non-blocking socket as many times
+// as helperCount says, one time without it. It prints the mean time of one
+// call. The kernel runs the connect hook in the call and the call does not
+// wait for the peer, so the time shows the cost of the hook. With eachPort
+// set, each call has the next destination port. A connect that the hook
+// refuses fails with EPERM, which is an error here.
+func helperConnectLoop(addr netip.AddrPort, eachPort bool) error {
+	n := 1
+	if v := os.Getenv(helperCount); v != "" {
+		var err error
+		if n, err = strconv.Atoi(v); err != nil {
+			return err
+		}
+	}
+	var total time.Duration
+	for i := range n {
+		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		sa := &unix.SockaddrInet4{Port: int(addr.Port()), Addr: addr.Addr().As4()}
+		if eachPort {
+			sa.Port += i % loopPorts
+		}
+		start := time.Now()
+		err = unix.Connect(fd, sa)
+		total += time.Since(start)
+		if cerr := unix.Close(fd); cerr != nil {
+			return cerr
+		}
+		switch err {
+		case nil, unix.EINPROGRESS, unix.ECONNREFUSED, unix.ENETUNREACH, unix.EHOSTUNREACH:
+		default:
+			return fmt.Errorf("connect: %w", err)
+		}
+	}
+	fmt.Printf("%s%d\n", helperConnectTime, total.Nanoseconds()/int64(n))
+	return nil
+}
+
 type e2e struct {
-	t        *testing.T
+	t        testing.TB
 	handle   *linuxHandle
 	listener net.Listener
 	accepted chan accepted
 	exeDir   string
+
+	// mu guards unrouted. A test that holds it stops the reader at the
+	// next record.
+	mu       sync.Mutex
+	unrouted []UnroutedRecord
 }
 
 // accepted is one client the listener took, with the record found for it.
@@ -186,9 +258,10 @@ type accepted struct {
 	orig   Origin
 }
 
-func newE2E(t *testing.T) *e2e {
+// e2eEnforcer returns the enforcer of this host. It skips the test on a
+// host that cannot enforce, and it fails there in CI.
+func e2eEnforcer(t testing.TB) Enforcer {
 	t.Helper()
-
 	enforcer, err := New()
 	require.NoError(t, err)
 	if pr := enforcer.Probe(); !pr.Supported {
@@ -197,7 +270,13 @@ func newE2E(t *testing.T) *e2e {
 		}
 		t.Skipf("host cannot enforce:\n%s", strings.Join(pr.Missing, "\n"))
 	}
+	return enforcer
+}
 
+func newE2E(t testing.TB, change ...func(*Policy)) *e2e {
+	t.Helper()
+
+	enforcer := e2eEnforcer(t)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -209,22 +288,109 @@ func newE2E(t *testing.T) *e2e {
 	policy.SkipDestinations = []netip.Prefix{netip.MustParsePrefix("192.0.2.128/25")}
 	policy.CgroupPath = privateCgroup(t)
 
+	e := &e2e{t: t, listener: ln, accepted: make(chan accepted, 16), exeDir: exeDir}
+	// The callback resolves the path after it has the lock, as the daemon
+	// does inside its callback. A test that holds the reader thus gets the
+	// path that the daemon has after the program exited.
+	policy.OnUnrouted = func(r UnroutedRecord) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		exe := r.ExePath()
+		r.ExePath = func() string { return exe }
+		e.unrouted = append(e.unrouted, r)
+	}
+	for _, c := range change {
+		c(&policy)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h, err := enforcer.Attach(ctx, Target{Addr: netip.MustParseAddrPort(ln.Addr().String())}, policy)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = h.Close() })
 
-	e := &e2e{t: t, handle: h.(*linuxHandle), listener: ln, accepted: make(chan accepted, 16), exeDir: exeDir}
+	e.handle = h.(*linuxHandle)
 	go e.acceptLoop()
 	return e
+}
+
+// changeSpec changes the BPF object of each load until the test ends.
+func changeSpec(t testing.TB, change func(*ebpf.CollectionSpec)) {
+	t.Helper()
+	load := loadSpec
+	loadSpec = func() (*ebpf.CollectionSpec, error) {
+		spec, err := load()
+		if err != nil {
+			return nil, err
+		}
+		change(spec)
+		return spec, nil
+	}
+	t.Cleanup(func() { loadSpec = load })
+}
+
+// holdReader stops the unrouted reader at its next record, until the
+// returned function runs or the test ends.
+func (e *e2e) holdReader() (release func()) {
+	e.mu.Lock()
+	release = sync.OnceFunc(e.mu.Unlock)
+	e.t.Cleanup(release)
+	return release
+}
+
+// recordsTo returns the unrouted records for dst that the reader gave so
+// far.
+func (e *e2e) recordsTo(dst netip.AddrPort) []UnroutedRecord {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []UnroutedRecord
+	for _, r := range e.unrouted {
+		if r.Dst == dst {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// recordTo waits for the unrouted record of dst.
+func (e *e2e) recordTo(dst netip.AddrPort) UnroutedRecord {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool { return len(e.recordsTo(dst)) > 0 }, 5*time.Second, 10*time.Millisecond, "no unrouted record for %s", dst)
+	return e.recordsTo(dst)[0]
+}
+
+// counter reads one counter of the kernel.
+func (e *e2e) counter(action string) uint64 {
+	e.t.Helper()
+	counters, err := e.handle.Counters()
+	require.NoError(e.t, err)
+	return counters[action]
+}
+
+// hostAddr returns an IPv4 address of this host that the built-in skip
+// list does not hold. A connection to it stays on the host.
+func hostAddr() (netip.Addr, bool) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	for _, a := range addrs {
+		ipn, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if addr, ok := netip.AddrFromSlice(ipn.IP.To4()); ok && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() {
+			return addr, true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 // privateCgroup creates a child cgroup under this process's own, moves the
 // process into it, and restores the old placement at cleanup. The helpers
 // inherit it. A CI runner's agent, which polls its service over 443, stays
 // outside and is never redirected into the test listener.
-func privateCgroup(t *testing.T) string {
+func privateCgroup(t testing.TB) string {
 	t.Helper()
 
 	root, err := cgroup2Root()

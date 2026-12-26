@@ -898,6 +898,12 @@
   tier: P1
   guarantee: "Under global_lockdown a one-shot run resolves sandbox.policies.<pm>.profile and every parent in its chain from the managed config directory and the built-ins. A user profile with a parent's name does not enter the chain, so the managed deny rule refuses the registry."
   labels: [policy, sandbox, network]
+- id: enforce/unrouted/writes-event
+  title: "an unrouted connection is in the event log"
+  category: enforce
+  tier: P2
+  guarantee: "With enforcement on, a TCP connection to a port that the proxy does not route passes, and the event log gets one host observation with the address, the port, the program and the entry point unrouted."
+  labels: [network, observe]
 
 # truststore: the scripts change the system trust store. They run only in the
 # truststore job, one per OS, on a disposable CI host.
