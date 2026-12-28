@@ -70,7 +70,7 @@ printf '%s\n' "$*" >> "$PMG_TEST_CALLS"
 	assert.Equal(t, []string{"cloud sync --help"}, strings.Split(strings.TrimSpace(string(data)), "\n"))
 }
 
-func TestActionRequiresMalysisBundleOnlyWithInput(t *testing.T) {
+func TestActionPolicyAndBundleChecks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the Action uses POSIX sh")
 	}
@@ -80,7 +80,9 @@ func TestActionRequiresMalysisBundleOnlyWithInput(t *testing.T) {
 		supported             bool
 		exit                  int
 		output                string
+		policyExit            int
 		wantStrict, wantError bool
+		wantWarning           bool
 	}{
 		{name: "input on", cloud: "true", input: "true", supported: true, wantStrict: true},
 		{name: "input off", cloud: "true", input: "false", supported: true},
@@ -90,6 +92,8 @@ func TestActionRequiresMalysisBundleOnlyWithInput(t *testing.T) {
 		{name: "cloud off", cloud: "false", input: "true", supported: true, exit: 1},
 		{name: "input on with a release without the flag", cloud: "true", input: "true", wantError: true},
 		{name: "input off with a release without the flag", cloud: "true", input: "false"},
+		{name: "cloud.policy off only warns", cloud: "true", input: "true", supported: true, policyExit: 4, wantStrict: true, wantWarning: true},
+		{name: "the policy check fails", cloud: "true", input: "true", supported: true, policyExit: 1, wantError: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -99,6 +103,7 @@ func TestActionRequiresMalysisBundleOnlyWithInput(t *testing.T) {
 printf '%s\n' "$*" >>"$CALLS"
 case "$*" in
   'cloud sync --help') printf '%s\n' '--require-policy'; if [ "$SUPPORTED" = true ]; then echo '--require-malysis-bundle'; fi ;;
+  'cloud sync --require-policy --timeout 20s') exit "$POLICY_EXIT" ;;
   'cloud sync --require-malysis-bundle --timeout 2m')
     if [ -n "$STRICT_OUTPUT" ]; then printf '%s\n' "$STRICT_OUTPUT"; fi
     exit "$STRICT_EXIT" ;;
@@ -106,13 +111,15 @@ esac
 `), 0o755))
 			cmd := exec.Command("sh", "action/policy.sh", fake)
 			cmd.Env = append(os.Environ(), "CALLS="+calls, "PMG_CLOUD_ENABLED="+tt.cloud, "IN_MALYSIS_BUNDLE="+tt.input,
-				"SUPPORTED="+strconv.FormatBool(tt.supported), "STRICT_OUTPUT="+tt.output, "STRICT_EXIT="+strconv.Itoa(tt.exit))
+				"SUPPORTED="+strconv.FormatBool(tt.supported), "STRICT_OUTPUT="+tt.output, "STRICT_EXIT="+strconv.Itoa(tt.exit),
+				"POLICY_EXIT="+strconv.Itoa(tt.policyExit))
 			out, err := cmd.CombinedOutput()
 			if tt.wantError {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err, string(out))
 			}
+			assert.Equal(t, tt.wantWarning, strings.Contains(string(out), "::warning::cloud.policy is off"), string(out))
 			if tt.cloud == "false" {
 				assert.NoFileExists(t, calls)
 				return

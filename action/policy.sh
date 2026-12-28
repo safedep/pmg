@@ -6,8 +6,9 @@
 # pass `pmg`. Enforce mode passes the sudo prefix and the binary of the root
 # daemon, so the fetch fills the cache that the daemon reads.
 #
-# With cloud on, the job must get the cloud policy. Without it, the job
-# installs with no tenant policy. The policy check waits up to 5 seconds for
+# With cloud and cloud.policy on, the job must get the cloud policy. Without
+# it, the job installs with no tenant policy. With cloud.policy off, the step
+# prints a warning and goes on. The policy check waits up to 5 seconds for
 # its lock and up to 20 seconds for the fetch. The bundle check runs only when
 # IN_MALYSIS_BUNDLE is true, and has 2 minutes for its lock and download. A
 # failed check fails the step. POSIX sh, because server mode runs in job
@@ -28,7 +29,17 @@ case "$help" in
     exit 1
     ;;
 esac
-"$@" cloud sync --require-policy --timeout 20s
+# Exit code 4 means that cloud is on and cloud.policy is off. The user turned
+# the policy off, so the step warns and goes on. The job then installs with no
+# cloud policy. The output goes to stdout, so the error text of pmg does not
+# reach the error summary of a later failure.
+rc=0
+"$@" cloud sync --require-policy --timeout 20s 2>&1 || rc=$?
+case "$rc" in
+  0) ;;
+  4) printf '%s\n' "::warning::cloud.policy is off in the PMG config of this job. PMG applies no cloud policy in this job." ;;
+  *) exit "$rc" ;;
+esac
 
 if [ "${IN_MALYSIS_BUNDLE:-false}" != "true" ]; then
   exit 0

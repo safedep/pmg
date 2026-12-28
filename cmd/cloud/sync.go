@@ -27,6 +27,10 @@ import (
 // surfaces as a usefulerror rather than an indefinite hang.
 const manualSyncLockTimeout = 30 * time.Second
 
+// policyOffExitCode is the exit code of --require-policy when cloud is on and
+// only cloud.policy is off. action/policy.sh reads it.
+const policyOffExitCode = 4
+
 var (
 	syncTimeout   time.Duration
 	requirePolicy bool
@@ -42,7 +46,7 @@ func newSyncCommand() *cobra.Command {
 
 	cmd.Flags().DurationVar(&syncTimeout, "timeout", cloudsync.DefaultBundleTimeout, "Maximum time to spend on the sync")
 	cmd.Flags().BoolVar(&requirePolicy, "require-policy", false,
-		"Require a current cloud policy. Fetch only the cloud policy. Fail if policy sync is disabled or the fetch fails. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
+		"Require a current cloud policy. Fetch only the cloud policy. Fail if policy sync is disabled or the fetch fails. Exit code 4 means that only cloud.policy is off. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
 	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
 		"Require a readable Malysis (SafeDep Threat Intel) bundle. Fail if a required refresh fails. With bundle sync disabled, print a warning and do no check.")
@@ -66,14 +70,14 @@ func runSync(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("timeout") {
 			timeout = syncTimeout
 		}
-		st, key, err := cloudsync.RequirePolicy(ctx, cfg, timeout)
+		st, key, fetchErr := cloudsync.RequirePolicy(ctx, cfg, timeout)
 		var applied uint64
 		if st.Applied != nil {
 			applied = st.Applied.Revision
 		}
-		warning, err := requirePolicyOutcome(err, key, applied)
+		warning, err := requirePolicyOutcome(fetchErr, key, applied)
 		if err != nil {
-			ui.ErrorExit(err)
+			ui.ErrorExitWithCode(err, requirePolicyExitCode(fetchErr, cfg.Config.Cloud.Enabled))
 		}
 		if warning != "" {
 			ui.ShowWarning(warning)
@@ -217,6 +221,15 @@ func requirePolicyOutcome(err error, key *cloudauth.KeyStatus, applied uint64) (
 		return "", requirePolicyError(err, key, applied)
 	}
 	return keyExpiryWarning(key, nil), nil
+}
+
+// requirePolicyExitCode returns the exit code for err, the error of
+// cloudsync.RequirePolicy.
+func requirePolicyExitCode(err error, cloudEnabled bool) int {
+	if cloudEnabled && errors.Is(err, cloudsync.ErrPolicySyncDisabled) {
+		return policyOffExitCode
+	}
+	return 1
 }
 
 // syncOutcome maps the result of a sync to its warning and its error. applied
