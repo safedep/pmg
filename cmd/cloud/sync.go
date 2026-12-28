@@ -153,7 +153,8 @@ func reportBundle(state malysisbundle.State, fetchErr error, required bool) erro
 
 func bundleOutcome(state malysisbundle.State, fetchErr error, required bool) (string, error) {
 	// The Action script of v0.38.0 runs this check in each job with cloud on,
-	// so disabled bundle sync must not fail the command.
+	// so disabled bundle sync must not fail the command. action/policy.sh
+	// matches the text.
 	if errors.Is(fetchErr, cloudsync.ErrBundleSyncDisabled) {
 		return "SafeDep Threat Intel bundle sync is disabled, so PMG did not check the bundle. To use the bundle, set cloud.enabled and cloud.malysis_bundle to true.", nil
 	}

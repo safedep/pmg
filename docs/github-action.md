@@ -191,9 +191,8 @@ The step fails when PMG cannot get a current cloud policy. These cases fail the 
 
 - The fetch fails. This includes a fetch that fails while the last policy still applies, as on a self-hosted runner where root keeps its policy cache.
 - Your SafeDep plan does not include the cloud policy.
+- `config-file` sets `cloud.policy: false`.
 - The PMG `version` has no `pmg cloud sync --require-policy`. Use `v0.36.0` or later.
-
-With `cloud.policy` off, the step prints a warning annotation and does not fail. The job then applies no cloud policy.
 
 The [SafeDep Threat Intel bundle](config.md#safedep-threat-intel-bundle) is opt-in.
 Set `malysis-bundle: true` to turn it on and to require a current bundle before the next step runs.
