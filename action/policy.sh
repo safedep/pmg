@@ -40,13 +40,18 @@ case "$help" in
     exit 1
     ;;
 esac
-# Show a plan error outside the collapsed log group. PMG v0.38.0 only warns
-# about the plan, so the step fails here also when pmg exits 0.
+# Show the error outside the collapsed log group. PMG v0.38.0 only warns about
+# the plan. Later releases only warn when bundle sync is disabled. So the step
+# fails here also when pmg exits 0.
 if out=$("$@" cloud sync --require-malysis-bundle --timeout 2m 2>&1); then rc=0; else rc=$?; fi
 printf '%s\n' "$out"
 case "$out" in
   *"does not include the SafeDep Threat Intel bundle"*)
     printf '%s\n' "::error::The SafeDep Cloud plan of this tenant does not include the SafeDep Threat Intel bundle. Remove the malysis-bundle input, or use a plan that includes the bundle."
+    [ "$rc" -ne 0 ] || rc=1
+    ;;
+  *"bundle sync is disabled"*)
+    printf '%s\n' "::error::SafeDep Threat Intel bundle sync is disabled in the PMG config of this job, so PMG did not check the bundle. Remove the malysis-bundle input, or set cloud.malysis_bundle to true in the managed PMG config."
     [ "$rc" -ne 0 ] || rc=1
     ;;
 esac

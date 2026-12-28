@@ -263,7 +263,8 @@ pmg cloud sync
   daemon of `pmg proxy start` loads a new bundle while it runs.
 - `pmg cloud sync` downloads the bundle at once. `pmg cloud sync --require-malysis-bundle` uses the
   bundle on the machine when the last refresh succeeded within the interval. Otherwise it downloads
-  the bundle. The command fails if bundle sync is disabled or the required refresh fails.
+  the bundle. The command fails if the required refresh fails. If bundle sync is disabled, it
+  prints a warning, does no check and exits 0.
   The GitHub Action runs it before the first install when its `malysis-bundle` input is `true`.
 
 PMG records the result of the last refresh in `malysis-bundle.lastrun`: `ok`, `failed` or

@@ -79,13 +79,14 @@ func TestActionRequiresMalysisBundleOnlyWithInput(t *testing.T) {
 		cloud, input          string
 		supported             bool
 		exit                  int
-		planWarning           bool
+		output                string
 		wantStrict, wantError bool
 	}{
 		{name: "input on", cloud: "true", input: "true", supported: true, wantStrict: true},
 		{name: "input off", cloud: "true", input: "false", supported: true},
 		{name: "input on and the fetch fails", cloud: "true", input: "true", supported: true, exit: 1, wantStrict: true, wantError: true},
-		{name: "input on and an older release only warns about the plan", cloud: "true", input: "true", supported: true, planWarning: true, wantStrict: true, wantError: true},
+		{name: "input on and an older release only warns about the plan", cloud: "true", input: "true", supported: true, output: "The tenant plan does not include the SafeDep Threat Intel bundle.", wantStrict: true, wantError: true},
+		{name: "input on and bundle sync is disabled in the config", cloud: "true", input: "true", supported: true, output: "SafeDep Threat Intel bundle sync is disabled, so PMG did not check the bundle.", wantStrict: true, wantError: true},
 		{name: "cloud off", cloud: "false", input: "true", supported: true, exit: 1},
 		{name: "input on with a release without the flag", cloud: "true", input: "true", wantError: true},
 		{name: "input off with a release without the flag", cloud: "true", input: "false"},
@@ -99,13 +100,13 @@ printf '%s\n' "$*" >>"$CALLS"
 case "$*" in
   'cloud sync --help') printf '%s\n' '--require-policy'; if [ "$SUPPORTED" = true ]; then echo '--require-malysis-bundle'; fi ;;
   'cloud sync --require-malysis-bundle --timeout 2m')
-    if [ "$PLAN_WARNING" = true ]; then echo 'The tenant plan does not include the SafeDep Threat Intel bundle.'; fi
+    if [ -n "$STRICT_OUTPUT" ]; then printf '%s\n' "$STRICT_OUTPUT"; fi
     exit "$STRICT_EXIT" ;;
 esac
 `), 0o755))
 			cmd := exec.Command("sh", "action/policy.sh", fake)
 			cmd.Env = append(os.Environ(), "CALLS="+calls, "PMG_CLOUD_ENABLED="+tt.cloud, "IN_MALYSIS_BUNDLE="+tt.input,
-				"SUPPORTED="+strconv.FormatBool(tt.supported), "PLAN_WARNING="+strconv.FormatBool(tt.planWarning), "STRICT_EXIT="+strconv.Itoa(tt.exit))
+				"SUPPORTED="+strconv.FormatBool(tt.supported), "STRICT_OUTPUT="+tt.output, "STRICT_EXIT="+strconv.Itoa(tt.exit))
 			out, err := cmd.CombinedOutput()
 			if tt.wantError {
 				require.Error(t, err)
