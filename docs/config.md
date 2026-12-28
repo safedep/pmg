@@ -127,8 +127,7 @@ policy in the background at most every 5 minutes. Set `cloud.policy: false` to s
   policy applies, and when the 5 minutes since the last fetch have passed. It waits up to 5 seconds
   for the sync lock, then fetches for up to `--timeout`, which defaults to 10 seconds. The command
   fails in these cases:
-  - `cloud.enabled` or `cloud.policy` is off. With cloud on and only `cloud.policy` off, the exit
-    code is 4. A script can use it to tell this case apart.
+  - `cloud.enabled` or `cloud.policy` is off.
   - The fetch fails. This includes a fetch that fails while the last policy still applies.
   - Your SafeDep plan does not include the cloud policy.
   - No policy applies after the fetch.

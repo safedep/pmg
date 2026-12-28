@@ -18,10 +18,24 @@ if [ "${PMG_CLOUD_ENABLED:-}" != "true" ]; then
   exit 0
 fi
 
-# pmg starts a background cloud sync when a command exits with cloud on,
-# also after --help. That sync would hold the lock that the fetch below
-# waits for, so the probe runs with cloud off. sudo keeps the variable.
-help="$(PMG_BACKGROUND_SYNC_CHILD=1 PMG_CLOUD_ENABLED=false "$@" cloud sync --help)"
+# probe runs pmg with cloud off. pmg starts a background cloud sync when a
+# command exits with cloud on, also after --help. That sync would hold the
+# lock that the fetch below waits for. sudo keeps the variables.
+probe() { PMG_BACKGROUND_SYNC_CHILD=1 PMG_CLOUD_ENABLED=false "$@"; }
+
+# is_off reports whether a config key of the remaining arguments is false. A
+# failed read counts as on, so the strict check still runs. pmg prints a
+# value from an environment variable as a JSON string.
+is_off() {
+  key="$1"
+  shift
+  case "$(probe "$@" config get "$key" 2>/dev/null)" in
+    false|'"false"') return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+help="$(probe "$@" cloud sync --help)"
 case "$help" in
   *--require-policy*) ;;
   *)
@@ -29,17 +43,13 @@ case "$help" in
     exit 1
     ;;
 esac
-# Exit code 4 means that cloud is on and cloud.policy is off. The user turned
-# the policy off, so the step warns and goes on. The job then installs with no
-# cloud policy. The output goes to stdout, so the error text of pmg does not
-# reach the error summary of a later failure.
-rc=0
-"$@" cloud sync --require-policy --timeout 20s 2>&1 || rc=$?
-case "$rc" in
-  0) ;;
-  4) printf '%s\n' "::warning::cloud.policy is off in the PMG config of this job. PMG applies no cloud policy in this job." ;;
-  *) exit "$rc" ;;
-esac
+# The user turned the policy off, so the step warns and goes on. The job then
+# installs with no cloud policy.
+if is_off cloud.policy "$@"; then
+  printf '%s\n' "::warning::cloud.policy is off in the PMG config of this job. PMG applies no cloud policy in this job."
+else
+  "$@" cloud sync --require-policy --timeout 20s
+fi
 
 if [ "${IN_MALYSIS_BUNDLE:-false}" != "true" ]; then
   exit 0
@@ -51,18 +61,18 @@ case "$help" in
     exit 1
     ;;
 esac
-# Show the error outside the collapsed log group. PMG v0.38.0 only warns about
-# the plan. Later releases only warn when bundle sync is disabled. So the step
-# fails here also when pmg exits 0.
+# With bundle sync disabled, pmg only warns and exits 0, so the step fails here.
+if is_off cloud.malysis_bundle "$@"; then
+  printf '%s\n' "::error::SafeDep Threat Intel bundle sync is disabled in the PMG config of this job. Remove the malysis-bundle input, or set cloud.malysis_bundle to true in the managed PMG config."
+  exit 1
+fi
+# Show a plan error outside the collapsed log group. PMG v0.38.0 only warns
+# about the plan, so the step fails here also when pmg exits 0.
 if out=$("$@" cloud sync --require-malysis-bundle --timeout 2m 2>&1); then rc=0; else rc=$?; fi
 printf '%s\n' "$out"
 case "$out" in
   *"does not include the SafeDep Threat Intel bundle"*)
     printf '%s\n' "::error::The SafeDep Cloud plan of this tenant does not include the SafeDep Threat Intel bundle. Remove the malysis-bundle input, or use a plan that includes the bundle."
-    [ "$rc" -ne 0 ] || rc=1
-    ;;
-  *"bundle sync is disabled"*)
-    printf '%s\n' "::error::SafeDep Threat Intel bundle sync is disabled in the PMG config of this job, so PMG did not check the bundle. Remove the malysis-bundle input, or set cloud.malysis_bundle to true in the managed PMG config."
     [ "$rc" -ne 0 ] || rc=1
     ;;
 esac

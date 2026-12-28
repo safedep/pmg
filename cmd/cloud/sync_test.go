@@ -495,25 +495,6 @@ func TestRequirePolicyOutcome(t *testing.T) {
 	}
 }
 
-func TestRequirePolicyExitCode(t *testing.T) {
-	for _, tt := range []struct {
-		name         string
-		err          error
-		cloudEnabled bool
-		want         int
-	}{
-		// action/policy.sh reads the code 4 to warn and go on.
-		{"only cloud.policy is off", cloudsync.ErrPolicySyncDisabled, true, 4},
-		{"cloud is off", cloudsync.ErrPolicySyncDisabled, false, 1},
-		{"no policy applies", cloudsync.ErrNoPolicy, true, 1},
-		{"a failed fetch", errors.New("offline"), true, 1},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, requirePolicyExitCode(tt.err, tt.cloudEnabled))
-		})
-	}
-}
-
 func expiringKeychainKey() *cloudauth.KeyStatus {
 	key := expiredKeychainKey
 	key.State = cloudauth.KeyStateExpiring
