@@ -971,7 +971,7 @@
   title: "CI can require a readable Malysis bundle"
   category: cloud
   tier: P0
-  guarantee: "Strict bundle sync warns and exits 0 when sync is disabled, and fails when a cold runner cannot reach the cloud."
+  guarantee: "Strict bundle sync fails when sync is disabled or a cold runner cannot reach the cloud."
   labels: [cloud, offline]
 - id: cloud/malysis-bundle/setup-info
   title: "Setup info shows the local Threat Intel bundle"

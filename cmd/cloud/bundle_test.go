@@ -10,7 +10,6 @@ import (
 	"github.com/safedep/dry/cloud/malysisbundle"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/internal/audit"
-	"github.com/safedep/pmg/internal/cloudsync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,14 +65,5 @@ func TestBundleOutcome(t *testing.T) {
 				assert.Empty(t, warning)
 			}
 		})
-	}
-}
-
-func TestBundleOutcomeSyncDisabled(t *testing.T) {
-	for _, required := range []bool{true, false} {
-		warning, err := bundleOutcome(malysisbundle.State{}, cloudsync.ErrBundleSyncDisabled, required)
-		require.NoError(t, err)
-		// action/policy.sh matches this text to fail a job that sets malysis-bundle.
-		assert.Contains(t, warning, "bundle sync is disabled")
 	}
 }

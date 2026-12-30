@@ -41,6 +41,13 @@ hung proxy blocks the job until the timeout. See
 > runs without kernel enforcement. A job on `v0.32.0` with `network-profile`
 > runs without a network policy.
 
+> **Upgrade to v0.39.0.** From PMG v0.39.0,
+> `pmg cloud sync --require-malysis-bundle` fails when bundle sync is disabled.
+> An action script older than v0.39.0 can run this command in each job that
+> uses SafeDep Cloud. With `version: latest`, such a job then fails in the
+> setup step with `SafeDep Threat Intel bundle sync is disabled`. To correct
+> this, pin the action to the commit SHA of v0.39.0 or later.
+
 The action tag and the installed binary version are independent.
 The post summary and profile proposal need PMG v0.34.0 or later through the `version` input.
 An older binary gets a legacy stop without these outputs.
@@ -200,7 +207,6 @@ The action uses the bundle on the runner when the last refresh succeeded within 
 Otherwise the action downloads the bundle.
 The download has 2 minutes. If a required refresh fails, the action step fails even when the runner has an older bundle.
 The step also fails if the tenant plan does not include the bundle.
-It also fails if a managed config with `global_lockdown` keeps bundle sync disabled.
 Without the input, `cloud.malysis_bundle: true` in `config-file` turns the bundle on with no check.
 PMG then refreshes the bundle in the background, and a failed refresh only writes a log line.
 
