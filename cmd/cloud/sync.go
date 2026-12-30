@@ -45,7 +45,7 @@ func newSyncCommand() *cobra.Command {
 		"Require a current cloud policy. Fetch only the cloud policy. Fail if policy sync is disabled or the fetch fails. Run it before the first install of a CI job. With this flag, --timeout defaults to 10s")
 
 	cmd.Flags().BoolVar(&requireBundle, "require-malysis-bundle", false,
-		"Require a readable Malysis (SafeDep Threat Intel) bundle. Fail if a required refresh fails. With bundle sync disabled, print a warning and do no check.")
+		"Require a readable Malysis (SafeDep Threat Intel) bundle. Fail if sync is disabled or a required refresh fails.")
 	return cmd
 }
 
@@ -152,11 +152,10 @@ func reportBundle(state malysisbundle.State, fetchErr error, required bool) erro
 }
 
 func bundleOutcome(state malysisbundle.State, fetchErr error, required bool) (string, error) {
-	// The Action script of v0.38.0 runs this check in each job with cloud on,
-	// so disabled bundle sync must not fail the command. action/policy.sh
-	// matches the text.
 	if errors.Is(fetchErr, cloudsync.ErrBundleSyncDisabled) {
-		return "SafeDep Threat Intel bundle sync is disabled, so PMG did not check the bundle. To use the bundle, set cloud.enabled and cloud.malysis_bundle to true.", nil
+		return "", usefulerror.NewUsefulError().WithCode(errcodes.Lifecycle).Wrap(fetchErr).
+			WithHumanError("SafeDep Threat Intel bundle sync is disabled").
+			WithHelp("Enable cloud.enabled and cloud.malysis_bundle in the PMG config.")
 	}
 	if errors.Is(fetchErr, malysisbundle.ErrNotEntitled) {
 		if required {
