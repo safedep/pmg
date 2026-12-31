@@ -69,7 +69,7 @@ PMG maintains a known list of credential and sensitive files at
   The separate HOME and CWD anchored directory forms still protect their subtrees.
   Bubblewrap masks existing matches under CWD to depth 3, with at most 200000 scanned entries.
   Deeper and later-created matches can remain uncovered.
-  MXC protects existing matches at any depth in the granted directories.
+  MXC protects existing matches at any depth in the granted directories, except in the Windows and Program Files directories.
   Later-created matches remain uncovered.
 
 To opt out, list the literal path in `allow_read` or `allow_write` in your policy, or pass
