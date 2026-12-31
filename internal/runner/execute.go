@@ -328,6 +328,9 @@ func executionMode(opts ExecuteOptions) ExecutionMode {
 	if opts.Mode != ExecutionModeAuto {
 		return opts.Mode
 	}
+	if opts.Sandbox != nil && opts.Sandbox.NoPTY {
+		return ExecutionModeDirect
+	}
 
 	isInteractive := pty.IsInteractiveTerminal
 	if opts.IsInteractive != nil {

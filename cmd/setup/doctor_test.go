@@ -357,7 +357,7 @@ func TestEvaluateSandboxCheckWithoutASandbox(t *testing.T) {
 
 	got = evaluateSandboxCheck(nil, false, true)
 	assert.Equal(t, doctor.StatusFail, got.Status)
-	assert.Equal(t, "Set sandbox.enabled: false in config", got.Fix)
+	assert.Contains(t, got.Fix, "Set sandbox.enabled: false in config")
 }
 
 func TestEvaluateSandboxCheckDisabledIsOff(t *testing.T) {

@@ -8,7 +8,7 @@ The suite runs three ways: on manual dispatch, on a nightly schedule, and as an 
 pull requests that change code. The pull-request check does not block a merge. Keep it out of the
 required checks, so a stale fixture or a backend outage never blocks an unrelated pull request.
 The main job runs every category on Linux, macOS and Windows. The sandbox scripts run there under
-Landlock on Linux and under Seatbelt on macOS. PMG has no sandbox on Windows, so the harness skips
+Landlock on Linux and under Seatbelt on macOS. PMG has no sandbox on Windows without MXC, so the harness skips
 the `sandbox` category there. A second job runs the `sandbox` category under Bubblewrap on Linux,
 with `PMG_SANDBOX_DRIVER` forwarded to the scripts. A third job runs the `truststore` category on
 Linux and Windows. Run it by hand on macOS, as the truststore section below shows.

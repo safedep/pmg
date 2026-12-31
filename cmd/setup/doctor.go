@@ -232,6 +232,13 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local b
 					return evaluateSandboxCheck(nil, false, cfg.Config.Sandbox.Enabled)
 				}
 				sb, err := platform.NewSandbox()
+				if err != nil && cfg.Config.Sandbox.Enabled && cfg.Config.Sandbox.MXC {
+					result := doctor.CheckResult{Status: doctor.StatusFail, Message: err.Error(), Fix: "Read docs/windows-support.md"}
+					if useful, ok := usefulerror.AsUsefulError(err); ok {
+						result.Message, result.Fix = useful.HumanError(), useful.Help()
+					}
+					return result
+				}
 				return evaluateSandboxCheck(sb, err == nil, cfg.Config.Sandbox.Enabled)
 			},
 		},
@@ -657,10 +664,14 @@ var checkFixes = map[string]string{
 func evaluateSandboxCheck(sb sandbox.Sandbox, supported bool, enabled bool) doctor.CheckResult {
 	if !supported {
 		if enabled {
+			fix := "Set sandbox.enabled: false in config"
+			if pmgplatform.Supports(pmgplatform.OptInSandbox) {
+				fix += ", or set up MXC with docs/windows-support.md"
+			}
 			return doctor.CheckResult{
 				Status:  doctor.StatusFail,
 				Message: fmt.Sprintf("Sandbox is enabled, but PMG has no sandbox on %s", pmgplatform.OSName()),
-				Fix:     "Set sandbox.enabled: false in config",
+				Fix:     fix,
 			}
 		}
 		return doctor.CheckResult{

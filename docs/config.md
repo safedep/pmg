@@ -303,6 +303,7 @@ A decode failure can trigger the whole-file fallback described above.
 | `verbosity`                   | `PMG_VERBOSITY`                   |
 | `skip_event_logging`          | `PMG_SKIP_EVENT_LOGGING`          |
 | `sandbox.enabled`             | `PMG_SANDBOX_ENABLED`             |
+| `sandbox.mxc`                 | `PMG_SANDBOX_MXC`                 |
 | `dependency_cooldown.enabled` | `PMG_DEPENDENCY_COOLDOWN_ENABLED` |
 | `cloud.enabled`               | `PMG_CLOUD_ENABLED`               |
 | `cloud.malysis_bundle`        | `PMG_CLOUD_MALYSIS_BUNDLE`        |

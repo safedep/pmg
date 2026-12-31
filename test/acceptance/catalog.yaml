@@ -615,6 +615,12 @@
   tier: P1
   guarantee: "With PMG_STATE_DIR set, pmg writes its event log, the proxy log and the proxy state file under that directory, not under the config or cache directory."
   labels: [config, offline]
+- id: config/sandbox/mxc-needs-opt-in
+  title: "MXC on Windows needs its own setting and fails closed"
+  category: config
+  tier: P1
+  guarantee: "On Windows, sandbox.enabled alone refuses the command and names sandbox.mxc. With sandbox.mxc set and no wxc-exec.exe, PMG refuses the command."
+  labels: [config, sandbox, block]
 
 # version
 - id: version/reports-build-metadata

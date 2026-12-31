@@ -28,7 +28,7 @@ such as `.claude`, `.cursor`, `.devcontainer`, `.idea` and `.husky`.
 
 - **Default deny**: Filesystem access is blocked unless the policy or a driver-specific implicit grant allows it. A resolved policy needs at least one package manager and one access rule. PMG refuses an empty policy.
 - **Deny rules override allow rules**: When a path appears in both allow and deny lists, the deny rule wins. Deny rules are placed after allow rules in the generated sandbox profile to ensure this.
-- **Exec control differs per driver**: `allow_exec` adds grants. It is not an exclusive allow-list on every driver. Seatbelt allows every binary and blocks only the `deny_exec` paths. Bubblewrap ignores `allow_exec` and masks the `deny_exec` binaries that exist. Landlock allows execute through the filesystem grants, the system binary directories and `allow_exec`. A narrow Landlock policy can still block other binaries. A `deny_exec` entry does not block a copy of the binary or a run through an allowed loader.
+- **Exec control differs per driver**: `allow_exec` adds grants. It is not an exclusive allow-list on every driver. Seatbelt allows every binary and blocks only the `deny_exec` paths. Bubblewrap ignores `allow_exec` and masks the `deny_exec` binaries that exist. Landlock allows execute through the filesystem grants, the system binary directories and `allow_exec`. A narrow Landlock policy can still block other binaries. MXC allows every binary that it can read and makes the `deny_exec` paths unreadable. A `deny_exec` entry does not block a copy of the binary or a run through an allowed loader.
 - **Credential and sensitive file protection**: The sandbox blocks read and write access to known list of credential files by default.
 - **Git hooks are always blocked**: Read and write access to `.git/hooks/` in both `$CWD` and `$HOME` is always denied to prevent arbitrary code execution via repository hooks. A repository that sets `core.hooksPath` to a directory inside the working tree (for example, husky sets `.husky/_`) is not covered. That directory is writable under the default profiles. Git does not read `.git/hooks` there. The `.git/config` deny stops a package from setting `core.hooksPath` itself.
 - **Git config is blocked by default**: Read and write access to `.git/config` is denied unless `allow_git_config: true` is set in the policy. This prevents credential helper manipulation. To let git read the file, add an exact `${CWD}/.git/config` entry to `allow_read`. The `git` preset adds this entry and also allows writes under `.git`. The `exec` profile already has this entry.
@@ -69,6 +69,8 @@ PMG maintains a known list of credential and sensitive files at
   The separate HOME and CWD anchored directory forms still protect their subtrees.
   Bubblewrap masks existing matches under CWD to depth 3, with at most 200000 scanned entries.
   Deeper and later-created matches can remain uncovered.
+  MXC protects existing matches at any depth in the granted directories.
+  Later-created matches remain uncovered.
 
 To opt out, list the literal path in `allow_read` or `allow_write` in your policy, or pass
 `--sandbox-allow read=...` / `write=...` at runtime. Listing a CWD-absolute or HOME-absolute path
@@ -83,6 +85,7 @@ For an existing file covered by the mandatory `.env.*` glob, the driver determin
 | --- | --- | --- |
 | Seatbelt (macOS) and Landlock (Linux) | Allows reading that file. | Allows writing that file. Reads still need their own grant. |
 | Bubblewrap (Linux) | Mounts that file read-only. | Keeps the file write-protected. |
+| MXC (Windows) | Allows reading that file. | Keeps the file unreadable and write-protected, unless you also allow the read. |
 
 On Seatbelt and Landlock, separate profile denies still apply. The sandbox prevents renaming the file or its writable parent directories.
 Create any missing parent directories before starting a run with a nested override.
@@ -186,6 +189,7 @@ to lift that restriction for pmg.
 - Linux kernel 5.13+ with Landlock enabled (default, no external dependencies)
 - Bubblewrap on Linux (fallback for kernels < 5.13, or when `PMG_SANDBOX_DRIVER=bubblewrap` is set)
 - Seatbelt on macOS
+- Microsoft MXC on Windows 11. It needs `sandbox.mxc: true`, because official MXC builds send telemetry that you cannot turn off. See [Sandbox with MXC](windows-support.md#sandbox-with-mxc)
 - Linux amd64 or arm64 with user namespaces available for a non-root caller. Landlock always needs
   them. Bubblewrap needs them unless `bwrap` is installed setuid root.
   A user namespace clone failure stops the run and does not trigger driver fallback.
@@ -587,7 +591,7 @@ Next time you run `pmg pnpm install`, the custom policy template will be used in
 | -------- | --------- | ----------------------------------- |
 | MacOS    | Yes       | Seatbelt sandbox-exec               |
 | Linux    | amd64, arm64 | Landlock (default, kernel 5.13+) or Bubblewrap (fallback) |
-| Windows  | No        | Not yet supported                   |
+| Windows  | Windows 11, opt-in | Microsoft MXC, see [Windows support](windows-support.md#sandbox-with-mxc) |
 
 ### Platform-Specific Limitations
 

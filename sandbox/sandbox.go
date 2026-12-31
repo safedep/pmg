@@ -67,6 +67,7 @@ const (
 	DriverSeatbelt   DriverName = "seatbelt"
 	DriverBubblewrap DriverName = "bubblewrap"
 	DriverLandlock   DriverName = "landlock"
+	DriverMXC        DriverName = "mxc"
 
 	// DriverProxy marks a violation the PMG proxy recorded, a connection the
 	// network policy denied.

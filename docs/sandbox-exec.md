@@ -300,8 +300,8 @@ directory or at another repository grants nothing. The `.git` file and the `gitd
 
 ## Limits
 
-- Windows is not supported. The sandbox drivers are macOS Seatbelt and Linux Landlock or
-  Bubblewrap. On Linux, only amd64 and arm64 are supported.
+- The sandbox drivers are macOS Seatbelt, Linux Landlock or Bubblewrap, and Microsoft MXC on
+  Windows. MXC is a separate opt-in with [limits of its own](windows-support.md#limits-of-mxc). On Linux, only amd64 and arm64 are supported.
 - On Linux, Landlock and Bubblewrap both use raw execution, so a script without a `#!` line fails with "exec format error". Add a `#!`
   line, or run it with its interpreter, as in `pmg sandbox exec -- sh ./script`.
 - Bubblewrap cannot confine outbound connections to the proxy, so it refuses the `exec`

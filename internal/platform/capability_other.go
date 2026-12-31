@@ -16,6 +16,8 @@ func supports(c Capability) bool {
 		return true
 	case EnforcingProxy:
 		return false
+	case OptInSandbox:
+		return false
 	}
 	return false
 }

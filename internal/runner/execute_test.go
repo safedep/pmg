@@ -70,6 +70,12 @@ func TestExecutionModeAuto(t *testing.T) {
 		Mode:          ExecutionModeAuto,
 		IsInteractive: func() bool { return false },
 	}))
+
+	assert.Equal(t, ExecutionModeDirect, executionMode(ExecuteOptions{
+		Mode:          ExecutionModeAuto,
+		IsInteractive: func() bool { return true },
+		Sandbox:       &executor.Resolution{NoPTY: true},
+	}))
 }
 
 func TestExecuteWithOptionsRunsDirectHookBeforeSandbox(t *testing.T) {

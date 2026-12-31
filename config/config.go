@@ -337,6 +337,11 @@ type SandboxConfig struct {
 	// - When false: sandbox only applies to install commands, others run unrestricted (default)
 	EnforceAlways bool `mapstructure:"enforce_always"`
 
+	// MXC selects the Microsoft MXC driver on Windows. It is separate from
+	// Enabled, because official MXC builds send telemetry to Microsoft that a
+	// user cannot turn off. Other systems ignore it.
+	MXC bool `mapstructure:"mxc"`
+
 	// NetworkMode is the posture of the PMG proxy for the network rules of
 	// the sandbox profile: audit records what the rules would deny and
 	// denies nothing, enforce denies it. The mode lives here and not in the
@@ -823,6 +828,7 @@ func DefaultConfig() RuntimeConfig {
 			Sandbox: SandboxConfig{
 				Enabled:       false,
 				EnforceAlways: false,
+				MXC:           false,
 				NetworkMode:   SandboxNetworkModeAudit,
 			},
 			DependencyCooldown: DependencyCooldownConfig{
