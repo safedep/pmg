@@ -117,9 +117,9 @@ To turn it on:
 
 4. Run `pmg setup doctor` in a project directory. The Sandbox check shows `Sandbox enabled (mxc)`.
 
-A package could replace a `wxc-exec.exe` that it can write to, and then run without the sandbox. PMG does not start `wxc-exec.exe` from the working directory, the temporary directory, the npm and pip caches or a writable directory of the profile. This includes a path that goes through a link in one of them, and a network share. If you run PMG in your home directory, MXC must be outside of it.
+A package could replace a `wxc-exec.exe` that it can write to, and then run without the sandbox. PMG does not start `wxc-exec.exe` from the working directory, the temporary directory, the npm and pip caches or a writable directory of the profile. This includes a path that goes through a link in one of them, and a network share. `pmg setup doctor` uses no profile, so PMG checks the writable directories of the profile only when it runs a command. If you run PMG in your home directory, MXC must be outside of it.
 
-PMG never runs the command without the sandbox after you turn on MXC. A missing `wxc-exec.exe`, an unsupported Windows build or a rule that MXC cannot enforce stops the command with an error.
+When the sandbox applies to a command, PMG never runs that command without it. As on other systems, commands that are known to download nothing run without the sandbox, unless you set `sandbox.enforce_always: true`. A missing `wxc-exec.exe`, an unsupported Windows build or a rule that MXC cannot enforce stops the command with an error.
 
 ### What a command can access
 

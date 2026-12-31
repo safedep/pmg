@@ -520,16 +520,20 @@ func TestBatchCommandLineRefusesWhatItCannotQuote(t *testing.T) {
 }
 
 // The tests below run commands in a real MXC sandbox. They skip where MXC is
-// not installed or cannot enforce the rules.
+// not installed or Windows is too old for it. A broken MXC fails them.
 
 func runInMXC(t *testing.T, policy *sandbox.SandboxPolicy, rt *sandbox.ExecutionContext, script string) (string, error) {
 	t.Helper()
-	sb, err := newMXCSandbox()
-	if err == nil {
-		err = sb.Check()
+	if os.Getenv(mxcBinDirEnv) == "" {
+		t.Skipf("%s is not set", mxcBinDirEnv)
 	}
-	if err != nil {
-		t.Skipf("MXC is not available: %v", err)
+	sb, err := newMXCSandbox()
+	require.NoError(t, err)
+	if err := sb.Check(); err != nil {
+		if strings.Contains(err.Error(), "isolation tier") {
+			t.Skipf("MXC is not available: %v", err)
+		}
+		require.NoError(t, err)
 	}
 
 	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"))
