@@ -86,6 +86,7 @@ type mxcUI struct {
 
 type mxcSandbox struct {
 	binary string
+	probe  func(binary string) error
 	tmpDir string
 	pins   []windows.Handle
 }
@@ -94,13 +95,28 @@ func newMXCSandbox() (*mxcSandbox, error) {
 	binary, err := findMXC()
 	if err != nil {
 		return nil, mxcUnavailable("MXC is turned on, but PMG cannot find "+mxcExecutable,
-			"Install MXC. Then set "+mxcBinDirEnv+" to its bin directory, or add the directory of "+mxcExecutable+" to PATH.", err)
+			"Install MXC outside of your projects. Then set "+mxcBinDirEnv+" to its bin directory.", err)
 	}
-	if err := probeMXC(binary); err != nil {
-		return nil, mxcUnavailable("MXC cannot enforce the sandbox on this machine",
+	return &mxcSandbox{binary: binary, probe: probeMXC}, nil
+}
+
+// Check reports whether MXC can enforce a policy on this machine. Execute
+// repeats the check with the writable directories of its policy.
+func (m *mxcSandbox) Check() error { return m.check(nil) }
+
+// check starts wxc-exec for the first time, so it checks the location first.
+func (m *mxcSandbox) check(writable []string) error {
+	binary, err := resolveMXC(m.binary, writable)
+	if err != nil {
+		return mxcUnavailable(fmt.Sprintf("PMG does not start %s, because %v", m.binary, err),
+			"Move MXC to a directory outside of your projects, the temporary directory and the package caches. Then set "+mxcBinDirEnv+" to its bin directory.", err)
+	}
+	if err := m.probe(binary); err != nil {
+		return mxcUnavailable("MXC cannot enforce the sandbox on this machine",
 			"Install the latest Windows 11 updates. MXC needs build 26100.9278, 26200.9278, 26300.9550, 28000.2804 or later.", err)
 	}
-	return &mxcSandbox{binary: binary}, nil
+	m.binary = binary
+	return nil
 }
 
 func mxcUnavailable(message, help string, err error) error {
@@ -112,34 +128,54 @@ func mxcUnavailable(message, help string, err error) error {
 		Wrap(fmt.Errorf("%s: %w", message, err))
 }
 
-// findMXC never searches the working directory, because a package can write
-// there.
+// findMXC does not search PATH, because PATH can hold a directory that a
+// package can write to, such as node_modules\.bin.
 func findMXC() (string, error) {
-	if dir := os.Getenv(mxcBinDirEnv); dir != "" {
-		if !filepath.IsAbs(dir) {
-			return "", fmt.Errorf("%s is not an absolute path: %s", mxcBinDirEnv, dir)
-		}
-		path := filepath.Join(dir, mxcArch(), mxcExecutable)
-		if !isRegularFile(path) {
-			return "", fmt.Errorf("%s does not exist", path)
-		}
-		return path, nil
+	dir := os.Getenv(mxcBinDirEnv)
+	if dir == "" {
+		return "", fmt.Errorf("%s is not set", mxcBinDirEnv)
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s is not an absolute path: %s", mxcBinDirEnv, dir)
+	}
+	path := filepath.Join(dir, mxcArch(), mxcExecutable)
+	if !isRegularFile(path) {
+		return "", fmt.Errorf("%s does not exist", path)
+	}
+	return path, nil
+}
+
+// resolveMXC returns the path of wxc-exec without links. It fails when a
+// command can write to the program, or to a link that leads to it. A package
+// could then replace the program that starts the sandbox.
+func resolveMXC(path string, writable []string) (string, error) {
+	final, err := finalPath(path)
+	if err != nil {
+		return "", fmt.Errorf("PMG cannot resolve its path: %w", err)
+	}
+	if strings.HasPrefix(final, `\\`) {
+		return "", errors.New("it is on a network share")
 	}
 
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("PMG cannot resolve the working directory: %w", err)
 	}
+	roots := append([]string{cwd, os.TempDir()}, writable...)
+	for _, cache := range mxcDefaultDirs {
+		if base := os.Getenv(cache.base); filepath.IsAbs(base) {
+			roots = append(roots, filepath.Join(base, cache.dir))
+		}
+	}
+
 	paths := pathResolver{}
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) || paths.crossesAny(dir, []string{paths.resolve(cwd)}) {
-			continue
-		}
-		if path := filepath.Join(dir, mxcExecutable); isRegularFile(path) {
-			return path, nil
+	for _, root := range roots {
+		root = paths.resolve(root)
+		if pathWithin(final, root) || paths.crossesAny(path, []string{root}) {
+			return "", fmt.Errorf("a command can write to %s", root)
 		}
 	}
-	return "", fmt.Errorf("%s is not on PATH", mxcExecutable)
+	return final, nil
 }
 
 // mxcArch names the MXC directory for the machine and not for pmg, because
@@ -165,7 +201,9 @@ func probeMXC(binary string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), mxcProbeTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, binary, "--probe").Output()
+	cmd := exec.CommandContext(ctx, binary, "--probe")
+	cmd.Dir = filepath.Dir(binary)
+	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("%s --probe failed: %w", binary, err)
 	}
@@ -225,6 +263,9 @@ func (m *mxcSandbox) wrap(cmd *exec.Cmd, policy *sandbox.SandboxPolicy, rt *sand
 	if err != nil {
 		return err
 	}
+	if err := m.check(rules.allowWrite); err != nil {
+		return err
+	}
 	env = rules.host.env
 	filesystem, pinned := rules.filesystem()
 	if err := m.pin(pinned); err != nil {
@@ -259,6 +300,9 @@ func (m *mxcSandbox) wrap(cmd *exec.Cmd, policy *sandbox.SandboxPolicy, rt *sand
 	log.Debugf("MXC sandbox: %d writable, %d read-only and %d denied paths",
 		len(filesystem.ReadWrite), len(filesystem.ReadOnly), len(filesystem.Denied))
 
+	// The request names the working directory of the command. Windows searches
+	// the directory of wxc-exec itself for programs and libraries.
+	cmd.Dir = filepath.Dir(m.binary)
 	cmd.Path = m.binary
 	cmd.Args = []string{m.binary, "--config-env"}
 	cmd.Env = append(env, mxcConfigEnv+"="+encoded)
@@ -287,7 +331,8 @@ func (m *mxcSandbox) pin(dirs []string) error {
 
 func (m *mxcSandbox) Name() sandbox.DriverName { return sandbox.DriverMXC }
 
-// IsAvailable is always true, because newMXCSandbox fails without a usable MXC.
+// IsAvailable is always true, because newMXCSandbox fails without wxc-exec and
+// Execute fails when wxc-exec cannot enforce the policy.
 func (m *mxcSandbox) IsAvailable() bool { return true }
 
 func (m *mxcSandbox) Close() error {
@@ -317,7 +362,13 @@ func mxcNetworkRules(policy *sandbox.SandboxPolicy, rt *sandbox.ExecutionContext
 	}
 	switch {
 	case utils.SafelyGetValue(policy.NetworkViaProxyOnly):
-		// MXC requires both ingress settings to reach a proxy on the host.
+		// MXC requires both ingress settings to reach a proxy on the host. It
+		// limits outbound connections to the port of the proxy. It does not
+		// limit inbound connections from the private network.
+		if !utils.SafelyGetValue(policy.AllowNetworkBind) {
+			return mxcNetwork{}, nil, mxcPolicyError("with network_via_proxy_only, other machines on a private network can connect to a port that the command opens",
+				"Set allow_network_bind: true in the profile to accept this.")
+		}
 		network.Ingress = mxcIngress{Default: "allow", HostLoopback: "allow"}
 		return network, &mxcRuntimeConfig{NetworkProxy: "http://" + rt.ProxyAddr}, nil
 	case len(policy.Network.AllowOutbound) > 0:

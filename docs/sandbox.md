@@ -87,7 +87,7 @@ For an existing file covered by the mandatory `.env.*` glob, the driver determin
 | Bubblewrap (Linux) | Mounts that file read-only. | Keeps the file write-protected. |
 | MXC (Windows) | Allows reading that file. | Keeps the file unreadable and write-protected, unless you also allow the read. |
 
-On Seatbelt and Landlock, separate profile denies still apply. The sandbox prevents renaming the file or its writable parent directories.
+On Seatbelt, Landlock and MXC, separate profile denies still apply. The sandbox prevents renaming the file or its writable parent directories.
 Create any missing parent directories before starting a run with a nested override.
 On Landlock, use the real path to an existing regular file. The file must have no other hard links.
 

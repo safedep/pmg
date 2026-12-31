@@ -270,9 +270,7 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 		BeforeDirectRun: func() error {
 			log.Debugf("Executing proxy for non interactive TTY")
 
-			interaction.GetConfirmationOnMalware = func(_ []*analyzer.PackageVersionAnalysisResult) (bool, error) {
-				return false, nil
-			}
+			interaction.GetConfirmationOnMalware = RejectSuspicious
 
 			go interceptors.HandleConfirmationRequests(confirmationChan, interaction, nil)
 			return nil
@@ -355,6 +353,11 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 	// Run should always end with handleExecutionResultError to ensure the process exits with the correct exit code
 	// from the execution result.
 	return handleExecutionResultError(executionError)
+}
+
+// RejectSuspicious answers a confirmation request of a run that has no prompt.
+func RejectSuspicious([]*analyzer.PackageVersionAnalysisResult) (bool, error) {
+	return false, nil
 }
 
 func buildProxyFlowInterceptors(

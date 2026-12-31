@@ -231,7 +231,7 @@ func runCoreChecks(cfg *config.RuntimeConfig, bundle *malysisBundleInfo, local b
 				if !platform.Supported() {
 					return evaluateSandboxCheck(nil, false, cfg.Config.Sandbox.Enabled)
 				}
-				sb, err := platform.NewSandbox()
+				sb, err := platform.CheckedSandbox()
 				if err != nil && cfg.Config.Sandbox.Enabled && cfg.Config.Sandbox.MXC {
 					result := doctor.CheckResult{Status: doctor.StatusFail, Message: err.Error(), Fix: "Read docs/windows-support.md"}
 					if useful, ok := usefulerror.AsUsefulError(err); ok {

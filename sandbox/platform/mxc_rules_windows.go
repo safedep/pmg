@@ -46,6 +46,15 @@ var mxcDefaultDirs = map[string]mxcDefaultDir{
 	"${XDG_CONFIG_HOME}/pip/**": {base: "APPDATA", dir: "pip"},
 }
 
+// mxcPythonDirs hold only Python installs, so a grant there shows no other
+// project.
+var mxcPythonDirs = []struct{ base, dir string }{
+	{"LOCALAPPDATA", `Programs\Python`},
+	{"LOCALAPPDATA", "Python"},
+	{"APPDATA", `uv\python`},
+	{"USERPROFILE", `.pyenv\pyenv-win\versions`},
+}
+
 // mxcCAEnvVars name the CA bundle that PMG writes for the run.
 var mxcCAEnvVars = []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "PIP_CERT"}
 
@@ -97,28 +106,30 @@ func newMXCRules(policy *sandbox.SandboxPolicy, host mxcHost) (*mxcRules, error)
 		return nil, err
 	}
 
-	r := &mxcRules{host: host, paths: pathResolver{}, allowRead: []string{host.tmpDir}, allowWrite: []string{host.tmpDir}}
+	r := &mxcRules{host: host, paths: pathResolver{}}
 	fsPolicy := policy.Filesystem
-	if err := r.addDefaultDirs(&r.allowWrite, fsPolicy.AllowWrite, true); err != nil {
+	writeDirs, err := r.defaultDirs(fsPolicy.AllowWrite, true)
+	if err != nil {
 		return nil, err
 	}
-	if err := r.addDefaultDirs(&r.allowRead, fsPolicy.AllowRead, false); err != nil {
+	readPaths, err := r.defaultDirs(fsPolicy.AllowRead, false)
+	if err != nil {
 		return nil, err
 	}
-	if err := r.allow(&r.allowWrite, fsPolicy.AllowWrite); err != nil {
+	for _, name := range mxcCAEnvVars {
+		if path := envValue(host.env, name); filepath.IsAbs(path) && isRegularFile(path) {
+			readPaths = append(readPaths, path)
+		}
+	}
+	if err := r.allow(&r.allowWrite, fsPolicy.AllowWrite, append(writeDirs, host.tmpDir)); err != nil {
 		return nil, err
 	}
-	if err := r.allow(&r.allowRead, fsPolicy.AllowRead); err != nil {
+	if err := r.allow(&r.allowRead, fsPolicy.AllowRead, append(readPaths, host.tmpDir)); err != nil {
 		return nil, err
 	}
 
 	if err := r.allowExecutables(policy.Process.AllowExec); err != nil {
 		return nil, err
-	}
-	for _, name := range mxcCAEnvVars {
-		if path := envValue(host.env, name); filepath.IsAbs(path) && isRegularFile(path) {
-			r.allowRead = append(r.allowRead, r.paths.resolve(path))
-		}
 	}
 	if r.readRoot {
 		if err := r.allowToolchain(r.paths.resolve(home)); err != nil {
@@ -128,13 +139,15 @@ func newMXCRules(policy *sandbox.SandboxPolicy, host mxcHost) (*mxcRules, error)
 
 	// MXC has no exec rule. A program that is not readable cannot start.
 	denyRead := slices.Concat(fsPolicy.DenyRead, policy.Process.DenyExec)
-	if err := r.deny(&r.denyRead, denyRead, mandatory.DenyRead); err != nil {
+	authoredRead, err := r.deny(&r.denyRead, denyRead, mandatory.DenyRead)
+	if err != nil {
 		return nil, err
 	}
-	if err := r.deny(&r.denyWrite, fsPolicy.DenyWrite, mandatory.DenyWrite); err != nil {
+	authoredWrite, err := r.deny(&r.denyWrite, fsPolicy.DenyWrite, mandatory.DenyWrite)
+	if err != nil {
 		return nil, err
 	}
-	if err := r.denyCredentialFiles(mandatory); err != nil {
+	if err := r.denyCredentialFiles(mandatory, authoredRead, authoredWrite); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -154,9 +167,9 @@ func mxcPatternError(rule string) error {
 		"MXC takes paths. Replace the rule with a path, or with a directory that ends in /**.")
 }
 
-// allow adds the path of each rule. A Unix path such as /usr/** names nothing
-// on Windows, so it grants nothing.
-func (r *mxcRules) allow(list *[]string, rules []string) error {
+// allow adds paths and the path of each rule. A Unix path such as /usr/**
+// names nothing on Windows, so it grants nothing.
+func (r *mxcRules) allow(list *[]string, rules, paths []string) error {
 	var patterns []string
 	for _, rule := range rules {
 		path, pattern, err := r.expand(rule)
@@ -173,14 +186,11 @@ func (r *mxcRules) allow(list *[]string, rules []string) error {
 		case pattern:
 			patterns = append(patterns, path)
 		default:
-			target := r.paths.resolve(path)
-			// A package can replace a path that it can write with a link. The
-			// link must not add a grant to the next run.
-			if r.paths.crossesAny(path, r.allowWrite) && !withinAny(target, r.allowWrite) {
-				return mxcPolicyError(fmt.Sprintf("the rule %s goes through a link to %s", rule, target), "Name the target of the link in the rule.")
-			}
-			*list = append(*list, target)
+			paths = append(paths, path)
 		}
+	}
+	if err := r.grant(list, paths); err != nil {
+		return err
 	}
 
 	for _, path := range patterns {
@@ -191,19 +201,54 @@ func (r *mxcRules) allow(list *[]string, rules []string) error {
 	return nil
 }
 
+// grant adds the target of each path. A package can replace a path that it
+// can write with a link, and the link must not add a grant to the next run.
+// The check needs all writable directories, so it does not depend on the
+// order of the rules.
+func (r *mxcRules) grant(list *[]string, paths []string) error {
+	granted := slices.Clone(r.allowWrite)
+	for _, path := range paths {
+		*list = append(*list, r.paths.resolve(path))
+	}
+
+	var linked []string
+	for _, path := range paths {
+		if r.paths.crossesAny(path, r.allowWrite) {
+			linked = append(linked, path)
+			continue
+		}
+		granted = append(granted, r.paths.resolve(path))
+	}
+	for _, path := range linked {
+		if target := r.paths.resolve(path); !withinAny(target, granted) {
+			return mxcPolicyError(fmt.Sprintf("the path %s goes through a link to %s, and a command can change the link", path, target),
+				"Check the link. Then name its target in the rule.")
+		}
+	}
+	return nil
+}
+
 // deny adds the path of each rule. It refuses a pattern that can match a path
 // the command can reach. denyCredentialFiles handles the mandatory patterns.
-func (r *mxcRules) deny(list *[]string, rules, mandatory []string) error {
+// authored holds the ones that the profile also names.
+func (r *mxcRules) deny(list *[]string, rules, mandatory []string) (authored []string, err error) {
 	granted := slices.Concat(r.allowRead, r.allowWrite)
-	for _, rule := range slices.Concat(rules, mandatory) {
+	for i, rule := range slices.Concat(rules, mandatory) {
 		path, pattern, err := r.expand(rule)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if path == `\` {
-			return mxcPolicyError("the policy denies every path", "Name the directories that the policy protects.")
+			return nil, mxcPolicyError("the policy denies every path", "Name the directories that the policy protects.")
 		}
 		if pattern && slices.Contains(mandatory, path) {
+			if i < len(rules) {
+				if filepath.IsAbs(path) {
+					base := patternBase(path)
+					path = filepath.Join(r.paths.resolve(base), path[len(base):])
+				}
+				authored = append(authored, path)
+			}
 			continue
 		}
 		if strings.HasPrefix(path, `\`) && filepath.VolumeName(path) == "" {
@@ -217,14 +262,14 @@ func (r *mxcRules) deny(list *[]string, rules, mandatory []string) error {
 			continue
 		}
 		if !filepath.IsAbs(path) {
-			return mxcPatternError(rule)
+			return nil, mxcPatternError(rule)
 		}
 		base := r.paths.resolve(patternBase(path))
 		if withinAny(base, granted) || slices.ContainsFunc(granted, func(root string) bool { return pathWithin(root, base) }) {
-			return mxcPatternError(path)
+			return nil, mxcPatternError(path)
 		}
 	}
-	return nil
+	return authored, nil
 }
 
 // expand returns the path of a rule without a trailing /**. pattern is true
@@ -261,10 +306,11 @@ func (r *mxcRules) allowExecutables(rules []string) error {
 			files = append(files, path)
 		}
 	}
-	return r.allow(&r.allowRead, files)
+	return r.allow(&r.allowRead, files, nil)
 }
 
-func (r *mxcRules) addDefaultDirs(list *[]string, rules []string, create bool) error {
+func (r *mxcRules) defaultDirs(rules []string, create bool) ([]string, error) {
+	var dirs []string
 	for _, rule := range rules {
 		target, ok := mxcDefaultDirs[rule]
 		if !ok {
@@ -279,15 +325,15 @@ func (r *mxcRules) addDefaultDirs(list *[]string, rules []string, create bool) e
 		// its cache directory there.
 		if create {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return fmt.Errorf("failed to create the cache directory %s: %w", dir, err)
+				return nil, fmt.Errorf("failed to create the cache directory %s: %w", dir, err)
 			}
 		}
-		*list = append(*list, r.paths.resolve(dir))
+		dirs = append(dirs, dir)
 		if create && target.toolEnv != "" && envValue(r.host.env, target.toolEnv) == "" {
 			r.host.env = append(r.host.env, target.toolEnv+"="+dir)
 		}
 	}
-	return nil
+	return dirs, nil
 }
 
 // allowToolchain grants reads of Windows, Program Files, the PATH directories
@@ -303,32 +349,52 @@ func (r *mxcRules) allowToolchain(home string) error {
 	r.allowRead = append(r.allowRead, r.systemDirs...)
 
 	dirs := filepath.SplitList(envValue(r.host.env, "PATH"))
-	if python := venvPythonDir(r.host.program); python != "" {
-		dirs = append(dirs, python)
+	python := venvPythonDir(r.host.program)
+	if python != "" {
+		dirs = append(dirs, r.pythonInstallDirs(python)...)
 	}
 	for _, dir := range dirs {
 		// A package can replace a directory that it can write with a link. The
 		// link must not add a grant to the next run.
-		if !filepath.IsAbs(dir) || !pathExists(dir) || r.paths.crossesAny(dir, r.allowWrite) {
+		if !filepath.IsAbs(dir) || !pathExists(dir) || withinAny(dir, r.allowWrite) || r.paths.crossesAny(dir, r.allowWrite) {
 			continue
 		}
-		for _, path := range []string{filepath.Clean(dir), r.paths.resolve(dir)} {
-			if withinAny(path, r.allowRead) {
-				continue
-			}
-			if pathWithin(home, path) || pathWithin(r.paths.resolve(r.host.cwd), path) {
-				log.Warnf("MXC sandbox: the PATH directory %s holds the home or project directory, so it stays unreadable", path)
-				continue
-			}
-			r.allowRead = append(r.allowRead, path)
+		target := r.paths.resolve(dir)
+		if pathWithin(home, target) || pathWithin(r.paths.resolve(r.host.cwd), target) {
+			log.Warnf("MXC sandbox: the PATH directory %s holds the home or project directory, so it stays unreadable", dir)
+			continue
 		}
+		for _, path := range []string{filepath.Clean(dir), target} {
+			if !withinAny(path, r.allowRead) {
+				r.allowRead = append(r.allowRead, path)
+			}
+		}
+	}
+
+	if python != "" && r.access(r.paths.resolve(python)) == mxcNone {
+		return mxcPolicyError(fmt.Sprintf("the pyvenv.cfg of the virtual environment names the Python in %s, and a package can change that file", python),
+			"Check that this directory is your Python. Then add --sandbox-allow read="+python)
 	}
 	return nil
 }
 
+// pythonInstallDirs returns the directories of mxcPythonDirs that hold python.
+// uv names a Python through a link, and MXC lists a link only when the
+// directory above it is readable.
+func (r *mxcRules) pythonInstallDirs(python string) []string {
+	var dirs []string
+	for _, known := range mxcPythonDirs {
+		base := envValue(r.host.env, known.base)
+		if dir := filepath.Join(base, known.dir); filepath.IsAbs(base) && pathWithin(r.paths.resolve(python), r.paths.resolve(dir)) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 // venvPythonDir returns the Python directory that pyvenv.cfg names for a
-// program in a virtual environment. A package can write that file, so only a
-// directory that holds python.exe counts.
+// program in a virtual environment. A package can write that file, so the
+// caller must not trust the directory.
 func venvPythonDir(program string) string {
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(program)), "pyvenv.cfg"))
 	if err != nil {
@@ -336,7 +402,7 @@ func venvPythonDir(program string) string {
 	}
 	for line := range strings.Lines(string(data)) {
 		key, value, _ := strings.Cut(line, "=")
-		if dir := strings.TrimSpace(value); strings.TrimSpace(key) == "home" && isRegularFile(filepath.Join(dir, "python.exe")) {
+		if dir := strings.TrimSpace(value); strings.TrimSpace(key) == "home" && filepath.IsAbs(dir) && isRegularFile(filepath.Join(dir, "python.exe")) {
 			return dir
 		}
 	}
@@ -346,13 +412,22 @@ func venvPythonDir(program string) string {
 // denyCredentialFiles denies each existing path that a mandatory pattern
 // matches in the granted directories, without the Windows and Program Files
 // directories. It fails when it cannot finish the search. A path that the
-// command creates later is not covered.
-func (r *mxcRules) denyCredentialFiles(mandatory mandatoryDenySet) error {
+// command creates later is not covered. An exact allow lifts a mandatory
+// pattern, and does not lift a pattern that the profile authored.
+func (r *mxcRules) denyCredentialFiles(mandatory mandatoryDenySet, authoredRead, authoredWrite []string) error {
 	read, err := newMXCGlobs(mandatory.DenyRead)
 	if err != nil {
 		return err
 	}
 	write, err := newMXCGlobs(mandatory.DenyWrite)
+	if err != nil {
+		return err
+	}
+	profileRead, err := newMXCGlobs(authoredRead)
+	if err != nil {
+		return err
+	}
+	profileWrite, err := newMXCGlobs(authoredWrite)
 	if err != nil {
 		return err
 	}
@@ -370,8 +445,8 @@ func (r *mxcRules) denyCredentialFiles(mandatory mandatoryDenySet) error {
 		if entries.Add(1) > mxcMaxScanEntries {
 			return false, fmt.Errorf("it holds more than %d files", mxcMaxScanEntries)
 		}
-		denyRead := read.match(path) && !containsPath(readable, path)
-		denyWrite := write.match(path) && !containsPath(writable, path)
+		denyRead := read.match(path) && (!containsPath(readable, path) || profileRead.match(path))
+		denyWrite := write.match(path) && (!containsPath(writable, path) || profileWrite.match(path))
 		if denyRead || denyWrite {
 			mu.Lock()
 			defer mu.Unlock()
@@ -413,7 +488,11 @@ func (r *mxcRules) denyCredentialFiles(mandatory mandatoryDenySet) error {
 		if withinAny(root, roots[:i]) {
 			continue
 		}
-		info, err := os.Lstat(root)
+		if target := r.paths.resolve(root); !strings.EqualFold(target, root) && withinAny(target, roots) {
+			continue
+		}
+		// Stat follows a link. Without that, the search would skip its target.
+		info, err := os.Stat(root)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -548,8 +627,8 @@ func (p pathResolver) resolve(path string) string {
 	if resolved, ok := p[path]; ok {
 		return resolved
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
+	resolved, err := finalPath(path)
+	if err != nil || strings.HasPrefix(resolved, `\\`) {
 		resolved = path
 		if parent := filepath.Dir(path); parent != path {
 			resolved = filepath.Join(p.resolve(parent), filepath.Base(path))
@@ -557,6 +636,40 @@ func (p pathResolver) resolve(path string) string {
 	}
 	p[path] = resolved
 	return resolved
+}
+
+// finalPath returns the path that Windows opens for path.
+// filepath.EvalSymlinks does not follow a junction.
+func finalPath(path string) (string, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	handle, err := windows.CreateFile(name, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := windows.CloseHandle(handle); err != nil {
+			log.Warnf("failed to close %s: %v", path, err)
+		}
+	}()
+
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetFinalPathNameByHandle(handle, &buf[0], uint32(len(buf)), 0)
+	if err != nil {
+		return "", err
+	}
+	if int(n) >= len(buf) {
+		return "", fmt.Errorf("the path of %s is too long", path)
+	}
+	final := windows.UTF16ToString(buf[:n])
+	if share, ok := strings.CutPrefix(final, `\\?\UNC\`); ok {
+		return `\\` + share, nil
+	}
+	return strings.TrimPrefix(final, `\\?\`), nil
 }
 
 func canonicalPath(path string) string { return pathResolver{}.resolve(path) }
@@ -589,11 +702,25 @@ func withinAny(path string, roots []string) bool {
 	return slices.ContainsFunc(roots, func(root string) bool { return pathWithin(path, root) })
 }
 
-// crossesAny reports whether path or a directory above it lies in roots
-// before its last link is resolved.
+// crossesAny reports whether path goes through a link that lies in roots.
 func (p pathResolver) crossesAny(path string, roots []string) bool {
 	for dir := filepath.Clean(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if withinAny(filepath.Join(p.resolve(filepath.Dir(dir)), filepath.Base(dir)), roots) {
+		link := filepath.Join(p.resolve(filepath.Dir(dir)), filepath.Base(dir))
+		target, err := os.Readlink(link)
+		if err != nil {
+			continue
+		}
+		if withinAny(link, roots) {
+			return true
+		}
+		// A link that Windows cannot follow resolves to itself. It can be a loop.
+		if strings.EqualFold(p.resolve(link), link) {
+			continue
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(link), target)
+		}
+		if p.crossesAny(target, roots) {
 			return true
 		}
 	}

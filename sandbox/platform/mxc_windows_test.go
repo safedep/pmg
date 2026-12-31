@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,6 +53,8 @@ func mxcTestProject(t *testing.T) (project, home string) {
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	t.Setenv("PATH", filepath.Join(os.Getenv("SystemRoot"), "System32"))
+	t.Setenv("TMP", filepath.Join(root, "tmp"))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp"), 0o755))
 	t.Chdir(project)
 	return project, home
 }
@@ -62,6 +65,25 @@ func mxcTestFile(t *testing.T, parts ...string) string {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(mxcTestDummy), 0o600))
 	return path
+}
+
+// mxcTestLink creates a junction, which needs no special right.
+func mxcTestLink(t *testing.T, link, target string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	out, err := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "mklink", "/J", link, target).CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+// mxcTestSandbox returns a sandbox that does not start binary. started holds
+// each path that PMG would start for the check.
+func mxcTestSandbox(t *testing.T, binary string) (sb *mxcSandbox, started *[]string) {
+	t.Helper()
+	started = &[]string{}
+	return &mxcSandbox{binary: binary, probe: func(path string) error {
+		*started = append(*started, path)
+		return nil
+	}}, started
 }
 
 func mxcTestProfile(t *testing.T, name string) *sandbox.SandboxPolicy {
@@ -100,20 +122,78 @@ func TestMXCNeedsOptIn(t *testing.T) {
 	assert.Contains(t, err.Error(), "PMG cannot find "+mxcExecutable)
 }
 
-func TestFindMXCSkipsTheWorkingDirectory(t *testing.T) {
-	project, home := mxcTestProject(t)
+func TestFindMXCUsesOnlyItsVariable(t *testing.T) {
+	_, home := mxcTestProject(t)
+	installed := mxcTestFile(t, home, "mxc", mxcArch(), mxcExecutable)
+
+	t.Setenv("PATH", filepath.Dir(installed))
 	t.Setenv(mxcBinDirEnv, "")
-	inProject := mxcTestFile(t, project, "bin", mxcExecutable)
-	installed := mxcTestFile(t, home, "mxc", mxcExecutable)
-
-	t.Setenv("PATH", strings.Join([]string{".", filepath.Dir(inProject)}, ";"))
 	_, err := findMXC()
-	require.Error(t, err)
+	require.ErrorContains(t, err, "MXC_BIN_DIR is not set")
 
-	t.Setenv("PATH", strings.Join([]string{filepath.Dir(inProject), filepath.Dir(installed)}, ";"))
+	t.Setenv(mxcBinDirEnv, "mxc")
+	_, err = findMXC()
+	require.ErrorContains(t, err, "not an absolute path")
+
+	t.Setenv(mxcBinDirEnv, filepath.Join(home, "mxc"))
 	path, err := findMXC()
 	require.NoError(t, err)
 	assert.Equal(t, installed, path)
+}
+
+func TestMXCDoesNotStartFromAWritableDirectory(t *testing.T) {
+	project, home := mxcTestProject(t)
+	installed := mxcTestFile(t, home, "mxc", mxcExecutable)
+	inProject := mxcTestFile(t, project, "node_modules", ".bin", mxcExecutable)
+	inTools := mxcTestFile(t, home, "tools", mxcExecutable)
+	link := func(target string, parts ...string) string {
+		dir := filepath.Join(parts...)
+		mxcTestLink(t, dir, target)
+		return filepath.Join(dir, mxcExecutable)
+	}
+	linkInProject := link(filepath.Dir(installed), project, "link")
+
+	tests := []struct {
+		name, path string
+		wantErr    bool
+	}{
+		{name: "its own directory", path: installed},
+		{name: "a link to its own directory", path: link(filepath.Dir(installed), home, "current")},
+		{name: "the project", path: inProject, wantErr: true},
+		{name: "the temporary directory", path: mxcTestFile(t, os.TempDir(), "mxc", mxcExecutable), wantErr: true},
+		{name: "the npm cache", path: mxcTestFile(t, home, "AppData", "Local", "npm-cache", mxcExecutable), wantErr: true},
+		{name: "the pip cache", path: mxcTestFile(t, home, "AppData", "Local", "pip", "Cache", mxcExecutable), wantErr: true},
+		{name: "a writable directory of the policy", path: inTools, wantErr: true},
+		{name: "a link to the project", path: link(filepath.Dir(inProject), home, "to-project"), wantErr: true},
+		{name: "a link in the project", path: linkInProject, wantErr: true},
+		{name: "a link to a link in the project", path: link(filepath.Dir(linkInProject), home, "to-link"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sb, started := mxcTestSandbox(t, tt.path)
+			err := sb.check([]string{filepath.Dir(inTools)})
+			if tt.wantErr {
+				require.ErrorContains(t, err, "a command can write to")
+				assert.Empty(t, *started)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []string{installed}, *started)
+			assert.Equal(t, installed, sb.binary)
+		})
+	}
+
+	t.Run("a run with a policy that can write to it", func(t *testing.T) {
+		policy := mxcTestProfile(t, "npm")
+		policy.Filesystem.AllowWrite = append(policy.Filesystem.AllowWrite, "${HOME}/tools/**")
+		cmd := exec.Command(`C:\Windows\System32\cmd.exe`, "/c", "exit")
+		cmd.Env = os.Environ()
+		sb, started := mxcTestSandbox(t, inTools)
+		_, err := sb.Execute(context.Background(), cmd, policy, nil)
+		require.ErrorContains(t, err, "a command can write to")
+		assert.Empty(t, *started)
+		assert.Equal(t, `C:\Windows\System32\cmd.exe`, cmd.Path)
+	})
 }
 
 func TestCheckMXCProbe(t *testing.T) {
@@ -199,6 +279,116 @@ func TestMXCRulesHonorAnExactOverride(t *testing.T) {
 	assert.Equal(t, mxcNone, rules.access(other))
 }
 
+func TestMXCRulesRefuseALinkInAWritableDirectory(t *testing.T) {
+	project, home := mxcTestProject(t)
+	other := filepath.Dir(mxcTestFile(t, home, "work", "other", "notes.txt"))
+	mxcTestLink(t, filepath.Join(project, "cache"), other)
+	mxcTestLink(t, filepath.Join(home, "to-cache"), filepath.Join(project, "cache"))
+	mxcTestLink(t, filepath.Join(home, "store"), other)
+	require.NoError(t, os.MkdirAll(filepath.Join(project, "real"), 0o755))
+	mxcTestLink(t, filepath.Join(project, "inside"), filepath.Join(project, "real"))
+
+	tests := []struct {
+		name        string
+		read, write []string
+		wantErr     bool
+	}{
+		{name: "the link first", write: []string{"${CWD}/cache/**", "${CWD}/**"}, wantErr: true},
+		{name: "the link last", write: []string{"${CWD}/**", "${CWD}/cache/**"}, wantErr: true},
+		{name: "a read rule", read: []string{"${CWD}/cache/**"}, write: []string{"${CWD}/**"}, wantErr: true},
+		{name: "a link to the link", write: []string{"${HOME}/to-cache/**", "${CWD}/**"}, wantErr: true},
+		{name: "a link that stays in the project", write: []string{"${CWD}/inside/**", "${CWD}/**"}},
+		{name: "a link that no command can change", write: []string{"${HOME}/store/**", "${CWD}/**"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := &sandbox.SandboxPolicy{Name: "test"}
+			policy.Filesystem.AllowRead = append([]string{"/"}, tt.read...)
+			policy.Filesystem.AllowWrite = tt.write
+			_, err := mxcTestRules(t, policy, project)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "goes through a link")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestMXCRulesTrustOnlyKnownPythonInstalls(t *testing.T) {
+	project, home := mxcTestProject(t)
+	pip := mxcTestFile(t, project, ".venv", "Scripts", "pip.exe")
+	installed := filepath.Dir(mxcTestFile(t, home, "AppData", "Roaming", "uv", "python", "cpython-3.13.1", "python.exe"))
+	linked := filepath.Join(filepath.Dir(installed), "cpython-3.13")
+	mxcTestLink(t, linked, installed)
+	other := filepath.Dir(mxcTestFile(t, home, "work", "other", "python.exe"))
+
+	rules := func(python string, read ...string) (*mxcRules, error) {
+		require.NoError(t, os.WriteFile(filepath.Join(project, ".venv", "pyvenv.cfg"), []byte("home = "+python+"\r\n"), 0o600))
+		policy := mxcTestProfile(t, "pip")
+		policy.Filesystem.AllowRead = append(policy.Filesystem.AllowRead, read...)
+		return newMXCRules(policy, mxcHost{cwd: project, tmpDir: canonicalPath(t.TempDir()), program: pip, env: os.Environ()})
+	}
+
+	for _, python := range []string{installed, linked} {
+		r, err := rules(python)
+		require.NoError(t, err)
+		assert.Equal(t, mxcRead, r.access(filepath.Join(installed, "python.exe")))
+		filesystem, _ := r.filesystem()
+		assert.Contains(t, filesystem.ReadOnly, filepath.Dir(linked), "MXC lists a link only when its parent is readable")
+	}
+	for _, python := range []string{other, installed + `\..\..\..\..\..\work\other`} {
+		_, err := rules(python)
+		require.ErrorContains(t, err, "a package can change that file")
+	}
+
+	r, err := rules(other, other)
+	require.NoError(t, err)
+	assert.Equal(t, mxcRead, r.access(filepath.Join(other, "python.exe")))
+}
+
+func TestMXCRulesKeepAnAuthoredDenyOverAnExactAllow(t *testing.T) {
+	project, home := mxcTestProject(t)
+	file := mxcTestFile(t, project, ".env.test")
+	link := filepath.Join(home, "link")
+	mxcTestLink(t, link, project)
+	access := func(change func(*sandbox.SandboxPolicy)) mxcAccess {
+		policy := &sandbox.SandboxPolicy{Name: "test"}
+		policy.Filesystem.AllowRead = []string{"/", file}
+		policy.Filesystem.AllowWrite = []string{"${CWD}/**", file}
+		change(policy)
+		rules, err := mxcTestRules(t, policy, project)
+		require.NoError(t, err)
+		return rules.access(file)
+	}
+
+	assert.Equal(t, mxcWrite, access(func(*sandbox.SandboxPolicy) {}), "an exact allow lifts the mandatory pattern")
+	assert.Equal(t, mxcRead, access(func(p *sandbox.SandboxPolicy) {
+		p.Filesystem.DenyWrite = []string{"**/.env.*"}
+	}))
+	for _, dir := range []string{project, link} {
+		t.Chdir(dir)
+		project = dir
+		assert.Equal(t, mxcNone, access(func(p *sandbox.SandboxPolicy) {
+			p.Filesystem.DenyRead = []string{"${CWD}/.env.*"}
+		}), dir)
+	}
+}
+
+func TestMXCRulesSearchAProjectBehindALink(t *testing.T) {
+	project, home := mxcTestProject(t)
+	file := mxcTestFile(t, project, "packages", "a", ".env.local")
+	link := filepath.Join(home, "link")
+	mxcTestLink(t, link, project)
+	t.Chdir(link)
+
+	rules, err := mxcTestRules(t, mxcTestProfile(t, "npm"), link)
+	require.NoError(t, err)
+	filesystem, _ := rules.filesystem()
+	assert.Contains(t, filesystem.ReadWrite, project)
+	assert.Contains(t, filesystem.Denied, file)
+}
+
 func TestMXCRulesRefuseWhatMXCCannotEnforce(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -265,6 +455,10 @@ func TestMXCNetworkRules(t *testing.T) {
 	assert.Nil(t, runtimeConfig)
 
 	open.NetworkViaProxyOnly = utils.PtrTo(true)
+	_, _, err = mxcNetworkRules(open, rt)
+	require.ErrorContains(t, err, "can connect to a port that the command opens")
+
+	open.AllowNetworkBind = utils.PtrTo(true)
 	network, runtimeConfig, err = mxcNetworkRules(open, rt)
 	require.NoError(t, err)
 	assert.Equal(t, "deny", network.Egress.Default)
@@ -280,10 +474,11 @@ func TestMXCEnvKeepsOneNamePerVariable(t *testing.T) {
 }
 
 func TestMXCRefusesARequestThatIsTooLarge(t *testing.T) {
-	mxcTestProject(t)
+	_, home := mxcTestProject(t)
+	sb, _ := mxcTestSandbox(t, mxcTestFile(t, home, "mxc", mxcExecutable))
 	cmd := exec.Command(`C:\Windows\System32\cmd.exe`, "/c", "exit")
 	cmd.Env = append(os.Environ(), "LARGE="+strings.Repeat("x", mxcMaxConfigLen))
-	_, err := (&mxcSandbox{binary: "unused"}).Execute(context.Background(), cmd, mxcTestProfile(t, "npm"), nil)
+	_, err := sb.Execute(context.Background(), cmd, mxcTestProfile(t, "npm"), nil)
 	require.ErrorContains(t, err, "the limit is")
 	assert.Equal(t, `C:\Windows\System32\cmd.exe`, cmd.Path)
 }
@@ -330,6 +525,9 @@ func TestBatchCommandLineRefusesWhatItCannotQuote(t *testing.T) {
 func runInMXC(t *testing.T, policy *sandbox.SandboxPolicy, rt *sandbox.ExecutionContext, script string) (string, error) {
 	t.Helper()
 	sb, err := newMXCSandbox()
+	if err == nil {
+		err = sb.Check()
+	}
 	if err != nil {
 		t.Skipf("MXC is not available: %v", err)
 	}
@@ -417,15 +615,21 @@ func TestMXCEnforcesDenyExec(t *testing.T) {
 }
 
 func TestMXCNetwork(t *testing.T) {
-	serve := func(body string) string {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	serve := func(addr, body string) string {
+		listener, err := net.Listen("tcp", addr)
+		require.NoError(t, err)
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, err := w.Write([]byte(body))
 			assert.NoError(t, err)
 		}))
+		require.NoError(t, server.Listener.Close())
+		server.Listener = listener
+		server.Start()
 		t.Cleanup(server.Close)
-		return server.Listener.Addr().String()
+		return listener.Addr().String()
 	}
-	proxy, other := serve("proxy-reached"), serve("other-reached")
+	proxy := serve("127.0.0.1:0", "proxy-reached")
+	others := []string{serve("127.0.0.1:0", "other-reached"), serve("[::1]:0", "other-reached")}
 	script := func(addr string) string {
 		return `C:\Windows\System32\curl.exe -s -m 5 --noproxy * http://` + addr + `/`
 	}
@@ -454,26 +658,31 @@ func TestMXCNetwork(t *testing.T) {
 		policy := base()
 		policy.Network.AllowOutbound = []string{"*:*"}
 		policy.NetworkViaProxyOnly = utils.PtrTo(true)
+		policy.AllowNetworkBind = utils.PtrTo(true)
 		out, err := runInMXC(t, policy, rt, script(proxy))
 		assert.NoError(t, err)
 		assert.Contains(t, out, "proxy-reached")
 
-		out, err = runInMXC(t, policy, rt, script(other))
-		assert.Error(t, err)
-		assert.NotContains(t, out, "reached")
+		for _, other := range others {
+			out, err = runInMXC(t, policy, rt, script(other))
+			assert.Error(t, err)
+			assert.NotContains(t, out, "reached")
+		}
 	})
 }
 
 func TestMXCRequestStaysOffTheCommandLine(t *testing.T) {
-	mxcTestProject(t)
+	project, home := mxcTestProject(t)
+	binary := mxcTestFile(t, home, "mxc", mxcExecutable)
 	cmd := exec.Command(`C:\tools\npm.cmd`, "install", "a&b")
 	cmd.Env = append(os.Environ(), "DUMMY_NAME="+mxcTestDummy)
-	sb := &mxcSandbox{binary: `C:\mxc\wxc-exec.exe`}
+	sb, _ := mxcTestSandbox(t, binary)
 	result, err := sb.Execute(context.Background(), cmd, mxcTestProfile(t, "exec"), &sandbox.ExecutionContext{ProxyAddr: "127.0.0.1:4321"})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, result.Close()) })
 
-	assert.Equal(t, []string{`C:\mxc\wxc-exec.exe`, "--config-env"}, cmd.Args)
+	assert.Equal(t, []string{binary, "--config-env"}, cmd.Args)
+	assert.Equal(t, filepath.Dir(binary), cmd.Dir, "wxc-exec does not start in the project")
 	encoded := envValue(cmd.Env, mxcConfigEnv)
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	require.NoError(t, err)
@@ -481,5 +690,6 @@ func TestMXCRequestStaysOffTheCommandLine(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &request))
 	assert.True(t, strings.HasSuffix(request.Process.CommandLine, `/c ""C:\tools\npm.cmd" install "a&b""`), request.Process.CommandLine)
 	assert.Contains(t, request.Process.Env, "DUMMY_NAME="+mxcTestDummy)
+	assert.Equal(t, project, request.Process.Cwd)
 	assert.False(t, request.UI.Injection)
 }

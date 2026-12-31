@@ -619,7 +619,7 @@
   title: "MXC on Windows needs its own setting and fails closed"
   category: config
   tier: P1
-  guarantee: "On Windows, sandbox.enabled alone refuses the command and names sandbox.mxc. With sandbox.mxc set and no wxc-exec.exe, PMG refuses the command."
+  guarantee: "On Windows, sandbox.enabled alone refuses the command and names sandbox.mxc. With sandbox.mxc set and no wxc-exec.exe, or with one that the command can replace, PMG refuses the command."
   labels: [config, sandbox, block]
 
 # version

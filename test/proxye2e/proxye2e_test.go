@@ -1,8 +1,10 @@
 package proxye2e
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -11,8 +13,12 @@ import (
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/audit"
+	"github.com/safedep/pmg/internal/flows"
+	"github.com/safedep/pmg/internal/runner"
+	"github.com/safedep/pmg/packagemanager"
 	"github.com/safedep/pmg/proxy"
 	"github.com/safedep/pmg/proxy/interceptors"
+	"github.com/safedep/pmg/sandbox/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -116,6 +122,35 @@ func TestProxyFlow_Npm(t *testing.T) {
 				assert.Len(t, h.Confirm.Prompts(), 1)
 				assert.True(t, h.Registry.DownloadedTarball("maybe", "1.0.0"))
 				assert.GreaterOrEqual(t, h.Stats().ConfirmedCount, 1)
+			},
+		},
+		{
+			Name: "suspicious package blocked in a terminal when the sandbox has no PTY",
+			Setup: func(h *Harness) {
+				h.Registry.AddNpm(NpmPackage{Name: "maybe", DistTagLatest: "1.0.0",
+					Versions: []NpmVersion{{Version: "1.0.0", PublishedAt: old()}}})
+				h.Analyzer.SetNpm("maybe", "1.0.0", Suspicious())
+				h.Confirm.AutoApprove()
+			},
+			Exec: func(h *Harness) ExecResult {
+				exe, err := os.Executable()
+				require.NoError(h.t, err)
+				require.NoError(h.t, runner.ExecuteWithOptions(context.Background(), &packagemanager.ParsedCommand{
+					Command: packagemanager.Command{Exe: exe, Args: []string{"-test.list=^$"}},
+				}, runner.ExecuteOptions{
+					Mode:          runner.ExecutionModeAuto,
+					IsInteractive: func() bool { return true },
+					Sandbox:       &executor.Resolution{NoPTY: true},
+					BeforeDirectRun: func() error {
+						h.Confirm.Func(flows.RejectSuspicious)
+						return nil
+					},
+				}))
+				return h.Npm().Install("maybe", "1.0.0")
+			},
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.True(t, res.Blocked())
+				assert.False(t, h.Registry.DownloadedTarball("maybe", "1.0.0"))
 			},
 		},
 		{

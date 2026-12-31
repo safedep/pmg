@@ -105,7 +105,8 @@ A `PATH` shim does not intercept everything. `pmg setup doctor` reports the stat
 To turn it on:
 
 1. Download `mxc-release-binaries.zip` from the [MXC releases](https://github.com/microsoft/mxc/releases), or install the npm package `@microsoft/mxc-sdk`.
-2. Set `MXC_BIN_DIR` to the `bin` directory, which holds `x64\wxc-exec.exe` and `arm64\wxc-exec.exe`. You can also add the directory of `wxc-exec.exe` to `PATH`. PMG never uses a `wxc-exec.exe` from the working directory.
+   Put MXC in a directory that no package manager command writes to, such as `C:\Program Files\mxc`.
+2. Set `MXC_BIN_DIR` to the `bin` directory, which holds `x64\wxc-exec.exe` or `arm64\wxc-exec.exe`. PMG does not search `PATH`.
 3. Set both keys in the PMG config:
 
    ```yaml
@@ -114,17 +115,19 @@ To turn it on:
      mxc: true
    ```
 
-4. Run `pmg setup doctor`. The Sandbox check shows `Sandbox enabled (mxc)`.
+4. Run `pmg setup doctor` in a project directory. The Sandbox check shows `Sandbox enabled (mxc)`.
+
+A package could replace a `wxc-exec.exe` that it can write to, and then run without the sandbox. PMG does not start `wxc-exec.exe` from the working directory, the temporary directory, the npm and pip caches or a writable directory of the profile. This includes a path that goes through a link in one of them, and a network share. If you run PMG in your home directory, MXC must be outside of it.
 
 PMG never runs the command without the sandbox after you turn on MXC. A missing `wxc-exec.exe`, an unsupported Windows build or a rule that MXC cannot enforce stops the command with an error.
 
 ### What a command can access
 
 - **Read and write:** the project directory, a private temporary directory, and the default cache of the package manager. That cache is `%LOCALAPPDATA%\npm-cache` for the npm profiles and `%LOCALAPPDATA%\pip\Cache` for the pip profile. PMG creates the cache directory when it is missing.
-- **Read only:** the Windows and Program Files directories, the directories on `PATH`, the Python of the active virtual environment, and the files that the profile names, such as `.npmrc`.
+- **Read only:** the Windows and Program Files directories, the directories on `PATH`, the Python of the virtual environment, and the files that the profile names, such as `.npmrc`.
 - **No access:** everything else. The built-in profiles allow reads of `/`. On Windows, PMG grants only the directories above and not whole drives, so other projects and most of your home directory stay unreadable. Allow another path with `--sandbox-allow read=<path>`.
 
-The [mandatory denies](sandbox.md#mandatory-credential-protection) apply. The [network rules](sandbox.md#network-rules) work as on macOS. MXC also applies `network_via_proxy_only`.
+The [mandatory denies](sandbox.md#mandatory-credential-protection) apply. The [network rules](sandbox.md#network-rules) work as on macOS. MXC also applies `network_via_proxy_only`. The command can then connect only to the port of the PMG proxy, and not to another port on loopback.
 
 ### Limits of MXC
 
@@ -132,10 +135,13 @@ The [mandatory denies](sandbox.md#mandatory-credential-protection) apply. The [n
 - **Search limit.** PMG refuses the command when it cannot read a directory during that search, or when the searched directories hold more than 1000000 files. A large cache adds some seconds to each command.
 - **Other patterns.** PMG refuses a profile with any other pattern that MXC cannot enforce, such as `deny_read: ${CWD}/**/*.pem`. The built-in `pnpm` profile has such a pattern, so `pmg pnpm` stops with an error.
 - **Project directories.** PMG refuses to run in a directory with a `[` in its path. When the project has no `.github`, `.config` or `.docker` directory, a command cannot create it, because the directory can hold a protected path.
+- **Links.** PMG refuses a rule whose path goes through a link that a command can change, when the link leads out of the directories that the rules allow. Name the target of the link in the rule.
+- **Python of a virtual environment.** A package can change `pyvenv.cfg`, so PMG does not trust the Python directory that it names. PMG accepts a Python that is on `PATH`, in Program Files, or below `%LOCALAPPDATA%\Programs\Python`, `%LOCALAPPDATA%\Python`, `%APPDATA%\uv\python` or `%USERPROFILE%\.pyenv\pyenv-win\versions`. PMG makes that whole directory readable, because it holds only Python installs. For a Python elsewhere, PMG refuses the command until you add `--sandbox-allow read=<path>`.
+- **Listening ports.** Under `network_via_proxy_only`, MXC needs a setting that also lets other machines on a private network connect to a port that the command opens. PMG refuses such a profile unless it also sets `allow_network_bind: true`. The built-in `exec`, `go` and `cargo` profiles set it, so this exposure applies to them. The npm, npx and pip profiles do not use `network_via_proxy_only`.
 - **Other package managers.** The profiles for yarn, bun, uv, uvx, pipx, poetry, go and cargo name the cache directories of macOS and Linux. The tool can fail on Windows because it cannot write to its cache.
 - **`pmg sandbox exec`.** A program cannot read most of your home directory. Git stops because it cannot read `.gitconfig`, unless you add `--sandbox-allow read=$HOME\.gitconfig`. Under `network_via_proxy_only`, a program cannot connect to a server that it starts on loopback. PMG adds no grant for the Git directory of a linked worktree or a submodule.
 - **Program rules.** MXC has no rule for programs. A command can start every program that it can read, so `allow_exec` does not limit it. PMG makes a `deny_exec` path unreadable, which also stops it. A copy of that program is not blocked.
-- **No prompt.** MXC does not run in the terminal session that PMG uses for its prompts. PMG blocks a suspicious package and does not ask you to confirm it. The package manager also gets `CI=true`.
+- **No prompt.** MXC does not run in the terminal session that PMG uses for its prompts. PMG blocks a suspicious package and does not ask you to confirm it, also in a terminal. The package manager also gets `CI=true`.
 - **Quotes in arguments.** `pmg npm` refuses an argument that holds a double quote or a line break, because `cmd.exe` cannot pass it safely. Use the shim for such an argument.
 - **No violation report.** PMG does not record what MXC blocks. The package manager shows an error such as `EPERM` or `Access is denied`.
 - **No sandbox probes.** `pmg sandbox doctor` has no MXC probe. Use `pmg setup doctor`.
