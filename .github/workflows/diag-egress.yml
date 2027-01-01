@@ -4,10 +4,9 @@ name: Diag egress runner
 # egress resolver that answers api.github.com with 127.0.0.2. Each job checks
 # which kind of runner it got. On an egress runner it records the forwarder,
 # then the same requests under PMG, then under PMG with the forwarder exempt.
+# Rounds 2 to 4 are done. It runs only by hand now.
 on:
-  push:
-    branches:
-      - claude/diag-pmg-tls
+  workflow_dispatch:
 
 permissions:
   contents: read

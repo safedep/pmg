@@ -1,0 +1,35 @@
+name: Diag egress SNI reach
+
+# Throwaway diagnostic. On a runner with the Actions egress proxy, checks
+# which names the proxy on 127.0.0.2:443 forwards, without PMG.
+on:
+  push:
+    branches:
+      - claude/diag-pmg-tls
+
+permissions:
+  contents: read
+
+jobs:
+  sni:
+    name: sni ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    steps:
+      - name: Reach test
+        run: |
+          if ! grep -q repoint-resolv-conf /etc/resolv.conf; then
+            echo "standard runner"
+            exit 0
+          fi
+          echo "::notice::egress runner"
+          for url in https://api.github.com/ https://github.com/ https://registry.npmjs.org/-/ping https://pypi.org/simple/ https://proxy.golang.org/ https://example.com/ https://objects.githubusercontent.com/; do
+            host="$(echo "$url" | cut -d/ -f3)"
+            via="$(curl -sS -o /dev/null -m 15 -w '%{http_code} %{remote_ip}' --resolve "${host}:443:127.0.0.2" "$url" 2>&1 | tr '\n' ' ')"
+            direct="$(curl -sS -o /dev/null -m 15 -w '%{http_code} %{remote_ip}' "$url" 2>&1 | tr '\n' ' ')"
+            echo "REACH $host via-egress=[$via] direct=[$direct]"
+          done
