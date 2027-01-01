@@ -164,6 +164,22 @@ func (l *transparentListener) classify(raw net.Conn) {
 		l.classifyTLS(tc)
 		return
 	}
+	if os.Getenv("PMG_DIAG_FIX2") != "" && first[0] == proxyV2Signature[0] {
+		if sig, err := tc.r.Peek(len(proxyV2Signature)); err == nil && bytes.Equal(sig, proxyV2Signature) && tc.orig.IsValid() {
+			if err := raw.SetReadDeadline(time.Time{}); err != nil {
+				l.drop(raw, "clear sniff deadline", err)
+				return
+			}
+			dst := tc.orig.Dst
+			if _, refused := l.ps.decideNetwork(dst.Addr().String(), dst.Port(), tc.orig); refused {
+				l.drop(raw, "denied by the network policy", io.EOF)
+				return
+			}
+			log.Infof("diag: fix2: PROXY protocol v2 stream from %s, splicing to the original destination %s", raw.RemoteAddr(), tc.orig)
+			go l.ps.splice(tc, dst.Addr().String(), dst.Port())
+			return
+		}
+	}
 	if err := raw.SetReadDeadline(time.Time{}); err != nil {
 		l.drop(raw, "clear sniff deadline", err)
 		return
@@ -507,3 +523,6 @@ func allLoopback(ips []netip.Addr) bool {
 	}
 	return true
 }
+
+// proxyV2Signature starts every PROXY protocol v2 header.
+var proxyV2Signature = []byte("\r\n\r\n\x00\r\nQUIT\n")

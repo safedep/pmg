@@ -74,12 +74,12 @@ jobs:
           sudo cp "$RUNNER_TEMP/diag-pmg.log" "$RUNNER_TEMP/diag/pmg/proxy.log"
           sudo cp "$RUNNER_TEMP/debug-pmg.log" "$RUNNER_TEMP/diag/pmg/debug.log" || true
 
-      - name: Under PMG with the candidate fix
+      - name: Under PMG with the PROXY v2 fix
         if: steps.detect.outputs.egress == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo env PMG_DIAG_FIX=1 APP_LOG_LEVEL=debug APP_LOG_FILE="$RUNNER_TEMP/debug-fix.log" "$PMG_DIR/pmg" proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-fix.log"
+          sudo env PMG_DIAG_FIX2=1 APP_LOG_LEVEL=debug APP_LOG_FILE="$RUNNER_TEMP/debug-fix.log" "$PMG_DIR/pmg" proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-fix.log"
           .github/diag/egress.sh fix
           sudo "$PMG_DIR/pmg" proxy stop --state "$PMG_STATE" || true
           sudo cp "$RUNNER_TEMP/debug-fix.log" "$RUNNER_TEMP/diag/fix/debug.log" || true
