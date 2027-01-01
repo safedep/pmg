@@ -138,18 +138,16 @@ func TestProxyFlow_Npm(t *testing.T) {
 				require.NoError(h.t, runner.ExecuteWithOptions(context.Background(), &packagemanager.ParsedCommand{
 					Command: packagemanager.Command{Exe: exe, Args: []string{"-test.list=^$"}},
 				}, runner.ExecuteOptions{
-					Mode:          runner.ExecutionModeAuto,
-					IsInteractive: func() bool { return true },
-					Sandbox:       &executor.Resolution{NoPTY: true},
-					BeforeDirectRun: func() error {
-						h.Confirm.Func(flows.RejectSuspicious)
-						return nil
-					},
+					Mode:            runner.ExecutionModeAuto,
+					IsInteractive:   func() bool { return true },
+					Sandbox:         &executor.Resolution{NoPTY: true},
+					BeforeDirectRun: flows.RejectSuspicious(h.confChan, h.interaction),
 				}))
 				return h.Npm().Install("maybe", "1.0.0")
 			},
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				assert.True(t, res.Blocked())
+				assert.Empty(t, h.Confirm.Prompts())
 				assert.False(t, h.Registry.DownloadedTarball("maybe", "1.0.0"))
 			},
 		},

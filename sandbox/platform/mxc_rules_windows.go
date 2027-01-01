@@ -204,9 +204,13 @@ func (r *mxcRules) allow(list *[]string, rules, paths []string) error {
 // grant adds the target of each path. A package can replace a path that it
 // can write with a link, and the link must not add a grant to the next run.
 // The check needs all writable directories, so it does not depend on the
-// order of the rules.
+// order of the rules. A writable directory is readable only when the policy
+// allows reads of /, so a read rule cannot rely on it otherwise.
 func (r *mxcRules) grant(list *[]string, paths []string) error {
-	granted := slices.Clone(r.allowWrite)
+	granted := slices.Clone(*list)
+	if r.readRoot {
+		granted = append(granted, r.allowWrite...)
+	}
 	for _, path := range paths {
 		*list = append(*list, r.paths.resolve(path))
 	}

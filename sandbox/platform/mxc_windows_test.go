@@ -291,19 +291,26 @@ func TestMXCRulesRefuseALinkInAWritableDirectory(t *testing.T) {
 	tests := []struct {
 		name        string
 		read, write []string
+		noRoot      bool
 		wantErr     bool
 	}{
 		{name: "the link first", write: []string{"${CWD}/cache/**", "${CWD}/**"}, wantErr: true},
 		{name: "the link last", write: []string{"${CWD}/**", "${CWD}/cache/**"}, wantErr: true},
 		{name: "a read rule", read: []string{"${CWD}/cache/**"}, write: []string{"${CWD}/**"}, wantErr: true},
 		{name: "a link to the link", write: []string{"${HOME}/to-cache/**", "${CWD}/**"}, wantErr: true},
+		{name: "a read rule to a directory that is only writable", read: []string{"${CWD}/cache/**"}, write: []string{"${CWD}/**", "${HOME}/work/other/**"}, noRoot: true, wantErr: true},
+		{name: "a read rule to a directory that is readable and writable", read: []string{"${CWD}/cache/**"}, write: []string{"${CWD}/**", "${HOME}/work/other/**"}},
+		{name: "a read rule to a directory that another rule names", read: []string{"${CWD}/cache/**", "${HOME}/work/other/**"}, write: []string{"${CWD}/**"}, noRoot: true},
 		{name: "a link that stays in the project", write: []string{"${CWD}/inside/**", "${CWD}/**"}},
 		{name: "a link that no command can change", write: []string{"${HOME}/store/**", "${CWD}/**"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			policy := &sandbox.SandboxPolicy{Name: "test"}
-			policy.Filesystem.AllowRead = append([]string{"/"}, tt.read...)
+			policy.Filesystem.AllowRead = tt.read
+			if !tt.noRoot {
+				policy.Filesystem.AllowRead = append([]string{"/"}, tt.read...)
+			}
 			policy.Filesystem.AllowWrite = tt.write
 			_, err := mxcTestRules(t, policy, project)
 			if tt.wantErr {
