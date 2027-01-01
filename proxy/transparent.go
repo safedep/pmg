@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -272,11 +273,15 @@ func (ps *proxyServer) splice(client *transparentConn, host string, port uint16)
 	}()
 
 	addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	diagIPs, diagErr := net.DefaultResolver.LookupNetIP(context.Background(), "ip", host)
+	log.Infof("diag: splice resolve %s -> %v err=%v client=%s orig=%s", host, diagIPs, diagErr, client.RemoteAddr(), client.orig)
 	upstream, err := ps.proxy.ConnectDial("tcp", addr)
 	if err != nil {
 		log.Warnf("transparent: dial %s for %s failed: %v", addr, client.RemoteAddr(), err)
 		return
 	}
+	log.Infof("diag: splice dialed %s for client=%s orig=%s upstream local=%s remote=%s",
+		addr, client.RemoteAddr(), client.orig, upstream.LocalAddr(), upstream.RemoteAddr())
 	defer func() {
 		if err := upstream.Close(); err != nil {
 			log.Debugf("transparent: close upstream %s: %v", addr, err)
@@ -294,7 +299,8 @@ func (ps *proxyServer) splice(client *transparentConn, host string, port uint16)
 		done <- struct{}{}
 	}
 	go copyHalf(upstream, client, func() { closeWrite(upstream) })
-	go copyHalf(client, upstream, func() { closeWrite(client.Conn) })
+	first := &diagFirstBytes{r: upstream, addr: addr, client: client.RemoteAddr().String(), orig: client.orig.String(), remote: upstream.RemoteAddr().String()}
+	go copyHalf(client, first, func() { closeWrite(client.Conn) })
 	<-done
 	<-done
 }
@@ -455,3 +461,32 @@ func (c readOnlyConn) RemoteAddr() net.Addr             { return nil }
 func (c readOnlyConn) SetDeadline(time.Time) error      { return nil }
 func (c readOnlyConn) SetReadDeadline(time.Time) error  { return nil }
 func (c readOnlyConn) SetWriteDeadline(time.Time) error { return nil }
+
+// diagFirstBytes logs the first bytes the upstream sends on a splice. A TLS
+// server answers a ClientHello with a handshake (0x16) or alert (0x15) record.
+type diagFirstBytes struct {
+	r      io.Reader
+	addr   string
+	client string
+	orig   string
+	remote string
+	seen   bool
+}
+
+func (d *diagFirstBytes) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	if !d.seen && n > 0 {
+		d.seen = true
+		head := p[:min(n, 200)]
+		if n >= 2 && (head[0] == 0x16 || head[0] == 0x15 || head[0] == 0x14 || head[0] == 0x17) && head[1] == 0x03 {
+			log.Infof("diag: splice first bytes TLS addr=%s remote=%s client=%s n=%d head=%x", d.addr, d.remote, d.client, n, head[:min(len(head), 6)])
+		} else {
+			log.Warnf("diag: NON-TLS upstream bytes addr=%s remote=%s client=%s orig=%s n=%d bytes=%q", d.addr, d.remote, d.client, d.orig, n, head)
+		}
+	}
+	if !d.seen && err != nil {
+		d.seen = true
+		log.Warnf("diag: splice upstream closed before any byte addr=%s remote=%s client=%s orig=%s err=%v", d.addr, d.remote, d.client, d.orig, err)
+	}
+	return n, err
+}

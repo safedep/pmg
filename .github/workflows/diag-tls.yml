@@ -1,0 +1,120 @@
+name: Diag TLS splice
+
+# Throwaway diagnostic for the intermittent "wrong version number" and
+# "server gave HTTP response to HTTPS client" errors on api.github.com under
+# kernel enforcement. It runs only on this branch. Each job starts one PMG
+# daemon and probes api.github.com for 12 minutes.
+on:
+  push:
+    branches:
+      - claude/diag-pmg-tls
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.variant }} ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [none, action, v0.37.0, v0.39.0, instrumented]
+        n: [1, 2, 3, 4, 5]
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - name: Paths
+        run: |
+          {
+            echo "PMG_DIR=${RUNNER_TEMP}/pmg"
+            echo "PMG_STATE=${RUNNER_TEMP}/pmg-state.json"
+            echo "PMG_LOG=${RUNNER_TEMP}/pmg-proxy.log"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        if: matrix.variant == 'instrumented'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The CI setup: the released action and binary, no debug log.
+      - name: PMG action v0.39.0
+        if: matrix.variant == 'action'
+        uses: safedep/pmg@599add104918e71cacc60a9dbe92c69cf663ca9f # v0.39.0
+        with:
+          version: v0.39.0
+          enforce: true
+          network-profile: .github/pmg/network/diag-tls.yml
+          network-mode: audit
+          fail-on-violation: false
+
+      - name: Get the PMG binary
+        if: matrix.variant != 'none' && matrix.variant != 'action'
+        run: |
+          set -euo pipefail
+          mkdir -p "$PMG_DIR"
+          if [ "$VARIANT" = instrumented ]; then
+            CGO_ENABLED=0 go build -o "$PMG_DIR/pmg" .
+          else
+            base="https://github.com/safedep/pmg/releases/download/${VARIANT}"
+            cd "$RUNNER_TEMP"
+            curl -fsSLO "${base}/pmg_Linux_x86_64.tar.gz"
+            curl -fsSLO "${base}/checksums.txt"
+            grep ' pmg_Linux_x86_64.tar.gz$' checksums.txt | sha256sum -c -
+            tar -xzf pmg_Linux_x86_64.tar.gz -C "$PMG_DIR" pmg
+          fi
+          "$PMG_DIR/pmg" version
+
+      # The same start as action/enforce.sh, with the debug log on.
+      - name: Start PMG with kernel enforcement and debug log
+        if: matrix.variant != 'none' && matrix.variant != 'action'
+        run: |
+          set -euo pipefail
+          sudo "$PMG_DIR/pmg" setup cert install --system
+          sudo "$PMG_DIR/pmg" --debug proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$PMG_LOG"
+          sudo "$PMG_DIR/pmg" proxy env --state "$PMG_STATE" | tee -a "$GITHUB_ENV"
+
+      - name: Probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/diag/probe.sh "$VARIANT" 720 10
+
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag"
+          {
+            echo "runner: $(uname -r) $(cat /etc/os-release | grep ^VERSION= )"
+            ip -o addr show | awk '{print $2, $3, $4}'
+            ip -6 route show || true
+            cat /etc/resolv.conf
+          } > "$RUNNER_TEMP/diag/host.txt" 2>&1
+          for f in "$PMG_LOG" /root/.cache/safedep/pmg/proxy.log; do
+            if sudo test -f "$f"; then sudo cp "$f" "$RUNNER_TEMP/diag/$(basename "$f")"; fi
+          done
+          sudo find / -xdev -name proxy.log -path '*pmg*' 2>/dev/null | head -5 > "$RUNNER_TEMP/diag/proxy-logs.txt" || true
+          sudo chmod -R a+r "$RUNNER_TEMP/diag"
+          if [ -f "$RUNNER_TEMP/diag/pmg-proxy.log" ]; then
+            echo "== NON-TLS and early-close lines"
+            grep -E "NON-TLS|closed before any byte" "$RUNNER_TEMP/diag/pmg-proxy.log" | head -20 || true
+            echo "== api.github.com lines (first 20)"
+            grep -E "api.github.com" "$RUNNER_TEMP/diag/pmg-proxy.log" | head -20 || true
+          fi
+          grep -E "SUMMARY|FAIL" "$RUNNER_TEMP/diag/probe.log" | head -30 || true
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-${{ matrix.variant }}-${{ matrix.n }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diag
+          retention-days: 14
+          if-no-files-found: warn
