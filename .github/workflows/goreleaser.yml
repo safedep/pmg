@@ -24,11 +24,6 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    outputs:
-      # true when this release is the highest stable tag. publish-container
-      # moves the latest image tag only then, for the same reasons as the
-      # major tag of the Action.
-      highest-stable: ${{ steps.check.outputs.move }}
     env:
       # Add a new value to git.ignore_tags in .goreleaser.yaml in the same change.
       PMG_ACTION_MOVING_TAG: v2
@@ -141,8 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          highest=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          highest=$(.github/scripts/highest-stable-tag.sh)
           if [ "$highest" = "$GITHUB_REF_NAME" ]; then
             echo "move=true" >> "$GITHUB_OUTPUT"
           else
@@ -222,17 +216,31 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # latest moves only to the highest stable tag, for the same reasons as
+      # the major tag of the Action. A re-run of this job can come after a
+      # newer release, so the job reads the tags again before the push.
+      - name: Check that this is the highest stable tag
+        id: latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          highest=$(.github/scripts/highest-stable-tag.sh)
+          if [ "$highest" = "$GITHUB_REF_NAME" ]; then
+            echo "move=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The highest stable tag is ${highest}, not ${GITHUB_REF_NAME}. latest does not move."
+          fi
+
       - name: Build and push
         id: build
         shell: bash
         env:
-          MOVE_LATEST: ${{ needs.release.outputs.highest-stable }}
+          MOVE_LATEST: ${{ steps.latest.outputs.move }}
         run: |
           tags=(-t "${IMAGE}:${GITHUB_REF_NAME}")
           if [ "$MOVE_LATEST" = "true" ]; then
             tags+=(-t "${IMAGE}:latest")
-          else
-            echo "::notice::The release job did not find ${GITHUB_REF_NAME} to be the highest stable tag. latest does not move."
           fi
           docker buildx build --push --platform linux/amd64,linux/arm64 \
             "${tags[@]}" \
