@@ -68,10 +68,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo "$PMG_DIR/pmg" --debug proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-pmg.log"
+          sudo env APP_LOG_LEVEL=debug APP_LOG_FILE="$RUNNER_TEMP/debug-pmg.log" "$PMG_DIR/pmg" proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-pmg.log"
           .github/diag/egress.sh pmg
           sudo "$PMG_DIR/pmg" proxy stop --state "$PMG_STATE" || true
           sudo cp "$RUNNER_TEMP/diag-pmg.log" "$RUNNER_TEMP/diag/pmg/proxy.log"
+          sudo cp "$RUNNER_TEMP/debug-pmg.log" "$RUNNER_TEMP/diag/pmg/debug.log" || true
+
+      - name: Under PMG with the candidate fix
+        if: steps.detect.outputs.egress == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo env PMG_DIAG_FIX=1 APP_LOG_LEVEL=debug APP_LOG_FILE="$RUNNER_TEMP/debug-fix.log" "$PMG_DIR/pmg" proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-fix.log"
+          .github/diag/egress.sh fix
+          sudo "$PMG_DIR/pmg" proxy stop --state "$PMG_STATE" || true
+          sudo cp "$RUNNER_TEMP/debug-fix.log" "$RUNNER_TEMP/diag/fix/debug.log" || true
 
       - name: Under PMG with the forwarder exempt
         if: steps.detect.outputs.egress == 'true'
@@ -83,10 +94,10 @@ jobs:
             [ -n "$exe" ] && exempt+=(--enforce-exempt-executable "$exe")
           done < <(grep -o 'exe=[^ ]*' "$RUNNER_TEMP/diag/before/holders.txt" | cut -d= -f2 | sort -u)
           echo "exempt: ${exempt[*]}"
-          sudo "$PMG_DIR/pmg" --debug proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-exempt.log" "${exempt[@]}"
+          sudo env APP_LOG_LEVEL=debug APP_LOG_FILE="$RUNNER_TEMP/debug-exempt.log" "$PMG_DIR/pmg" proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-exempt.log" "${exempt[@]}"
           .github/diag/egress.sh exempt
           sudo "$PMG_DIR/pmg" proxy stop --state "$PMG_STATE" || true
-          sudo cp "$RUNNER_TEMP/diag-exempt.log" "$RUNNER_TEMP/diag/exempt/proxy.log"
+          sudo cp "$RUNNER_TEMP/debug-exempt.log" "$RUNNER_TEMP/diag/exempt/debug.log" || true
 
       - name: Show
         if: always() && steps.detect.outputs.egress == 'true'
@@ -94,10 +105,10 @@ jobs:
           sudo chmod -R a+r "$RUNNER_TEMP/diag"
           cd "$RUNNER_TEMP/diag"
           for f in before/holders.txt before/dns.txt before/sockets-inflight.txt pmg/sockets-inflight.txt; do echo "== $f"; head -40 "$f"; done
-          echo "== pmg diag lines"
-          grep -E "diag:|api.github.com" pmg/proxy.log | head -40 || true
-          echo "== exempt diag lines"
-          grep -E "diag:|api.github.com" exempt/proxy.log | head -20 || true
+          for p in pmg fix exempt; do
+            echo "== $p requests"; cat "$p/requests.txt" || true
+            echo "== $p diag lines"; grep -E "diag:|transparent:" "$p/debug.log" | cut -c1-400 | head -40 || true
+          done
 
       - name: Upload
         if: always() && steps.detect.outputs.egress == 'true'

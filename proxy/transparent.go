@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -277,6 +278,11 @@ func (ps *proxyServer) splice(client *transparentConn, host string, port uint16)
 	addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
 	diagIPs, diagErr := net.DefaultResolver.LookupNetIP(context.Background(), "ip", host)
 	log.Infof("diag: splice resolve %s -> %v err=%v client=%s orig=%s", host, diagIPs, diagErr, client.RemoteAddr(), client.orig)
+	if os.Getenv("PMG_DIAG_FIX") != "" && diagErr == nil && len(diagIPs) > 0 && client.orig.Dst.IsValid() &&
+		!client.orig.Dst.Addr().IsLoopback() && allLoopback(diagIPs) {
+		addr = client.orig.Dst.String()
+		log.Infof("diag: fix: %s resolves to loopback %v for the daemon, dialing the client's destination %s", host, diagIPs, addr)
+	}
 	upstream, err := ps.proxy.ConnectDial("tcp", addr)
 	if err != nil {
 		log.Warnf("transparent: dial %s for %s failed: %v", addr, client.RemoteAddr(), err)
@@ -491,4 +497,13 @@ func (d *diagFirstBytes) Read(p []byte) (int, error) {
 		log.Warnf("diag: splice upstream closed before any byte addr=%s remote=%s client=%s orig=%s err=%v", d.addr, d.remote, d.client, d.orig, err)
 	}
 	return n, err
+}
+
+func allLoopback(ips []netip.Addr) bool {
+	for _, ip := range ips {
+		if !ip.Unmap().IsLoopback() {
+			return false
+		}
+	}
+	return true
 }

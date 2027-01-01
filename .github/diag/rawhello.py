@@ -18,8 +18,13 @@ hello = outgoing.read()
 s = socket.create_connection((host, 443), timeout=10)
 peer, local = s.getpeername(), s.getsockname()
 s.sendall(hello)
+data = b""
 try:
-    data = s.recv(64)
+    while len(data) < 5:
+        chunk = s.recv(64)
+        if not chunk:
+            break
+        data += chunk
 except OSError as e:
     print(f"recv-error {e!r} peer={peer} local={local}")
     sys.exit(2)
