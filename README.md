@@ -272,7 +272,7 @@ Download the latest binary for your platform from the [Releases Page](https://gi
 <details>
 <summary><strong>Container Image (GHCR)</strong></summary>
 
-Prebuilt multi-arch (`linux/amd64`, `linux/arm64`) images are published to [GitHub Container Registry](https://github.com/safedep/pmg/pkgs/container/pmg) on every release. The image entrypoint is `pmg`.
+Prebuilt multi-arch (`linux/amd64`, `linux/arm64`) images are published to [GitHub Container Registry](https://github.com/safedep/pmg/pkgs/container/pmg) on every stable release. `latest` points to the highest stable release. The image entrypoint is `pmg`.
 
 The image also holds `/opt/safedep/pmg/bin` with `pmg`, `pmg-runc` and `pmg-entrypoint.sh`. A self-hosted CI runner image on Kubernetes copies that directory and uses the script as its entrypoint. See [PMG on Self-Hosted CI Runners in Kubernetes](https://docs.safedep.io/package-security/pmg/kubernetes-ci-runners).
 
@@ -283,6 +283,8 @@ docker pull ghcr.io/safedep/pmg:latest
 # Run any pmg command
 docker run --rm ghcr.io/safedep/pmg:latest version
 ```
+
+A tag in the registry can move to a different image. To verify an image and pin its digest, see [Container Image](docs/trust.md#container-image) in Trusting PMG.
 
 </details>
 

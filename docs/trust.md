@@ -13,6 +13,7 @@ The assertion in [2] cannot be *implicit*. If so, it breaks the entire security 
 - PMG is open source, built in public and reviewed by the community for verifiable source of truth
 - Publish GitHub provenance for checksum-listed release archives and MSI assets
 - Publish npm provenance for the launcher and platform packages
+- Publish GitHub provenance for the container image of each stable release
 - Develop multiple security layers to reduce dependence on any one control
 
 GitHub and npm attestations describe build provenance.
@@ -37,12 +38,11 @@ Installation channels have different verification properties.
 | `install.sh` or GitHub Action | The installer checks the archive checksum from the same release over TLS. It does not perform GitHub provenance verification. |
 | npm | The publish workflow requests provenance. Use `npm audit signatures` explicitly to verify installed local dependencies. |
 | Homebrew, mise, Chocolatey, or winget | Follow that channel's verification rules. A channel install is not evidence that the GitHub provenance command below ran. |
-| GHCR image | Buildx adds minimal registry provenance by default. The current container workflow has no GitHub artifact-attestation or explicit signing step. |
+| GHCR image | The release workflow publishes build provenance for the image digest. Verify the tag, then pin the verified digest. |
 | Source build | Review the source and build settings. Provenance verification does not establish byte-for-byte reproducibility. |
 
-The container `latest` tag also moves on main-branch pushes.
-Pin a reviewed image digest when you need a stable image identity.
-See [Docker build attestations](https://docs.docker.com/build/metadata/attestations/) for the registry provenance format.
+Buildx also adds minimal registry provenance to the image.
+See [Docker build attestations](https://docs.docker.com/build/metadata/attestations/) for that format.
 
 For a local source build, disable cgo as the release build does.
 The example uses a POSIX shell.
@@ -97,6 +97,25 @@ The attested subject is the archive or MSI, not a separate extracted binary.
 
 Other assets are `pmg_Linux_arm64.tar.gz`, the universal `pmg_Darwin_all.tar.gz`, `pmg_Windows_x86_64.zip`, and `pmg_Windows_x86_64.msi`.
 Use the actual downloaded path for each verification command.
+
+### Container Image
+
+The release workflow pushes `ghcr.io/safedep/pmg` for each stable release.
+No other workflow pushes the image.
+`latest` points to the highest stable release.
+A tag in the registry can move to a different image.
+So verify the tag and then use the digest that the verification checked.
+Images up to `v0.39.0` have no GitHub attestation.
+
+```sh
+RELEASE_TAG=$(gh release view -R safedep/pmg --json tagName --jq .tagName)
+gh attestation verify "oci://ghcr.io/safedep/pmg:$RELEASE_TAG" \
+  -R safedep/pmg --signer-workflow safedep/pmg/.github/workflows/goreleaser.yml \
+  --source-ref "refs/tags/$RELEASE_TAG" --format json > "pmg-image-$RELEASE_TAG.json"
+jq -r '.[0].verificationResult.statement.subject[0].digest.sha256' "pmg-image-$RELEASE_TAG.json"
+```
+
+Pin that digest, for example `FROM ghcr.io/safedep/pmg@sha256:<digest>`.
 
 ### npm Release
 

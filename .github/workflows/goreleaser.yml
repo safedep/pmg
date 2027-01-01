@@ -24,6 +24,11 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    outputs:
+      # true when this release is the highest stable tag. publish-container
+      # moves the latest image tag only then, for the same reasons as the
+      # major tag of the Action.
+      highest-stable: ${{ steps.check.outputs.move }}
     env:
       # Add a new value to git.ignore_tags in .goreleaser.yaml in the same change.
       PMG_ACTION_MOVING_TAG: v2
@@ -177,6 +182,84 @@ jobs:
             exit 1
           fi
           echo "${PMG_ACTION_MOVING_TAG} now points to ${GITHUB_REF_NAME} (${sha})"
+
+  # Stable releases only. No other workflow pushes the image. The job logs in
+  # with GHCR_PUSH_TOKEN, a secret of the npm-release environment. That
+  # environment needs an approval and accepts only protected refs. A workflow
+  # on another branch cannot get the token. The workflow token of this
+  # repository has the Read role on the package and cannot push. GHCR does not
+  # accept a fine-grained token. The secret is a classic token with the
+  # write:packages scope. It belongs to the account in the GHCR_PUSH_USER
+  # variable of the environment. That account can write only this package.
+  publish-container:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    environment: npm-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # to sign the provenance
+      attestations: write # to write the provenance
+    env:
+      IMAGE: ghcr.io/safedep/pmg
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Registry login
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ vars.GHCR_PUSH_USER }}
+          password: ${{ secrets.GHCR_PUSH_TOKEN }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push
+        id: build
+        shell: bash
+        env:
+          MOVE_LATEST: ${{ needs.release.outputs.highest-stable }}
+        run: |
+          tags=(-t "${IMAGE}:${GITHUB_REF_NAME}")
+          if [ "$MOVE_LATEST" = "true" ]; then
+            tags+=(-t "${IMAGE}:latest")
+          else
+            echo "::notice::The release job did not find ${GITHUB_REF_NAME} to be the highest stable tag. latest does not move."
+          fi
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            "${tags[@]}" \
+            --metadata-file "${RUNNER_TEMP}/build-metadata.json" \
+            .
+          digest=$(jq -r '."containerimage.digest"' "${RUNNER_TEMP}/build-metadata.json")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::buildx wrote no image digest. It wrote: ${digest}"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Run each platform of the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            docker run --rm --platform "$platform" "${IMAGE}@${DIGEST}" version
+          done
+
+      # A user checks this with gh attestation verify. See docs/trust.md.
+      - name: Attest image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
 
   test-installation:
     needs: release
