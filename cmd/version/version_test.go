@@ -1,10 +1,13 @@
 package version
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/internal/updatecheck"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUpdateLine(t *testing.T) {
@@ -52,4 +55,31 @@ func TestUpdateLine(t *testing.T) {
 			assert.Equal(t, tt.want, updateLine(tt.report))
 		})
 	}
+}
+
+// The SafeDep CLI reads the use cases of pmg from its version document to
+// know which endpoint use case pmg serves. The document reads no saved update
+// answer, so it is the same on each run.
+func TestVersionJSONOutputIsTheContractDocument(t *testing.T) {
+	var stdout bytes.Buffer
+	cmd := NewVersionCommand()
+	cmd.SetArgs([]string{"-o", "json"})
+	cmd.SetOut(&stdout)
+	require.NoError(t, cmd.Execute())
+
+	v, err := toolcontract.DecodeVersion(stdout.Bytes())
+	require.NoError(t, err)
+	assert.Equal(t, "pmg", v.Tool)
+	assert.Equal(t, []string{toolcontract.UseCasePackages}, v.UseCases)
+	c, err := toolcontract.ParseContract(v.Contract)
+	require.NoError(t, err)
+	assert.Equal(t, toolcontract.CurrentMajor, c.Major)
+}
+
+func TestVersionRejectsAnUnknownOutputFormat(t *testing.T) {
+	cmd := NewVersionCommand()
+	cmd.SetArgs([]string{"-o", "yaml"})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	assert.ErrorContains(t, cmd.Execute(), `unknown output format "yaml"`)
 }

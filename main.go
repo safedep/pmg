@@ -28,6 +28,7 @@ import (
 	"github.com/safedep/pmg/internal/analytics"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/cloudpolicy"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/eventlog"
 	"github.com/safedep/pmg/internal/ui"
 	"github.com/safedep/pmg/internal/updatecheck"
@@ -55,9 +56,19 @@ func main() {
 		TraverseChildren: true,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
 			// Each exit path below runs the exit hook, and the hook starts the
-			// background sync. A local-only status run must start none.
-			if setup.LocalOnly(cmd) {
+			// background sync. A local-only status run must start none. A
+			// caller of -o json waits for the end of the process, so a
+			// detached sync child must not outlive it.
+			jsonOutput := contract.JSONRequested(cmd)
+			if setup.LocalOnly(cmd) || jsonOutput {
 				audit.SuppressBackgroundSync()
+			} else {
+				// A local-only run and a JSON document promise no network call,
+				// so they queue no telemetry. Analytics are best-effort. Do not
+				// flush on exit because the PostHog client can block the CLI
+				// while it drains its queue.
+				analytics.TrackCommandRun()
+				analytics.TrackCI()
 			}
 
 			// Always set this first because we will override the log
@@ -72,8 +83,9 @@ func main() {
 				setLogEnv("APP_LOG_LEVEL", "debug")
 			}
 
-			// Skip stdout logging when debugging is not enabled
-			if !debug {
+			// Skip stdout logging when debugging is not enabled. Under -o json,
+			// stdout holds only the document, so debug logs go to --log only.
+			if !debug || jsonOutput {
 				setLogEnv("APP_LOG_SKIP_STDOUT_LOGGER", "true")
 			}
 
@@ -110,35 +122,19 @@ func main() {
 			// config-dependent initialization (event logging, audit) runs, so a
 			// managed flag like --skip-event-log cannot take effect first.
 			if err := config.RejectManagedFlagOverrides(cmd); err != nil {
-				ui.ErrorExit(err)
+				setup.ExitBeforeRun(cmd, err)
 			}
 
 			if err := config.InitError(); err != nil {
-				ui.ErrorExit(err)
+				setup.ExitBeforeRun(cmd, err)
 			}
 
-			// Initialize event logging
-			var eventlogErr error
-			if logFile != "" {
-				// If a custom log file is specified, use it for event logging too
-				eventlogErr = eventlog.InitializeWithFile(logFile)
-			} else {
-				// Otherwise use the default log directory
-				eventlogErr = eventlog.Initialize()
-			}
-
-			if eventlogErr != nil {
-				ui.ErrorExit(eventlogInitError(eventlogErr))
-			}
-
-			if endpointIDCheckWanted(cmd) {
-				if err := audit.CheckEndpointID(config.Get()); err != nil {
-					ui.ErrorExit(err)
-				}
-			}
-
-			if err := audit.Initialize(config.Get()); err != nil {
-				ui.ErrorExit(err)
+			// A read-only command logs no event, so it writes no event log
+			// and opens no sync database. Under -o json only a setup report
+			// changes the machine. The other documents only read, so an event
+			// log that pmg cannot open must not stop them.
+			if !setup.ReadOnly(cmd) && (!jsonOutput || setup.WritesReport(cmd)) {
+				initAudit(cmd)
 			}
 
 			// The proxy daemon delivers events itself (periodic sync + shutdown
@@ -166,7 +162,7 @@ func main() {
 				cloudpolicy.Global().LoadAtStart(config.Get())
 			}
 			if err := config.RejectCloudPolicyFlagOverrides(cmd); err != nil {
-				ui.ErrorExit(err)
+				setup.ExitBeforeRun(cmd, err)
 			}
 
 			config.FinalizeDependencyCooldownOverride()
@@ -227,6 +223,7 @@ func main() {
 	cmd.AddCommand(version.NewVersionCommand())
 	cmd.AddCommand(setup.NewSetupCommand())
 	cmd.AddCommand(setup.NewRemoveCommand())
+	cmd.AddCommand(setup.NewStatusCommand())
 	cmd.AddCommand(sandboxCmd.NewCommand())
 	cmd.AddCommand(cloud.NewCloudCommand())
 	cmd.AddCommand(configCmd.NewConfigCommand())
@@ -266,11 +263,6 @@ func main() {
 	ui.SetExitHook(cleanup)
 	defer cleanup()
 
-	// Analytics are best-effort. Do not flush on exit because the PostHog
-	// client can block the CLI while draining its queue.
-	analytics.TrackCommandRun()
-	analytics.TrackCI()
-
 	if err := cmd.Execute(); err != nil {
 		cleanup()
 		type exitCoder interface{ ExitCode() int }
@@ -278,6 +270,33 @@ func main() {
 			os.Exit(ec.ExitCode())
 		}
 		os.Exit(1)
+	}
+}
+
+// initAudit starts the event log and the audit sinks. Event logging is
+// mandatory, so a failure ends the command.
+func initAudit(cmd *cobra.Command) {
+	var eventlogErr error
+	if logFile != "" {
+		// If a custom log file is specified, use it for event logging too
+		eventlogErr = eventlog.InitializeWithFile(logFile)
+	} else {
+		// Otherwise use the default log directory
+		eventlogErr = eventlog.Initialize()
+	}
+
+	if eventlogErr != nil {
+		setup.ExitBeforeRun(cmd, eventlogInitError(eventlogErr))
+	}
+
+	if endpointIDCheckWanted(cmd) {
+		if err := audit.CheckEndpointID(config.Get()); err != nil {
+			setup.ExitBeforeRun(cmd, err)
+		}
+	}
+
+	if err := audit.Initialize(config.Get()); err != nil {
+		setup.ExitBeforeRun(cmd, err)
 	}
 }
 

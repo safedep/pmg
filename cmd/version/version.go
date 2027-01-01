@@ -10,6 +10,7 @@ import (
 	"github.com/safedep/dry/usefulerror"
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/errcodes"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/ui"
 	"github.com/safedep/pmg/internal/updatecheck"
 	"github.com/safedep/pmg/internal/version"
@@ -18,11 +19,18 @@ import (
 
 func NewVersionCommand() *cobra.Command {
 	var check, asJSON bool
+	var output *contract.Format
 
 	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Show version and build information",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// The version document of the tool contract holds build facts
+			// only. It reads no saved update answer and makes no network call.
+			if output.JSON() {
+				return contract.Write(cmd.OutOrStdout(), contract.Version())
+			}
+
 			report, err := updateReport(cmd, check)
 			if err != nil {
 				ui.ErrorExit(err)
@@ -49,6 +57,7 @@ func NewVersionCommand() *cobra.Command {
 
 	cmd.Flags().BoolVar(&check, "check", false, "Ask GitHub for the latest pmg release now")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the version and update status as JSON")
+	output = contract.AddOutputFlag(cmd)
 	return cmd
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/internal/platform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,7 +60,17 @@ func TestSystemShimManagerInstallAndRemove(t *testing.T) {
 	assert.Contains(t, string(profile), mgr.GetBinDir())
 	assert.Contains(t, string(profile), platform.SystemProfileMarker)
 
+	footprint := mgr.Footprint()
+	assert.Contains(t, footprint, toolcontract.Wrote{Kind: toolcontract.WroteDirectory, Path: SystemBinDir(), Scope: toolcontract.ScopeSystem})
+	assert.Contains(t, footprint, toolcontract.Wrote{Kind: toolcontract.WroteFile, Path: npmShim, Scope: toolcontract.ScopeSystem})
+	assert.Contains(t, footprint, toolcontract.Wrote{Kind: toolcontract.WroteFile, Path: SystemProfilePath(), Scope: toolcontract.ScopeSystem})
+
+	// A second system install with nothing to change must not write: not the
+	// shims, not their folder and not the profile.d file.
+	old := setOldTimes(t, SystemBinDir(), npmShim, SystemProfilePath())
 	require.NoError(t, mgr.Install())
+	assertTimes(t, old, SystemBinDir(), npmShim, SystemProfilePath())
+	assert.Equal(t, footprint, mgr.Footprint())
 	profile2, err := os.ReadFile(SystemProfilePath())
 	require.NoError(t, err)
 	assert.Equal(t, string(profile), string(profile2))
@@ -67,6 +78,7 @@ func TestSystemShimManagerInstallAndRemove(t *testing.T) {
 	require.NoError(t, mgr.Remove())
 	assert.False(t, SystemShimsInstalled())
 	assert.False(t, SystemProfileInstalled())
+	assert.Empty(t, mgr.Footprint())
 	require.NoError(t, mgr.Remove())
 }
 
@@ -234,4 +246,59 @@ func TestInstallValidatesExecutableAndRemoveDoesNot(t *testing.T) {
 
 	require.Error(t, mgr.Install(), "install must reject a binary other users cannot execute")
 	require.NoError(t, mgr.Remove(), "remove must work even when the binary fails validation")
+}
+
+// A system shim with the right content stays only when no other account can
+// change it. A chown does not revoke a write handle that another account
+// opened before it, so any other shim is replaced by a new file.
+func TestSystemInstallReplacesAMatchingShimThatOthersCanChange(t *testing.T) {
+	tests := []struct {
+		name  string
+		plant func(t *testing.T, shimPath string, content []byte)
+	}{
+		{"owned by another account", func(t *testing.T, shimPath string, content []byte) {
+			if os.Geteuid() != 0 {
+				t.Skip("only root can give a file to another account")
+			}
+			require.NoError(t, os.WriteFile(shimPath, content, 0o755))
+			require.NoError(t, os.Chown(shimPath, 1, 1))
+		}},
+		{"group writable", func(t *testing.T, shimPath string, content []byte) {
+			require.NoError(t, os.WriteFile(shimPath, content, 0o755))
+			require.NoError(t, os.Chmod(shimPath, 0o775))
+		}},
+		{"hard link from another name", func(t *testing.T, shimPath string, content []byte) {
+			require.NoError(t, os.WriteFile(shimPath, content, 0o755))
+			require.NoError(t, os.Link(shimPath, filepath.Join(filepath.Dir(shimPath), "..", "kept")))
+		}},
+		{"symbolic link to a file with the content", func(t *testing.T, shimPath string, content []byte) {
+			target := filepath.Join(filepath.Dir(shimPath), "..", "target")
+			require.NoError(t, os.WriteFile(target, content, 0o755))
+			require.NoError(t, os.Symlink(target, shimPath))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useSystemPaths(t, t.TempDir())
+			mgr, err := NewSystemShimManager()
+			require.NoError(t, err)
+			require.NoError(t, mgr.Install())
+
+			shimPath := filepath.Join(SystemBinDir(), "npm")
+			content, err := os.ReadFile(shimPath)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(shimPath))
+			tt.plant(t, shimPath, content)
+			planted, err := os.Lstat(shimPath)
+			require.NoError(t, err)
+
+			require.NoError(t, mgr.Install())
+
+			info, err := os.Lstat(shimPath)
+			require.NoError(t, err)
+			assert.True(t, info.Mode().IsRegular())
+			assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+			assert.False(t, os.SameFile(planted, info), "the planted file must not stay the shim")
+		})
+	}
 }

@@ -4,10 +4,11 @@ package shim
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
-	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
+	"github.com/safedep/pmg/internal/alias"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/platform"
 )
 
@@ -39,22 +40,19 @@ func (m *ShimManager) installPath() error { return m.addPathToShells() }
 func (m *ShimManager) removePath() error { return m.removePathFromShells() }
 
 func (m *ShimManager) pathInstalled() (bool, error) {
-	for _, shell := range m.config.Shells {
-		for _, configPath := range shell.CandidateRcFiles(m.config.HomeDir) {
-			data, err := os.ReadFile(configPath)
-			if err != nil {
-				if os.IsNotExist(err) {
-					continue
-				}
-				log.Warnf("Warning: could not read %s (%s)", configPath, err)
-				continue
-			}
+	return len(m.rcFilesWithPath()) > 0, nil
+}
 
-			if strings.Contains(string(data), shimMarker) {
-				return true, nil
-			}
-		}
+func (m *ShimManager) userPathFootprint() []toolcontract.Wrote {
+	var entries []toolcontract.Wrote
+	for _, path := range m.rcFilesWithPath() {
+		entries = append(entries, toolcontract.Wrote{Kind: contract.WroteShellBlock, Path: path})
 	}
+	return entries
+}
 
-	return false, nil
+func (m *ShimManager) rcFilesWithPath() []string {
+	return alias.RcFilesWith(m.config.Shells, m.config.HomeDir, func(line string) bool {
+		return strings.Contains(line, shimMarker)
+	})
 }

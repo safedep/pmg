@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/safedep/dry/toolcontract"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -113,9 +116,31 @@ func TestAliasInstallIdempotent(t *testing.T) {
 
 	mgr := newTestAliasManager(t, testConfigDir(t, home))
 	require.NoError(t, mgr.Install())
-	require.NoError(t, mgr.Install())
 
-	data, err := os.ReadFile(filepath.Join(home, ".zshrc"))
+	zshrc := filepath.Join(home, ".zshrc")
+	rcPath := mgr.GetRcPath()
+	wantFootprint := []toolcontract.Wrote{
+		{Kind: toolcontract.WroteFile, Path: rcPath, Scope: toolcontract.ScopeUser},
+		{Kind: contract.WroteShellBlock, Path: zshrc, Scope: toolcontract.ScopeUser},
+	}
+	footprint, err := mgr.Footprint()
+	require.NoError(t, err)
+	assert.Equal(t, wantFootprint, footprint)
+
+	// A second install with nothing to change must not write the alias file
+	// or the shell startup file.
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, p := range []string{rcPath, zshrc} {
+		require.NoError(t, os.Chtimes(p, old, old))
+	}
+	require.NoError(t, mgr.Install())
+	for _, p := range []string{rcPath, zshrc} {
+		info, err := os.Stat(p)
+		require.NoError(t, err)
+		assert.Equal(t, old, info.ModTime(), "%s changed", p)
+	}
+
+	data, err := os.ReadFile(zshrc)
 	require.NoError(t, err)
 
 	count := 0
@@ -169,6 +194,48 @@ func TestAliasDetectionIgnoresUnrelatedRcPaths(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "my-pmg.rc")
 	assert.NotContains(t, string(data), aliasSourceMarker)
+}
+
+// pmg status reads an alias setup as protection. A source line whose alias
+// file is gone defines no alias, so it must not count.
+func TestAliasIsInstalledNeedsTheAliasFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SUDO_USER", "")
+	t.Setenv("SHELL", "/bin/zsh")
+	mgr := newTestAliasManager(t, testConfigDir(t, home))
+	require.NoError(t, mgr.Install())
+
+	installed, err := mgr.IsInstalled()
+	require.NoError(t, err)
+	assert.True(t, installed)
+
+	require.NoError(t, os.Remove(mgr.GetRcPath()))
+	installed, err = mgr.IsInstalled()
+	require.NoError(t, err)
+	assert.False(t, installed)
+}
+
+// pmg setup remove -o json tells a fleet whether the shells still load the
+// aliases. A shell file that pmg cannot clean must fail the removal, and the
+// other steps still run.
+func TestAliasRemoveReportsAShellFileItCannotClean(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SUDO_USER", "")
+	t.Setenv("SHELL", "/bin/zsh")
+	mgr := newTestAliasManager(t, testConfigDir(t, home))
+	require.NoError(t, mgr.Install())
+
+	zshrc := filepath.Join(home, ".zshrc")
+	require.NoError(t, os.Remove(zshrc))
+	require.NoError(t, os.Mkdir(zshrc, 0o755))
+
+	err := mgr.Remove()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), zshrc)
+	assert.NoFileExists(t, mgr.GetRcPath())
 }
 
 func TestAliasInstallReplacesStaleSourceLine(t *testing.T) {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -1522,6 +1523,12 @@ func writeTemplateConfigFile(configFilePath string) error {
 		return err
 	}
 
+	// A second install must not touch a config file that already holds the
+	// merged template.
+	if existing, err := os.ReadFile(configFilePath); err == nil && bytes.Equal(existing, data) {
+		return nil
+	}
+
 	if err := os.WriteFile(configFilePath, data, 0o644); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
@@ -1546,6 +1553,11 @@ func templateConfigContent(path string) ([]byte, error) {
 		return nil, fmt.Errorf("failed to merge config: %w", err)
 	}
 
+	// The merge adds a line end on each pass. A file that the merge changes
+	// in no other way stays as it is, so a second install writes nothing.
+	if bytes.Equal(bytes.TrimRight(merged, "\n"), bytes.TrimRight(existingConfig, "\n")) {
+		return existingConfig, nil
+	}
 	return merged, nil
 }
 

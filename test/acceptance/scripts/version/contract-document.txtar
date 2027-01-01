@@ -1,0 +1,9 @@
+# guarantee: pmg version -o json prints the version document of the SafeDep
+# tool contract: the tool, the version, the contract and the use cases. This
+# needs no network or backend, so it runs in every mode.
+
+exec pmg version -o json
+stdout '"tool": "pmg"'
+stdout '"contract": "safedep.tool/1"'
+stdout '"packages"'
+! stdout 'Version:'

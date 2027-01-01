@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/internal/doctor"
@@ -406,4 +407,20 @@ func TestCutSummaryDetails(t *testing.T) {
 			assert.Equal(t, tt.want, cutSummaryDetails(tt.results))
 		})
 	}
+}
+
+// pmg status runs the checks without the write probe. A probe file changes
+// the event log directory, and pmg status must not write outside the state
+// and cache folders of pmg.
+func TestCheckEventLogDirResultWithoutProbeLeavesTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(dir, old, old))
+
+	result := checkEventLogDirResult(false, dir, dir, false)
+
+	assert.Equal(t, doctor.StatusPass, result.Status)
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, old, info.ModTime())
 }

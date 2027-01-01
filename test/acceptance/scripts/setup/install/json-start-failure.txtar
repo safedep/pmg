@@ -1,0 +1,20 @@
+# guarantee: under -o json, stdout holds only the JSON document. When pmg
+# fails before setup runs, such as on an event log that it cannot open, pmg
+# setup install -o json still prints one report. --debug does not write to
+# stdout. This needs no network or backend, so it runs in every mode.
+
+env HOME=$WORK/home
+env XDG_CONFIG_HOME=$WORK/home/.config
+env XDG_DATA_HOME=$WORK/home/.local/share
+
+! exec pmg --log $WORK/blocker/pmg.log setup install -o json
+stdout '"schema": "safedep.tool.report/1"'
+stdout '"result": "failed"'
+stdout '"changed": false'
+
+! exec pmg --debug status -o json
+stdout '\A\{'
+! stdout 'Command: pmg'
+
+-- blocker --
+a file, so pmg cannot create a folder here

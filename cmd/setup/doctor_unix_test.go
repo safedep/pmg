@@ -23,23 +23,31 @@ func TestShadowedFixIsEmptyOffWindows(t *testing.T) {
 }
 
 // os.Chmod cannot make a directory unwritable on Windows, so the probe
-// succeeds there and the failure path never runs.
+// succeeds there and the failure path never runs. pmg status checks without
+// the probe file, and must still see the folder that every other command
+// fails on.
 func TestCheckEventLogDirResultUnwritable(t *testing.T) {
 	configDir := "/home/dev/.config/safedep/pmg"
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: directory permissions are not enforced")
 	}
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o555))
-	t.Cleanup(func() {
-		require.NoError(t, os.Chmod(dir, 0o755))
-	})
-
-	result := checkEventLogDirResult(false, dir, configDir)
-	assert.Equal(t, doctor.StatusFail, result.Status)
-	assert.Equal(t, "Event log directory not writable", result.Message)
 	_, expectedFix := config.UnwritableConfigDirRemedy(configDir)
-	assert.Equal(t, expectedFix, result.Fix)
+	// 0o555 has no write permission. 0o600 has no search permission, so no
+	// file can be created in it either.
+	for _, mode := range []os.FileMode{0o555, 0o600} {
+		dir := t.TempDir()
+		require.NoError(t, os.Chmod(dir, mode))
+		t.Cleanup(func() {
+			require.NoError(t, os.Chmod(dir, 0o755))
+		})
+
+		for _, probe := range []bool{true, false} {
+			result := checkEventLogDirResult(false, dir, configDir, probe)
+			assert.Equal(t, doctor.StatusFail, result.Status, "mode %o, probe %t", mode, probe)
+			assert.Equal(t, "Event log directory not writable", result.Message, "mode %o, probe %t", mode, probe)
+			assert.Equal(t, expectedFix, result.Fix, "mode %o, probe %t", mode, probe)
+		}
+	}
 }
 
 // A managed config that PMG ignores drops global_lockdown on the machine,

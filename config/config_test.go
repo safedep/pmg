@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -303,6 +304,20 @@ func TestWriteTemplateConfigMergesExistingConfig(t *testing.T) {
 	assert.Contains(t, raw, "proxy:")
 	assert.Contains(t, raw, "sandbox:")
 	assert.Contains(t, raw, "verbosity:")
+
+	// A second install finds nothing to merge, so it must not touch the
+	// file. A rewrite changes the file time, and the setup report would
+	// say that the install changed something.
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(configPath, old, old))
+	require.NoError(t, WriteTemplateConfig())
+
+	again, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(again))
+	info, err := os.Stat(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, old, info.ModTime())
 }
 
 func TestWriteTemplateConfigCreatesNewFile(t *testing.T) {

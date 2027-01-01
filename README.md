@@ -405,6 +405,7 @@ PMG publishes build provenance for its release archives and npm packages.
 - [Kernel Enforcement (Linux)](docs/persistent-proxy.md#kernel-enforcement-linux)
 - [Certificate Authority](docs/cert.md)
 - [System Install](docs/system-install.md)
+- [Machine-readable Commands](docs/tool-contract.md)
 - [Windows Support](docs/windows-support.md)
 - [GitHub Action](docs/github-action.md)
 - [Sandbox install for package managers](docs/sandbox.md)

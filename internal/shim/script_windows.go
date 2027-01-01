@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/safedep/pmg/internal/platform"
 )
 
@@ -86,4 +89,16 @@ func (m *ShimManager) removePath() error { return platform.UserPath.Remove(m.con
 
 func (m *ShimManager) pathInstalled() (bool, error) {
 	return platform.UserPath.Contains(m.config.BinDir)
+}
+
+func (m *ShimManager) userPathFootprint() []toolcontract.Wrote {
+	installed, err := m.pathInstalled()
+	if err != nil {
+		log.Warnf("failed to read the PATH of the user: %v", err)
+		return nil
+	}
+	if !installed {
+		return nil
+	}
+	return []toolcontract.Wrote{{Kind: contract.WrotePathEntry, Path: m.config.BinDir}}
 }

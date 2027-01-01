@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/internal/alias"
+	"github.com/safedep/pmg/internal/contract"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,7 +93,27 @@ func TestShimManagerInstallIdempotent(t *testing.T) {
 	})
 
 	require.NoError(t, mgr.Install())
+	npmShim := filepath.Join(binDir, "npm")
+	wantFootprint := []toolcontract.Wrote{
+		{Kind: toolcontract.WroteDirectory, Path: binDir, Scope: toolcontract.ScopeUser},
+		{Kind: toolcontract.WroteFile, Path: npmShim, Scope: toolcontract.ScopeUser},
+		{Kind: contract.WroteShellBlock, Path: bashrc, Scope: toolcontract.ScopeUser},
+	}
+	assert.Equal(t, wantFootprint, mgr.Footprint())
+
+	// A second install with nothing to change must not write. A rewrite
+	// changes the file time, and the setup report would say changed.
+	old := setOldTimes(t, binDir, npmShim, bashrc)
 	require.NoError(t, mgr.Install())
+	assertTimes(t, old, binDir, npmShim, bashrc)
+	assert.Equal(t, wantFootprint, mgr.Footprint())
+
+	// A kept shim still gets its mode back, so other shells can run it.
+	require.NoError(t, os.Chmod(npmShim, 0o700))
+	require.NoError(t, mgr.Install())
+	info, err := os.Stat(npmShim)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
 
 	content, err := os.ReadFile(bashrc)
 	require.NoError(t, err)
@@ -102,6 +125,26 @@ func TestShimManagerInstallIdempotent(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, count, "PATH export should appear exactly once")
+}
+
+// setOldTimes moves the file time of each path an hour back, so a later
+// write shows even within the time resolution of the file system.
+func setOldTimes(t *testing.T, paths ...string) time.Time {
+	t.Helper()
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, p := range paths {
+		require.NoError(t, os.Chtimes(p, old, old))
+	}
+	return old
+}
+
+func assertTimes(t *testing.T, want time.Time, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		info, err := os.Lstat(p)
+		require.NoError(t, err)
+		assert.Equal(t, want, info.ModTime(), "%s changed", p)
+	}
 }
 
 // os.RemoveAll under a file parent returns nil on Windows, so this only

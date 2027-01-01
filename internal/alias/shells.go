@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/safedep/dry/log"
 
 	"github.com/safedep/pmg/internal/platform"
 )
@@ -130,6 +133,27 @@ func singleRcFile(path string, create bool) ([]string, error) {
 	}
 
 	return []string{path}, nil
+}
+
+// RcFilesWith returns each candidate rc file of shells under homeDir that
+// holds a line for which match is true. It skips a file that it cannot read.
+func RcFilesWith(shells []Shell, homeDir string, match func(line string) bool) []string {
+	var files []string
+	for _, shell := range shells {
+		for _, path := range shell.CandidateRcFiles(homeDir) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				if !os.IsNotExist(err) {
+					log.Warnf("Warning: could not read %s (%s)", path, err)
+				}
+				continue
+			}
+			if slices.ContainsFunc(strings.Split(string(data), "\n"), match) {
+				files = append(files, path)
+			}
+		}
+	}
+	return files
 }
 
 // RewriteFileDroppingLines rewrites path, removing every line for which drop

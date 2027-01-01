@@ -1,6 +1,7 @@
 package alias
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -8,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/pmg/config"
+	"github.com/safedep/pmg/internal/contract"
 )
 
 // LegacyRcFileName is the pre-XDG alias file in $HOME. RcFileName is a suffix
@@ -68,27 +71,20 @@ func NewDefaultRcFileManager(configDir, rcFileName string) (*defaultRcFileManage
 	}, nil
 }
 
-// Create creates the RC file with the given aliases.
+// Create writes the RC file with the given aliases. It writes nothing when
+// the file already holds them, so a second install does not change the file.
 func (m *defaultRcFileManager) Create(aliases []string) (string, error) {
 	rcPath := m.GetRcPath()
+	content := []byte(strings.Join(aliases, ""))
+	if data, err := os.ReadFile(rcPath); err == nil && bytes.Equal(data, content) {
+		return rcPath, nil
+	}
+
 	if err := os.MkdirAll(filepath.Dir(rcPath), 0o755); err != nil {
 		return "", fmt.Errorf("failed to create alias file directory: %w", err)
 	}
-
-	f, err := os.Create(rcPath)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		if err := f.Close(); err != nil {
-			log.Warnf("failed to close rc file %s: %v", rcPath, err)
-		}
-	}()
-
-	for _, alias := range aliases {
-		if _, err := f.WriteString(alias); err != nil {
-			return "", fmt.Errorf("failed to write alias: %w", err)
-		}
+	if err := os.WriteFile(rcPath, content, 0o644); err != nil {
+		return "", fmt.Errorf("failed to write alias file: %w", err)
 	}
 	return rcPath, nil
 }
@@ -152,15 +148,14 @@ func (a *AliasManager) Install() error {
 
 // Remove deletes the RC file and removes source lines from shell configurations.
 func (a *AliasManager) Remove() error {
-	if err := a.rcFileManager.Remove(); err != nil {
-		log.Warnf("Warning: %v", err)
+	// Each step runs, and each failure reaches the caller, so a setup report
+	// does not say that a shell still loads aliases after a removal.
+	rcErr := a.rcFileManager.Remove()
+	shellErr := a.removeSourceLinesFromShells()
+	if shellErr != nil {
+		shellErr = fmt.Errorf("failed to clean shell configs: %w", shellErr)
 	}
-
-	if err := a.removeSourceLinesFromShells(); err != nil {
-		return fmt.Errorf("failed to clean shell configs: %w", err)
-	}
-
-	return nil
+	return errors.Join(rcErr, shellErr)
 }
 
 // GetRcPath returns the path to the alias RC file managed by AliasManager.
@@ -168,38 +163,38 @@ func (a *AliasManager) GetRcPath() string {
 	return a.rcFileManager.GetRcPath()
 }
 
-// IsInstalled checks if the PMG aliases are sourced in any of the shell config files.
+// IsInstalled reports whether a shell config file sources the alias file and
+// the alias file exists. A source line without the file defines no alias.
 func (a *AliasManager) IsInstalled() (bool, error) {
 	homeDir, err := config.UserHomeDir()
 	if err != nil {
 		return false, err
 	}
 
-	for _, shell := range a.config.Shells {
-		for _, configPath := range shell.CandidateRcFiles(homeDir) {
-			data, err := os.ReadFile(configPath)
-			if err != nil {
-				if os.IsNotExist(err) {
-					continue
-				}
+	return fileExists(a.GetRcPath()) && len(RcFilesWith(a.config.Shells, homeDir, isAliasSourceLine)) > 0, nil
+}
 
-				log.Warnf("Warning: could not read %s (%s)", configPath, err)
-				continue
-			}
-
-			for _, line := range strings.Split(string(data), "\n") {
-				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "#") {
-					continue
-				}
-				if strings.Contains(trimmed, aliasSourceMarker) {
-					return true, nil
-				}
-			}
-		}
+// Footprint names the entries that the aliases own: the alias file and the
+// source block in each shell startup file.
+func (a *AliasManager) Footprint() ([]toolcontract.Wrote, error) {
+	homeDir, err := config.UserHomeDir()
+	if err != nil {
+		return nil, err
 	}
 
-	return false, nil
+	var entries []toolcontract.Wrote
+	if rcPath := a.GetRcPath(); fileExists(rcPath) {
+		entries = append(entries, toolcontract.Wrote{Kind: toolcontract.WroteFile, Path: rcPath, Scope: toolcontract.ScopeUser})
+	}
+	for _, path := range RcFilesWith(a.config.Shells, homeDir, isAliasSourceLine) {
+		entries = append(entries, toolcontract.Wrote{Kind: contract.WroteShellBlock, Path: path, Scope: toolcontract.ScopeUser})
+	}
+	return entries, nil
+}
+
+func isAliasSourceLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return !strings.HasPrefix(trimmed, "#") && strings.Contains(trimmed, aliasSourceMarker)
 }
 
 // buildAliases creates the alias strings for all configured package managers.
@@ -243,15 +238,15 @@ func (a *AliasManager) removeSourceLinesFromShells() error {
 		return err
 	}
 
+	var errs []error
 	for _, shell := range a.config.Shells {
 		for _, configPath := range shell.CandidateRcFiles(homeDir) {
 			if err := RewriteFileDroppingLines(configPath, dropAliasSourceLine); err != nil {
-				log.Warnf("Warning: failed to update %s: %s", configPath, err)
+				errs = append(errs, fmt.Errorf("failed to update %s: %w", configPath, err))
 			}
 		}
 	}
-
-	return nil
+	return errors.Join(errs...)
 }
 
 // dropAliasSourceLine reports whether a shell rc line is one pmg wrote to
