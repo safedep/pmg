@@ -111,9 +111,11 @@ Images up to `v0.39.0` have no GitHub attestation.
 RELEASE_TAG=$(gh release view -R safedep/pmg --json tagName --jq .tagName)
 gh attestation verify "oci://ghcr.io/safedep/pmg:$RELEASE_TAG" \
   -R safedep/pmg --signer-workflow safedep/pmg/.github/workflows/goreleaser.yml \
-  --source-ref "refs/tags/$RELEASE_TAG" --format json > "pmg-image-$RELEASE_TAG.json"
-jq -r '.[0].verificationResult.statement.subject[0].digest.sha256' "pmg-image-$RELEASE_TAG.json"
+  --source-ref "refs/tags/$RELEASE_TAG" --format json > "pmg-image-$RELEASE_TAG.json" &&
+  jq -r '.[0].verificationResult.statement.subject[0].digest.sha256' "pmg-image-$RELEASE_TAG.json"
 ```
+
+The `jq` command runs only when the verification passes.
 
 Pin that digest, for example `FROM ghcr.io/safedep/pmg@sha256:<digest>`.
 
