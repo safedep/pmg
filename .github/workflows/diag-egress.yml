@@ -1,0 +1,108 @@
+name: Diag egress runner
+
+# Throwaway diagnostic. Some hosted runners point /etc/resolv.conf at a local
+# egress resolver that answers api.github.com with 127.0.0.2. Each job checks
+# which kind of runner it got. On an egress runner it records the forwarder,
+# then the same requests under PMG, then under PMG with the forwarder exempt.
+on:
+  push:
+    branches:
+      - claude/diag-pmg-tls
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    name: hunt ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    steps:
+      - name: Detect an egress runner
+        id: detect
+        run: |
+          {
+            echo "PMG_DIR=${RUNNER_TEMP}/pmg"
+            echo "PMG_STATE=${RUNNER_TEMP}/pmg-state.json"
+          } >> "$GITHUB_ENV"
+          if grep -q repoint-resolv-conf /etc/resolv.conf; then
+            echo "egress=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::egress runner"
+          else
+            echo "egress=false" >> "$GITHUB_OUTPUT"
+          fi
+          cat /etc/resolv.conf
+
+      - name: Checkout
+        if: steps.detect.outputs.egress == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        if: steps.detect.outputs.egress == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the instrumented PMG
+        if: steps.detect.outputs.egress == 'true'
+        run: |
+          mkdir -p "$PMG_DIR"
+          CGO_ENABLED=0 go build -o "$PMG_DIR/pmg" .
+          sudo "$PMG_DIR/pmg" setup cert install --system
+
+      - name: Before PMG
+        if: steps.detect.outputs.egress == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/diag/egress.sh before
+
+      - name: Under PMG
+        if: steps.detect.outputs.egress == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo "$PMG_DIR/pmg" --debug proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-pmg.log"
+          .github/diag/egress.sh pmg
+          sudo "$PMG_DIR/pmg" proxy stop --state "$PMG_STATE" || true
+          sudo cp "$RUNNER_TEMP/diag-pmg.log" "$RUNNER_TEMP/diag/pmg/proxy.log"
+
+      - name: Under PMG with the forwarder exempt
+        if: steps.detect.outputs.egress == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          exempt=()
+          while read -r exe; do
+            [ -n "$exe" ] && exempt+=(--enforce-exempt-executable "$exe")
+          done < <(grep -o 'exe=[^ ]*' "$RUNNER_TEMP/diag/before/holders.txt" | cut -d= -f2 | sort -u)
+          echo "exempt: ${exempt[*]}"
+          sudo "$PMG_DIR/pmg" --debug proxy start --daemon --enforce --state "$PMG_STATE" --log-file "$RUNNER_TEMP/diag-exempt.log" "${exempt[@]}"
+          .github/diag/egress.sh exempt
+          sudo "$PMG_DIR/pmg" proxy stop --state "$PMG_STATE" || true
+          sudo cp "$RUNNER_TEMP/diag-exempt.log" "$RUNNER_TEMP/diag/exempt/proxy.log"
+
+      - name: Show
+        if: always() && steps.detect.outputs.egress == 'true'
+        run: |
+          sudo chmod -R a+r "$RUNNER_TEMP/diag"
+          cd "$RUNNER_TEMP/diag"
+          for f in before/holders.txt before/dns.txt before/sockets-inflight.txt pmg/sockets-inflight.txt; do echo "== $f"; head -40 "$f"; done
+          echo "== pmg diag lines"
+          grep -E "diag:|api.github.com" pmg/proxy.log | head -40 || true
+          echo "== exempt diag lines"
+          grep -E "diag:|api.github.com" exempt/proxy.log | head -20 || true
+
+      - name: Upload
+        if: always() && steps.detect.outputs.egress == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-egress-${{ matrix.n }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diag
+          retention-days: 14

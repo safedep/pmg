@@ -4,10 +4,9 @@ name: Diag TLS splice
 # "server gave HTTP response to HTTPS client" errors on api.github.com under
 # kernel enforcement. It runs only on this branch. Each job starts one PMG
 # daemon and probes api.github.com for 12 minutes.
+# Round 1 is done. It runs only by hand now.
 on:
-  push:
-    branches:
-      - claude/diag-pmg-tls
+  workflow_dispatch:
 
 permissions:
   contents: read

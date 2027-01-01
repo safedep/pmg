@@ -171,6 +171,8 @@ func (l *transparentListener) classify(raw net.Conn) {
 	// Plain HTTP. A proxy-aware client sends CONNECT or an absolute URI, and
 	// goproxy handles both. A redirected client sends an origin-form request,
 	// which lands in the NonproxyHandler.
+	diagHead, _ := tc.r.Peek(min(tc.r.Buffered(), 120))
+	log.Infof("diag: plain conn from %s orig=%s first=%q", raw.RemoteAddr(), tc.orig, diagHead)
 	l.deliver(tc)
 }
 
