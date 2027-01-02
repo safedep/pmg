@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/safedep/dry/utils"
 	"github.com/safedep/pmg/config"
@@ -26,6 +27,8 @@ import (
 const (
 	mxcTestArgsEnv = "PMG_MXC_TEST_ARGS_FILE"
 	mxcTestDummy   = "dummy-value-for-tests"
+	// mxcTestLeaveEnv makes this program leave a process behind that keeps the output open.
+	mxcTestLeaveEnv = "PMG_MXC_TEST_LEAVE_PROCESS"
 )
 
 func TestMain(m *testing.M) {
@@ -35,6 +38,14 @@ func TestMain(m *testing.M) {
 			err = os.WriteFile(file, data, 0o600)
 		}
 		if err != nil {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	if os.Getenv(mxcTestLeaveEnv) != "" {
+		cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "ping.exe"), "-n", "15", "127.0.0.1")
+		cmd.Stdout = os.Stdout
+		if err := cmd.Start(); err != nil {
 			os.Exit(3)
 		}
 		os.Exit(0)
@@ -100,6 +111,15 @@ func mxcTestRules(t *testing.T, policy *sandbox.SandboxPolicy, project string) (
 	tmpDir := filepath.Join(project, "..", "tmp")
 	require.NoError(t, os.MkdirAll(tmpDir, 0o755))
 	return newMXCRules(policy, mxcHost{cwd: project, tmpDir: canonicalPath(tmpDir), env: os.Environ()})
+}
+
+func TestMXCProbeDoesNotWaitForAnotherProcess(t *testing.T) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv(mxcTestLeaveEnv, "1")
+	started := time.Now()
+	assert.ErrorIs(t, probeMXC(self), exec.ErrWaitDelay)
+	assert.Less(t, time.Since(started), 10*time.Second)
 }
 
 func TestMXCNeedsOptIn(t *testing.T) {

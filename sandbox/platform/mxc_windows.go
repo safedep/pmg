@@ -203,6 +203,9 @@ func probeMXC(binary string) error {
 
 	cmd := exec.CommandContext(ctx, binary, "--probe")
 	cmd.Dir = filepath.Dir(binary)
+	// A process that MXC leaves behind can keep the output open. Without this,
+	// PMG would wait for that process, also after the timeout.
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("%s --probe failed: %w", binary, err)
