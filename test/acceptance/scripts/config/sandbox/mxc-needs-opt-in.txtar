@@ -1,0 +1,32 @@
+# guarantee: on Windows, sandbox.enabled alone does not start MXC. PMG refuses the
+# command and names the separate setting. With sandbox.mxc set and no
+# wxc-exec.exe, or with one that a command can replace, PMG refuses the command
+# and does not run it unprotected.
+
+[!windows] skip 'MXC is a Windows sandbox'
+
+env MXC_BIN_DIR=$WORK/no-mxc
+env PMG_CONFIG_DIR=$WORK/config
+
+! exec pmg npm install is-number@7.0.0
+stderr 'The sandbox is not supported on windows'
+stderr 'sandbox.mxc: true'
+! exists node_modules
+
+env PMG_SANDBOX_MXC=true
+! exec pmg npm install is-number@7.0.0
+stderr 'PMG cannot find wxc-exec.exe'
+! exists node_modules
+
+env MXC_BIN_DIR=$WORK/mxc
+! exec pmg npm install is-number@7.0.0
+stderr 'PMG does not start .*wxc-exec.exe, because a command can write to'
+! exists node_modules
+
+-- package.json --
+{"name": "demo", "version": "1.0.0"}
+-- mxc/x64/wxc-exec.exe --
+-- mxc/arm64/wxc-exec.exe --
+-- config/config.yml --
+sandbox:
+  enabled: true

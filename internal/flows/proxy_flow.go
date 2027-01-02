@@ -267,16 +267,7 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 		Mode:               runner.ExecutionModeAuto,
 		EnvOverrides:       append(packagemanager.EnvVarForProxy(proxyAddr, caCertPath), routing.ExtraEnv...),
 		DirectEnvOverrides: ciEnvOverride(),
-		BeforeDirectRun: func() error {
-			log.Debugf("Executing proxy for non interactive TTY")
-
-			interaction.GetConfirmationOnMalware = func(_ []*analyzer.PackageVersionAnalysisResult) (bool, error) {
-				return false, nil
-			}
-
-			go interceptors.HandleConfirmationRequests(confirmationChan, interaction, nil)
-			return nil
-		},
+		BeforeDirectRun:    RejectSuspicious(confirmationChan, interaction),
 		PreparePTYSession: func(runtime *runner.PTYRuntime) error {
 			log.Debugf("Executing proxy for interactive TTY")
 
@@ -355,6 +346,21 @@ func (f *proxyFlow) Run(ctx context.Context, args []string, parsedCmd *packagema
 	// Run should always end with handleExecutionResultError to ensure the process exits with the correct exit code
 	// from the execution result.
 	return handleExecutionResultError(executionError)
+}
+
+// RejectSuspicious returns the setup of a run that has no prompt. It answers
+// each confirmation request with a rejection.
+func RejectSuspicious(confirmationChan chan *interceptors.ConfirmationRequest, interaction *packagemanager.PackageManagerInteraction) func() error {
+	return func() error {
+		log.Debugf("Executing proxy for non interactive TTY")
+
+		interaction.GetConfirmationOnMalware = func([]*analyzer.PackageVersionAnalysisResult) (bool, error) {
+			return false, nil
+		}
+
+		go interceptors.HandleConfirmationRequests(confirmationChan, interaction, nil)
+		return nil
+	}
 }
 
 func buildProxyFlowInterceptors(

@@ -25,6 +25,9 @@ const (
 	// KeychainTrustStore means the OS trust store of the CA is a keychain.
 	// A check of CA trust runs security(1), which reads the keychain.
 	KeychainTrustStore
+	// OptInSandbox means the only sandbox is Microsoft MXC. The user turns it
+	// on with sandbox.mxc, and it does not run in a PTY session.
+	OptInSandbox
 )
 
 // Supports reports whether the current platform has the capability.

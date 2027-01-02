@@ -24,6 +24,7 @@ import (
 	"github.com/safedep/pmg/internal/cloudpolicy"
 	"github.com/safedep/pmg/internal/models"
 	"github.com/safedep/pmg/internal/ui"
+	"github.com/safedep/pmg/packagemanager"
 	"github.com/safedep/pmg/proxy"
 	"github.com/safedep/pmg/proxy/certmanager"
 	"github.com/safedep/pmg/proxy/interceptors"
@@ -46,6 +47,9 @@ type Harness struct {
 	proxy    proxy.ProxyServer
 	client   *http.Client
 	confChan chan *interceptors.ConfirmationRequest
+
+	// interaction answers the requests of confChan.
+	interaction *packagemanager.PackageManagerInteraction
 
 	dialMu      sync.Mutex
 	dialedAddrs []string
@@ -190,7 +194,8 @@ func New(t *testing.T, opts ...Option) *Harness {
 	require.NoError(t, err)
 
 	confChan := make(chan *interceptors.ConfirmationRequest, 10)
-	go interceptors.HandleConfirmationRequests(confChan, confirm.interaction(), nil)
+	interaction := confirm.interaction()
+	go interceptors.HandleConfirmationRequests(confChan, interaction, nil)
 
 	factory, err := interceptors.NewInterceptorFactory(
 		malysisAnalyzer,
@@ -231,6 +236,8 @@ func New(t *testing.T, opts ...Option) *Harness {
 		Audit:    auditRec,
 		stats:    stats,
 		confChan: confChan,
+
+		interaction: interaction,
 	}
 
 	h.proxy = buildProxy(t, certMgr, registry, interceptorList, h.recordDial, h.recordDecision, h.recordBlock, o)

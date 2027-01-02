@@ -185,7 +185,7 @@ blocked_packages: []
 # Currently supported platforms:
 # - macOS (using Seatbelt sandbox-exec)
 # - Linux (using Bubblewrap with namespace isolation)
-# - Windows (planned)
+# - Windows 11 (using MXC, needs mxc: true below)
 #
 # Platform-specific limitations:
 # - Linux: Filesystem permissions use coarse-grained bind mounts. Glob patterns (e.g., *.txt)
@@ -201,6 +201,12 @@ sandbox:
   # - false (default): known non-download commands run without the sandbox
   # Requires 'enabled: true' and per-PM policies to be active. May break workflows expecting unrestricted commands.
   enforce_always: false
+
+  # Use Microsoft MXC as the sandbox on Windows (default: false). Other systems ignore it.
+  # Requires 'enabled: true', wxc-exec.exe and a recent Windows 11 update.
+  # Official MXC builds send telemetry to Microsoft that you cannot turn off.
+  # See docs/windows-support.md#sandbox-with-mxc.
+  mxc: false
 
   # What the PMG proxy does with a match on a deny_outbound rule of the profile.
   # - audit (default): record the match and let the connection through

@@ -6,14 +6,19 @@ package platform
 import (
 	"errors"
 
+	"github.com/safedep/pmg/config"
 	"github.com/safedep/pmg/sandbox"
 )
 
-// NewSandbox has no sandbox to create on Windows. Windows has no Landlock
-// or Seatbelt equivalent that fits the policy model.
+// NewSandbox returns the MXC sandbox. It never starts MXC without sandbox.mxc,
+// because official MXC builds send telemetry.
 func NewSandbox() (sandbox.Sandbox, error) {
-	return nil, errors.New("PMG has no sandbox on Windows")
+	if !Supported() {
+		return nil, errors.New("PMG has no sandbox on Windows without sandbox.mxc: true")
+	}
+	return newMXCSandbox()
 }
 
-// Supported reports whether PMG has a sandbox for this OS.
-func Supported() bool { return false }
+// Supported reports whether the user turned on MXC, the only sandbox that PMG
+// has on Windows.
+func Supported() bool { return config.Get().Config.Sandbox.MXC }

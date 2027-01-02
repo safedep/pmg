@@ -142,13 +142,17 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The sandbox is not supported on Windows. Its packages are excluded
-      # rather than tagged file by file.
+      # Most sandbox tests need a macOS or Linux driver. Their packages are
+      # excluded rather than tagged file by file.
       - name: Build and Test
         run: |
           go mod tidy
           go build -o pmg.exe main.go
           go test -count=1 -v $(go list ./... | Where-Object { $_ -notmatch '/sandbox' })
+
+      # The runner has no MXC, so the tests that run a command in it skip.
+      - name: Test the MXC sandbox driver
+        run: go test -count=1 -v -run 'MXC|BatchCommandLine' ./sandbox/platform
 
   e2e-test:
     runs-on: ubuntu-latest

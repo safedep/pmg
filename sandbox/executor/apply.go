@@ -19,6 +19,7 @@ import (
 	"github.com/safedep/pmg/errcodes"
 	"github.com/safedep/pmg/internal/audit"
 	"github.com/safedep/pmg/internal/netflags"
+	pmgplatform "github.com/safedep/pmg/internal/platform"
 	"github.com/safedep/pmg/proxy/netpolicy"
 	"github.com/safedep/pmg/sandbox"
 	"github.com/safedep/pmg/sandbox/platform"
@@ -45,6 +46,9 @@ type Resolution struct {
 	// Network is the parsed network block of the policy, with the overlay
 	// and the overrides applied. nil when the run has no sandbox.
 	Network *netpolicy.Policy
+
+	// NoPTY is set when the driver of this OS cannot run in a PTY session.
+	NoPTY bool
 }
 
 // ApplySandboxOpt configures ApplySandbox.
@@ -99,10 +103,14 @@ func ResolvePolicy(pmName string, requireSandbox bool) (*Resolution, error) {
 	}
 
 	if !platform.Supported() {
+		help := "Set sandbox.enabled: false in the PMG config, or remove --sandbox from the command."
+		if pmgplatform.Supports(pmgplatform.OptInSandbox) {
+			help += " To use Microsoft MXC as the sandbox, read https://github.com/safedep/pmg/blob/main/docs/windows-support.md#sandbox-with-mxc and set sandbox.mxc: true."
+		}
 		return nil, usefulerror.NewUsefulError().
 			WithCode(errcodes.InvalidArgument).
 			WithHumanError(fmt.Sprintf("The sandbox is not supported on %s/%s", runtime.GOOS, runtime.GOARCH)).
-			WithHelp("Set sandbox.enabled: false in the PMG config, or remove --sandbox from the command.").
+			WithHelp(help).
 			WithAdditionalHelp("See https://github.com/safedep/pmg/blob/main/docs/sandbox.md for the supported platforms.").
 			Wrap(fmt.Errorf("sandbox not supported on %s/%s", runtime.GOOS, runtime.GOARCH))
 	}
@@ -229,6 +237,7 @@ func ResolvePolicy(pmName string, requireSandbox bool) (*Resolution, error) {
 		Policy:         policy,
 		NetworkMode:    cmp.Or(cfg.Config.Sandbox.NetworkMode, config.SandboxNetworkModeAudit),
 		Network:        network,
+		NoPTY:          pmgplatform.Supports(pmgplatform.OptInSandbox),
 	}, nil
 }
 
@@ -452,6 +461,9 @@ func ApplySandbox(ctx context.Context, cmd *exec.Cmd, res *Resolution, opts ...A
 	} else {
 		sb, err = platform.NewSandbox()
 		if err != nil {
+			if pmgplatform.Supports(pmgplatform.OptInSandbox) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("sandbox not available on this platform: %v", err)
 		}
 	}
