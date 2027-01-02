@@ -36,6 +36,7 @@ See [network rules](sandbox.md#network-rules) for rule syntax.
 `Transparent=true` accepts redirected TLS and origin-form HTTP.
 The TLS path uses SNI to choose interception or an opaque splice.
 It refuses TLS without a usable server name, including unsupported ECH traffic.
+`AllowECH=true` decides ECH traffic on its outer server name instead.
 Origin-form HTTP must supply `Host`.
 See [kernel enforcement](persistent-proxy.md#kernel-enforcement-linux) for deployment and original-destination recovery.
 

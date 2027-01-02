@@ -260,6 +260,11 @@ type ProxyEnforceConfig struct {
 	// DenyUDP denies UDP to the routed ports, so QUIC falls back to TCP.
 	DenyUDP bool `mapstructure:"deny_udp"`
 
+	// AllowECH decides TLS with Encrypted ClientHello on its visible server
+	// name, instead of a drop. A client with real ECH can then reach a
+	// registry without analysis, or a denied site. See docs/persistent-proxy.md.
+	AllowECH bool `mapstructure:"allow_ech"`
+
 	// Namespaces says what happens to a socket in another network
 	// namespace, such as a container's. See docs/persistent-proxy.md.
 	Namespaces ProxyEnforceNamespacesConfig `mapstructure:"namespaces"`

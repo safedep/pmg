@@ -1,10 +1,12 @@
 package proxye2e
 
 import (
+	"crypto/x509"
 	"net/http"
 	"testing"
 
 	"github.com/safedep/pmg/proxy/certmanager"
+	"github.com/safedep/pmg/proxy/netpolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -141,13 +143,7 @@ func TestProxyFlow_TransparentRedirect(t *testing.T) {
 			Options: []Option{WithTransparent(nil)},
 			Exec: func(h *Harness) ExecResult {
 				cert, err := h.RedirectedTLSPeerCert("github.com")
-				var res ExecResult
-				out := RequestOutcome{URL: "https://github.com", Err: err}
-				if err == nil {
-					out.Body = cert.Issuer.CommonName
-				}
-				res.add(out)
-				return res
+				return issuerResult("github.com", cert, err)
 			},
 			Assert: func(t *testing.T, h *Harness, res ExecResult) {
 				require.NoError(t, res.Requests[0].Err)
@@ -157,6 +153,102 @@ func TestProxyFlow_TransparentRedirect(t *testing.T) {
 			},
 		},
 	})
+}
+
+// echProvider is the name that a real ECH connection through Cloudflare
+// shows in place of the name of the site.
+const echProvider = "cloudflare-ech.com"
+
+// The proxy cannot tell the GREASE ECH of a browser from real ECH. It drops
+// both, unless allow_ech makes it decide on the outer name.
+func TestProxyFlow_TransparentECH(t *testing.T) {
+	deny := func(rule string) Option {
+		p, err := netpolicy.New(nil, []string{rule})
+		require.NoError(t, err)
+		return WithNetworkPolicy(p, true)
+	}
+	hello := func(outer, inner string) func(*Harness) ExecResult {
+		return func(h *Harness) ExecResult {
+			cert, err := h.RedirectedTLSWithECH(outer, inner)
+			return issuerResult(outer, cert, err)
+		}
+	}
+
+	RunCases(t, []TestCase{
+		{
+			Name:    "ECH is dropped by default",
+			Options: []Option{WithTransparent(nil)},
+			Exec: func(h *Harness) ExecResult {
+				var res ExecResult
+				for _, name := range []string{"registry.npmjs.org", "github.com", echProvider} {
+					res.add(hello(name, name)(h).Requests[0])
+				}
+				return res
+			},
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				for _, r := range res.Requests {
+					assert.Error(t, r.Err, r.URL)
+				}
+				assert.Empty(t, h.DialedAddrs(), "the proxy splices nothing")
+			},
+		},
+		{
+			Name:    "allow_ech splices a non-registry host, as with GREASE",
+			Options: []Option{WithTransparent(nil), WithAllowECH()},
+			Exec:    hello("github.com", "github.com"),
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				require.NoError(t, res.Requests[0].Err, "the proxy must not drop the connection")
+				assert.NotEqual(t, certmanager.CACommonName, res.Requests[0].Body,
+					"a non-registry host must keep the upstream certificate")
+				assert.Contains(t, h.DialedAddrs(), "github.com:443")
+			},
+		},
+		{
+			Name:    "allow_ech terminates a registry with the MITM certificate",
+			Options: []Option{WithTransparent(nil), WithAllowECH()},
+			Exec:    hello("registry.npmjs.org", "registry.npmjs.org"),
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				require.NoError(t, res.Requests[0].Err, "the proxy must not drop the connection")
+				assert.Equal(t, certmanager.CACommonName, res.Requests[0].Body)
+				assert.NotContains(t, h.DialedAddrs(), "registry.npmjs.org:443", "no splice to the registry")
+			},
+		},
+		{
+			// The gap that the setting accepts. The proxy sees the provider
+			// only, so the registry gets no analysis and its deny rule no match.
+			Name:    "allow_ech lets a provider name hide a registry from analysis and its deny rule",
+			Options: []Option{WithTransparent(nil), WithAllowECH(), deny("registry.npmjs.org:443")},
+			Exec:    hello(echProvider, "registry.npmjs.org"),
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				require.NoError(t, res.Requests[0].Err)
+				assert.NotEqual(t, certmanager.CACommonName, res.Requests[0].Body, "the proxy does not terminate TLS")
+				assert.Equal(t, []string{echProvider + ":443"}, h.DialedAddrs())
+				assert.Empty(t, h.NetworkDecisions())
+			},
+		},
+		{
+			Name:    "a deny rule for the provider drops real ECH under allow_ech",
+			Options: []Option{WithTransparent(nil), WithAllowECH(), deny(echProvider + ":443")},
+			Exec:    hello(echProvider, "registry.npmjs.org"),
+			Assert: func(t *testing.T, h *Harness, res ExecResult) {
+				assert.Error(t, res.Requests[0].Err)
+				assert.Empty(t, h.DialedAddrs(), "the proxy splices nothing")
+				assertOneDecision(t, h, echProvider, echProvider+":443", false, true)
+			},
+		},
+	})
+}
+
+// issuerResult records the issuer of the certificate that answered a TLS
+// client for name, in the Body of the outcome.
+func issuerResult(name string, cert *x509.Certificate, err error) ExecResult {
+	out := RequestOutcome{URL: "https://" + name, Err: err}
+	if err == nil {
+		out.Body = cert.Issuer.CommonName
+	}
+	var res ExecResult
+	res.add(out)
+	return res
 }
 
 // A redirected TLS client without SNI gives the proxy no name to decide on.

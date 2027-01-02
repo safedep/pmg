@@ -3,6 +3,7 @@ package proxyserver
 import (
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/safedep/pmg/config"
@@ -125,6 +126,14 @@ func TestStateRoundTripsEnforceBlock(t *testing.T) {
 	out, err := readState(path)
 	require.NoError(t, err)
 	assert.Equal(t, in.Enforce, out.Enforce)
+}
+
+func TestEnforceWarningsNameAllowECH(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		cfg := enforceConfig(func(ec *config.ProxyEnforceConfig) { ec.AllowECH = on })
+		warnings := enforceWarnings(cfg, netenforce.Policy{}, true)
+		assert.Equal(t, on, slices.Contains(warnings, allowECHWarning))
+	}
 }
 
 func TestRootPerUserConfigWarningNamesBothFiles(t *testing.T) {

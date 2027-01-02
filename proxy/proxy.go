@@ -127,6 +127,12 @@ type ProxyConfig struct {
 	// proxy request. Proxy-aware clients are unaffected. Off by default.
 	Transparent bool
 
+	// AllowECH makes the transparent listener decide a TLS connection with
+	// Encrypted ClientHello on its outer server name. False drops the
+	// connection. Real ECH shows only the name of the ECH provider, so a
+	// client can then reach a registry without analysis, or a denied site.
+	AllowECH bool
+
 	// OriginalDestination recovers where a redirected client wanted to go.
 	// The enforcement layer provides it. nil means the listener falls back to
 	// the SNI or the Host header.

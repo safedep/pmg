@@ -705,8 +705,8 @@ managed config with `sudo pmg config edit --system` or `sudo pmg config set
 ### Policy from the command line
 
 Every policy key has a `PMG_*` variable. Every key except
-`namespaces.ingress` and `namespaces.address` also has a flag on
-`pmg proxy start`:
+`allow_ech`, `namespaces.ingress` and `namespaces.address` also
+has a flag on `pmg proxy start`:
 
 | Config key | Flag | Variable |
 | --- | --- | --- |
@@ -997,7 +997,8 @@ with `ERR_CONNECTION_CLOSED`. When the browser uses DNS over HTTPS, the
 lookup fails the same way. The browser then reports `ERR_NAME_NOT_RESOLVED`.
 `curl`, `openssl` and the package managers do not send ECH, and they work.
 
-Each of the next two changes keeps the browser under enforcement.
+Each of the next three changes keeps the browser under enforcement. Prefer
+the browser policy.
 
 #### Turn off ECH with a browser policy
 
@@ -1030,6 +1031,27 @@ shell by default in headless mode. Run the tests with the full build:
 // playwright.config.ts
 use: { channel: 'chromium' }
 ```
+
+#### Accept ECH on the visible server name
+
+If you cannot set the browser policy, turn on this setting. The proxy then
+decides a connection with ECH on its visible server name:
+
+```yaml
+proxy:
+  server:
+    enforce:
+      allow_ech: true
+```
+
+**Risk:** Real ECH hides the site. Any client that uses it can reach a
+registry without malware analysis, or a site that a deny rule blocks. No log
+entry names the hidden site. Turn the setting on only for runners that run
+browser tests.
+
+To close this path for Cloudflare, add a deny rule for
+`cloudflare-ech.com:443` to the [network policy](#network-policy) with
+`network_mode: enforce`. Other ECH providers stay open.
 
 #### Use the proxy as the HTTP proxy of the browser
 

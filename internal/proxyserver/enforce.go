@@ -228,12 +228,15 @@ func loadEnforceCA() (*certmanager.Certificate, error) {
 // enforceWarnings names the gaps an operator must know about: a container
 // engine on the host, whose containers live outside the enforced network
 // namespace unless they are redirected, an eligible user who can become
-// root through sudo, and a daemon that reads root's personal config
-// instead of the system one.
+// root through sudo, a daemon that reads root's personal config instead of
+// the system one, and Encrypted ClientHello that passes on its outer name.
 func enforceWarnings(cfg *config.RuntimeConfig, p netenforce.Policy, redirecting bool) []string {
 	var warnings []string
 	if cfg.ConfigSource() == config.ConfigSourceRootPerUser {
 		warnings = append(warnings, rootPerUserConfigWarning(cfg.ConfigFilePath()))
+	}
+	if cfg.Config.Proxy.Server.Enforce.AllowECH {
+		warnings = append(warnings, allowECHWarning)
 	}
 	if !redirecting && processRunning("dockerd") {
 		warnings = append(warnings, "Docker is running. Containers have their own network namespace and are not enforced. See docs/persistent-proxy.md for the workaround.")
@@ -245,6 +248,8 @@ func enforceWarnings(cfg *config.RuntimeConfig, p netenforce.Policy, redirecting
 	}
 	return warnings
 }
+
+const allowECHWarning = "proxy.server.enforce.allow_ech is on. The proxy decides TLS with Encrypted ClientHello on the visible server name. A client with real ECH can reach a registry without malware analysis, or a site that a deny rule blocks. See docs/persistent-proxy.md."
 
 // rootPerUserConfigWarning tells the operator which file the daemon read.
 // Under sudo that is root's own per-user file, which `pmg config edit`
