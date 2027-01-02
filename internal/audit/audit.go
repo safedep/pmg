@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"fmt"
+	"net"
 	"time"
 
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
@@ -218,15 +219,24 @@ func LogExecStarted(workload, command string, args []string) {
 	}
 }
 
-// LogProxyHostObserved records an outbound host observed by the proxy that is not a known registry.
+// LogProxyHostObserved records an outbound connection to a host that is not
+// a known registry. The proxy observed it, or kernel enforcement did for the
+// unrouted entry point. reason names the code that wrote the event.
 func LogProxyHostObserved(obs HostObservation, reason string, details map[string]any) {
 	logEvent(AuditEvent{
 		Type:            EventTypeProxyHostObserved,
-		Message:         fmt.Sprintf("Proxy observed outbound host: %s", obs.Hostname),
+		Message:         obs.message(),
 		Details:         mergeDetails(obs.details(reason), details),
 		HostObservation: obs,
 		Reason:          reason,
 	})
+}
+
+func (obs HostObservation) message() string {
+	if obs.EntryPoint == ProxyEntryPointUnrouted {
+		return "Kernel enforcement observed an unrouted connection: " + net.JoinHostPort(obs.Hostname, fmt.Sprint(obs.Port))
+	}
+	return fmt.Sprintf("Proxy observed outbound host: %s", obs.Hostname)
 }
 
 // details writes the known fields for the event log. The cloud sink sets
@@ -235,8 +245,10 @@ func LogProxyHostObserved(obs HostObservation, reason string, details map[string
 func (obs HostObservation) details(reason string) map[string]any {
 	d := map[string]any{
 		"hostname": obs.Hostname,
-		"method":   obs.Method,
 		"reason":   reason,
+	}
+	if obs.Method != "" {
+		d["method"] = obs.Method
 	}
 	if obs.Port != 0 {
 		d["port"] = obs.Port
@@ -320,7 +332,6 @@ func (d NetworkDecision) details() map[string]any {
 		EntryPoint: d.EntryPoint,
 		Client:     d.Client,
 	}.details("network_policy")
-	delete(details, "method")
 	details["rule"] = d.Rule
 	details["action"] = d.action()
 	details["mode"] = d.mode()

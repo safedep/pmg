@@ -12,4 +12,4 @@
 // Apache-2.0.
 package bpf
 
-//go:generate go tool bpf2go -target bpfel -tags linux -type cfg -type dst -type dst_key -type exe_key -type skip4_key -type skip6_key -type event -type exec_event Enforce enforce.bpf.c -- -I. -O2 -g -Wall -Werror
+//go:generate go tool bpf2go -target bpfel -tags linux -type cfg -type dst -type dst_key -type exe_key -type skip4_key -type skip6_key -type event -type exec_event -type unrouted_key -type unrouted_event Enforce enforce.bpf.c -- -I. -O2 -g -Wall -Werror
